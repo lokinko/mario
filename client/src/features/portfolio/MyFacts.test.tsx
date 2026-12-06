@@ -1327,6 +1327,22 @@ it("opens the formatted export drawer from both holdings and savings tabs with P
   expect(preview.textContent).toContain("建设银行");
 });
 
+it("keeps holdings tab components mounted across tab switches without re-fetching allocation", async () => {
+  vi.mocked(portfolioApi.getAllocation).mockResolvedValue({
+    baseCurrency: "CNY",
+    byClass: [{ label: "股票", value: "600", pct: "100" }],
+    byIndustry: [{ label: "银行", value: "600", pct: "100" }],
+    missing: 0,
+  });
+  mount();
+  await screen.findByRole("img");
+  expect(portfolioApi.getAllocation).toHaveBeenCalledTimes(1);
+  fireEvent.click(screen.getByRole("tab", { name: "存款与收支" }));
+  fireEvent.click(screen.getByRole("tab", { name: "投资持仓" }));
+  expect(screen.getByRole("img")).toBeTruthy();
+  expect(portfolioApi.getAllocation).toHaveBeenCalledTimes(1);
+});
+
 it("omits single-currency banners and empty cash toolbar while keeping multi-currency headers and mobile sort", () => {
   const singleCurrency = structuredClone(snapshot);
   singleCurrency.holdings = [
