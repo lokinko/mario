@@ -13,6 +13,7 @@ pub(crate) fn model_services() -> Arc<crate::application::model_settings::ModelS
         connector: Arc::new(crate::ai::management::ModelConnectorAdapter),
         bridges: Arc::new(crate::ai::management::BridgeRegistryAdapter),
         catalog: Arc::new(crate::ai::model_catalog::OpenAiModelCatalog::default()),
+        antigravity: Arc::new(crate::ai::management::AntigravityRuntimeAdapter),
         server: None,
     })
 }

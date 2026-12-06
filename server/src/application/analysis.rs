@@ -139,13 +139,19 @@ pub(super) fn frozen_credentials(
     server: Option<&ServerOpenAi>,
     config: &ModelConfig,
 ) -> AppResult<Option<String>> {
-    if config.provider != ModelProviderKind::CodexBridge {
-        crate::models::endpoint::validate_endpoint(&config.base_url)?;
+    match config.provider {
+        ModelProviderKind::CodexBridge => Ok(Some(super::codex_bridge::id(db)?)),
+        ModelProviderKind::Antigravity => {
+            if config.base_url != crate::models::provider::ANTIGRAVITY_BASE_URL {
+                return Err(AppError::Validation("Antigravity 原生模型地址无效".into()));
+            }
+            Ok(None)
+        }
+        _ => {
+            crate::models::endpoint::validate_endpoint(&config.base_url)?;
+            Ok(Some(configured_model_key(db, config, server)?))
+        }
     }
-    Ok(Some(match config.provider {
-        ModelProviderKind::CodexBridge => super::codex_bridge::id(db)?,
-        _ => configured_model_key(db, config, server)?,
-    }))
 }
 fn relevant_evidence(
     db: &impl AnalysisAccount,

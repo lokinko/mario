@@ -1,7 +1,7 @@
 //! Model management capabilities; implementations have no access to account storage.
 use crate::{
     models::{
-        connection::{BridgePairing, CodexBridgeStatus, ModelConnectionTest},
+        connection::{AntigravityStatus, BridgePairing, CodexBridgeStatus, ModelConnectionTest},
         provider::ModelTarget,
     },
     AppResult,
@@ -37,4 +37,9 @@ pub(crate) trait BridgeRegistry: Send + Sync {
     fn create(&self) -> AppResult<BridgePairing>;
     fn revoke(&self, id: &str);
     async fn start_oauth(&self, id: &str, new_account: bool) -> AppResult<String>;
+}
+
+#[async_trait::async_trait]
+pub(crate) trait AntigravityRuntime: Send + Sync {
+    async fn status(&self) -> AntigravityStatus;
 }
