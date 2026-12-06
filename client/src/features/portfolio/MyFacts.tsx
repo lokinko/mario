@@ -1,4 +1,4 @@
-import { Button, Tabs, Tag } from "antd";
+import { Button, Tabs } from "antd";
 import { Drawer } from "../../components/Drawer";
 import { Money } from "../../components/AmountPrivacy";
 import { EmptyState } from "../../components/EmptyState";
@@ -405,35 +405,26 @@ export function MyFacts({
             </div>
           </div>
         ) : (
-          <>
-            <div
-              className="holdings-toolbar cash-toolbar"
-              data-presentation="true"
-            >
-              <div className="position-filters">
-                <strong>存款账户</strong>
-                <Tag variant="filled">{cash.length} 个</Tag>
-              </div>
+          <div
+            className="facts-assets"
+            role="table"
+            aria-label="现金列表"
+            aria-colcount={4}
+          >
+            <div role="row" className="holdings-list-header cash-list-header">
+              {["账户", "余额", "核对日期", "操作"].map((label) => (
+                <span role="columnheader" key={label}>
+                  {label}
+                </span>
+              ))}
             </div>
-            <div
-              className="facts-assets"
-              role="table"
-              aria-label="现金列表"
-              aria-colcount={4}
-            >
-              <div role="row" className="holdings-list-header cash-list-header">
-                {["账户", "余额", "核对日期", "操作"].map((label) => (
-                  <span role="columnheader" key={label}>
-                    {label}
-                  </span>
-                ))}
-              </div>
-              {cashGroups.map((group) => (
-                <div
-                  role="rowgroup"
-                  aria-label={`${group.currency} 存款账户`}
-                  key={group.currency}
-                >
+            {cashGroups.map((group) => (
+              <div
+                role="rowgroup"
+                aria-label={`${group.currency} 存款账户`}
+                key={group.currency}
+              >
+                {cashGroups.length > 1 && (
                   <div
                     role="row"
                     className="holdings-currency-header cash-currency-header"
@@ -448,11 +439,11 @@ export function MyFacts({
                       </Money>
                     </div>
                   </div>
-                  {group.holdings.map(renderAssetRow)}
-                </div>
-              ))}
-            </div>
-          </>
+                )}
+                {group.holdings.map(renderAssetRow)}
+              </div>
+            ))}
+          </div>
         )}
       </section>
       <ProfileForm

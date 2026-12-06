@@ -18,6 +18,7 @@ import type {
 } from "../../types/user";
 import fixture from "../../test/emptySnapshot.json";
 import { emptyHolding } from "./forms";
+import { resetPortfolioMetricsCache } from "./portfolioMetricsCache";
 import { formatMoney } from "../../lib/format";
 vi.mock("../../api/portfolio", () => ({
   getDividendIncome: vi.fn().mockResolvedValue({
@@ -91,6 +92,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  resetPortfolioMetricsCache();
   vi.resetAllMocks();
   vi.restoreAllMocks();
 });
@@ -165,17 +167,14 @@ it("groups holdings by currency and searches without changing portfolio totals o
   fireEvent.change(search, { target: { value: "找不到" } });
   expect(within(list).getByText("没有找到匹配的持仓。")).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "清除筛选" }));
-  fireEvent.change(screen.getByRole("combobox", { name: "持仓排序" }), {
-    target: { value: "value-asc" },
-  });
+  expect(screen.queryByRole("combobox", { name: "持仓排序" })).toBeNull();
   const order = () =>
     Array.from(
       view.container.querySelectorAll(".investment-assets .asset-name strong"),
     ).map((el) => el.textContent);
+  fireEvent.click(screen.getByRole("button", { name: /当前市值/ }));
   expect(order()).toEqual(["宽基基金", "Apple"]);
-  fireEvent.change(screen.getByRole("combobox", { name: "持仓排序" }), {
-    target: { value: "value-desc" },
-  });
+  fireEvent.click(screen.getByRole("button", { name: /当前市值/ }));
   expect(order()).toEqual(["宽基基金", "Apple"]);
   expect(portfolioApi.updateHoldingAmount).not.toHaveBeenCalled();
   expect(portfolioApi.updateHolding).not.toHaveBeenCalled();
@@ -1342,4 +1341,123 @@ it("keeps holdings tab components mounted across tab switches without re-fetchin
   fireEvent.click(screen.getByRole("tab", { name: "投资持仓" }));
   expect(screen.getByRole("img")).toBeTruthy();
   expect(portfolioApi.getAllocation).toHaveBeenCalledTimes(1);
+});
+
+it("omits single-currency banners and empty cash toolbar while keeping multi-currency headers and mobile sort", () => {
+  const singleCurrency = structuredClone(snapshot);
+  singleCurrency.holdings = [
+    {
+      ...emptyHolding("CNY"),
+      id: "fund-1",
+      name: "红利基金",
+      assetClass: "基金",
+      quantity: 100,
+      marketValue: 300,
+    },
+    {
+      ...emptyHolding("CNY"),
+      id: "cash-1",
+      name: "建设银行",
+      assetClass: "现金",
+      marketValue: 5000,
+    },
+  ];
+  const view = mount(singleCurrency);
+  expect(view.container.querySelector(".holdings-currency-header")).toBeNull();
+  expect(view.container.querySelector(".position-filters > strong")).toBeNull();
+  expect(screen.queryByRole("combobox", { name: "持仓排序" })).toBeNull();
+
+  fireEvent.click(screen.getByRole("tab", { name: "存款与收支" }));
+  expect(view.container.querySelector(".cash-toolbar")).toBeNull();
+  expect(view.container.querySelector(".cash-currency-header")).toBeNull();
+  expect(screen.getByRole("button", { name: "查看 建设银行" })).toBeTruthy();
+
+  view.unmount();
+  const matchMedia = vi.fn().mockReturnValue({
+    matches: true,
+    media: "(max-width: 600px)",
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+  });
+  vi.stubGlobal("matchMedia", matchMedia);
+  try {
+    const mobileView = mount({
+      ...singleCurrency,
+      holdings: [
+        ...singleCurrency.holdings,
+        {
+          ...emptyHolding("CNY"),
+          id: "fund-2",
+          name: "低市值基金",
+          assetClass: "基金",
+          quantity: 10,
+          marketValue: 50,
+        },
+      ],
+    });
+    const sortSelect = screen.getByRole("combobox", { name: "持仓排序" });
+    fireEvent.change(sortSelect, { target: { value: "value-asc" } });
+    const names = Array.from(
+      mobileView.container.querySelectorAll(
+        ".investment-assets .asset-name strong",
+      ),
+    ).map((el) => el.textContent);
+    expect(names).toEqual(["低市值基金", "红利基金"]);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it("deduplicates dividend income and allocation requests across tab switches for the same snapshot", async () => {
+  vi.mocked(portfolioApi.getAllocation).mockResolvedValue({
+    baseCurrency: "CNY",
+    byClass: [{ label: "股票", value: "1000", pct: "100" }],
+    byIndustry: [{ label: "金融", value: "1000", pct: "100" }],
+    missing: 0,
+  });
+  vi.mocked(portfolioApi.getDividendIncome).mockResolvedValue({
+    baseCurrency: "CNY",
+    since: "2025-09-13",
+    value: "200",
+    assetsPct: "2.00",
+    missing: [],
+  });
+  const stableSnapshot: Snapshot = {
+    ...structuredClone(snapshot),
+    updatedAt: "2026-10-01T08:00:00Z",
+    holdings: [
+      {
+        ...emptyHolding("CNY"),
+        id: "stock-1",
+        name: "招商银行",
+        assetClass: "股票",
+        quantity: 100,
+        marketValue: 1000,
+      },
+    ],
+  };
+  const view = mount(stableSnapshot);
+  await screen.findByRole("region", { name: "资产配置" });
+  expect(portfolioApi.getDividendIncome).toHaveBeenCalledTimes(1);
+  expect(portfolioApi.getAllocation).toHaveBeenCalledTimes(1);
+
+  fireEvent.click(screen.getByRole("tab", { name: "存款与收支" }));
+  fireEvent.click(screen.getByRole("tab", { name: "投资持仓" }));
+  await screen.findByRole("region", { name: "资产配置" });
+  expect(portfolioApi.getDividendIncome).toHaveBeenCalledTimes(1);
+  expect(portfolioApi.getAllocation).toHaveBeenCalledTimes(1);
+
+  const nextSnapshot: Snapshot = {
+    ...stableSnapshot,
+    updatedAt: "2026-10-02T08:00:00Z",
+  };
+  view.rerender(
+    <MyFacts snapshot={nextSnapshot} onUpdate={vi.fn()} flash={vi.fn()} />,
+  );
+  await waitFor(() =>
+    expect(portfolioApi.getDividendIncome).toHaveBeenCalledTimes(2),
+  );
+  await waitFor(() =>
+    expect(portfolioApi.getAllocation).toHaveBeenCalledTimes(2),
+  );
 });

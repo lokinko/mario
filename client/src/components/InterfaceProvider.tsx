@@ -38,7 +38,7 @@ function readTokens() {
     fontSize: parseInt(token("--fs-body")) || 14,
     borderRadius: parseInt(token("--radius-sm")) || 8,
     borderRadiusLG: parseInt(token("--radius-md")) || 12,
-    controlHeight: 36,
+    controlHeight: 32,
     boxShadow: token("--shadow-pop"),
     boxShadowSecondary: token("--shadow-pop"),
     motionEaseOut: token("--ease"),
@@ -79,7 +79,10 @@ export function InterfaceProvider({ children }: { children: ReactNode }) {
           fontWeight: 500,
         },
         Card: { headerFontSize: cardHeaderFontSize },
-        Tabs: { inkBarColor: antTokens.colorPrimary },
+        Tabs: {
+          inkBarColor: antTokens.colorPrimary,
+          horizontalMargin: "0 0 12px 0",
+        },
       },
     };
   }, [dark, palette]);

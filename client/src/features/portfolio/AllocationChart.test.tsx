@@ -2,6 +2,7 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { AllocationChart } from "./AllocationChart";
+import { resetPortfolioMetricsCache } from "./portfolioMetricsCache";
 import * as portfolioApi from "../../api/portfolio";
 import { DATA_SAVED } from "../../lib/syncEvents";
 import type { Snapshot } from "../../types/user";
@@ -9,6 +10,7 @@ import type { Snapshot } from "../../types/user";
 vi.mock("../../api/portfolio", () => ({ getAllocation: vi.fn() }));
 afterEach(() => {
   cleanup();
+  resetPortfolioMetricsCache();
   vi.clearAllMocks();
 });
 

@@ -11,8 +11,21 @@ import {
   readSessionCacheEntry,
 } from "../../lib/sessionCache";
 import type { Snapshot } from "../../types/user";
+import { loadAllocation, readCachedAllocation } from "./portfolioMetricsCache";
 
 const ALLOCATION_CACHE_KEY = "portfolio:allocation";
+
+function allocationVersion(snapshot: Snapshot, dataRevision: number): string {
+  return [
+    snapshot.updatedAt ?? "",
+    dataRevision,
+    snapshot.profile?.baseCurrency ?? "",
+    snapshot.accounting?.totalValue ?? String(snapshot.totalValue ?? ""),
+    Array.isArray(snapshot.holdings) ? snapshot.holdings.length : 0,
+    Array.isArray(snapshot.cashBalances) ? snapshot.cashBalances.length : 0,
+    Array.isArray(snapshot.holdingTrades) ? snapshot.holdingTrades.length : 0,
+  ].join("\0");
+}
 
 const colors = [
   "var(--info)",
@@ -42,13 +55,15 @@ export function AllocationChart({
   dataRevision?: number;
 }) {
   const [session] = useState(currentSession);
-  const version = `${snapshot.updatedAt ?? ""}:${dataRevision}`;
+  const version = allocationVersion(snapshot, dataRevision);
+  const snapshotRef = useRef(snapshot);
+  snapshotRef.current = snapshot;
   const [mode, setMode] = useState<"byIndustry" | "byClass">("byIndustry");
   const [allocation, setAllocation] = useState<Allocation | null>(
     () =>
       readSessionCacheEntry<Allocation>(session, ALLOCATION_CACHE_KEY, {
         version,
-      })?.value ?? null,
+      })?.value ?? readCachedAllocation(snapshot),
   );
   const [refresh, setRefresh] = useState(0);
   const loadedVersionRef = useRef<string | null>(
@@ -58,10 +73,12 @@ export function AllocationChart({
         ALLOCATION_CACHE_KEY,
         { version },
       );
-      return entry && !entry.stale ? version : null;
+      if (entry) return entry.stale ? null : version;
+      return readCachedAllocation(snapshot) !== null ? version : null;
     })(),
   );
   const staleRef = useRef(false);
+  const prevDataRevisionRef = useRef(dataRevision);
 
   useEffect(() => {
     const wake = () => {
@@ -79,19 +96,39 @@ export function AllocationChart({
 
   useEffect(() => {
     if (!active) return;
-    const cached = readSessionCacheEntry<Allocation>(
+    const currentSnapshot = snapshotRef.current;
+    const revisionChanged = prevDataRevisionRef.current !== dataRevision;
+    const sessionEntry = readSessionCacheEntry<Allocation>(
       session,
       ALLOCATION_CACHE_KEY,
       { version },
     );
-    if (cached && !cached.stale && !staleRef.current) {
-      setAllocation(cached.value);
+    const metricsCached = readCachedAllocation(currentSnapshot);
+    const freshValue =
+      sessionEntry !== null
+        ? sessionEntry.stale
+          ? null
+          : sessionEntry.value
+        : metricsCached;
+    if (freshValue !== null && !staleRef.current && !revisionChanged) {
+      setAllocation(freshValue);
       loadedVersionRef.current = version;
       return;
     }
-    if (loadedVersionRef.current === version && !staleRef.current) return;
+    if (
+      loadedVersionRef.current === version &&
+      !staleRef.current &&
+      !revisionChanged
+    )
+      return;
     let mounted = true;
-    fetchSessionCache(session, ALLOCATION_CACHE_KEY, getAllocation, {
+    const bypassMetricsCache =
+      (staleRef.current || Boolean(sessionEntry?.stale) || revisionChanged) &&
+      metricsCached !== null;
+    const loader = bypassMetricsCache
+      ? getAllocation
+      : () => loadAllocation(currentSnapshot);
+    fetchSessionCache(session, ALLOCATION_CACHE_KEY, loader, {
       persist: "memory",
       version,
     })
@@ -99,16 +136,18 @@ export function AllocationChart({
         if (mounted) {
           loadedVersionRef.current = version;
           staleRef.current = false;
+          prevDataRevisionRef.current = dataRevision;
           setAllocation(next);
         }
       })
       .catch(() => {
-        if (mounted && !cached) setAllocation(null);
+        if (mounted && !sessionEntry && metricsCached === null)
+          setAllocation(null);
       });
     return () => {
       mounted = false;
     };
-  }, [active, version, refresh, session]);
+  }, [active, version, dataRevision, refresh, session]);
   const slices = allocation?.[mode] ?? [];
   if (!allocation || !slices.length) return null;
   let cursor = 0;

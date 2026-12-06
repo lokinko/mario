@@ -1,5 +1,4 @@
 import { Money } from "../../components/AmountPrivacy";
-import { Card } from "antd";
 import { useEffect, useRef, useState } from "react";
 import { getDividendIncome, type DividendIncome } from "../../api/portfolio";
 import type { DataIssue, DailyHistory, Snapshot } from "../../types/user";
@@ -11,9 +10,25 @@ import {
   invalidateSessionCache,
   readSessionCacheEntry,
 } from "../../lib/sessionCache";
+import {
+  loadDividendIncome,
+  readCachedDividendIncome,
+} from "./portfolioMetricsCache";
 
 const DIVIDENDS_CACHE_KEY = "portfolio:dividends";
 const currencySymbols = new Map<string, string>();
+
+function dividendVersion(snapshot: Snapshot, dataRevision: number): string {
+  return [
+    snapshot.updatedAt ?? "",
+    dataRevision,
+    snapshot.profile?.baseCurrency ?? "",
+    snapshot.accounting?.totalValue ?? String(snapshot.totalValue ?? ""),
+    Array.isArray(snapshot.holdings) ? snapshot.holdings.length : 0,
+    Array.isArray(snapshot.cashBalances) ? snapshot.cashBalances.length : 0,
+    Array.isArray(snapshot.holdingTrades) ? snapshot.holdingTrades.length : 0,
+  ].join("\0");
+}
 
 function currencySymbol(currency: string): string {
   const cached = currencySymbols.get(currency);
@@ -45,12 +60,14 @@ export function AssetOverview({
     ? history?.records[0]
     : undefined;
   const [session] = useState(currentSession);
-  const version = `${snapshot.updatedAt ?? ""}:${dataRevision}`;
+  const version = dividendVersion(snapshot, dataRevision);
+  const snapshotRef = useRef(snapshot);
+  snapshotRef.current = snapshot;
   const [dividends, setDividends] = useState<DividendIncome | null>(
     () =>
       readSessionCacheEntry<DividendIncome>(session, DIVIDENDS_CACHE_KEY, {
         version,
-      })?.value ?? null,
+      })?.value ?? readCachedDividendIncome(snapshot),
   );
   const [refresh, setRefresh] = useState(0);
   const loadedVersionRef = useRef<string | null>(
@@ -60,10 +77,12 @@ export function AssetOverview({
         DIVIDENDS_CACHE_KEY,
         { version },
       );
-      return entry && !entry.stale ? version : null;
+      if (entry) return entry.stale ? null : version;
+      return readCachedDividendIncome(snapshot) !== null ? version : null;
     })(),
   );
   const staleRef = useRef(false);
+  const prevDataRevisionRef = useRef(dataRevision);
 
   useEffect(() => {
     const wake = () => {
@@ -81,19 +100,39 @@ export function AssetOverview({
 
   useEffect(() => {
     if (!active) return;
-    const cached = readSessionCacheEntry<DividendIncome>(
+    const currentSnapshot = snapshotRef.current;
+    const revisionChanged = prevDataRevisionRef.current !== dataRevision;
+    const sessionEntry = readSessionCacheEntry<DividendIncome>(
       session,
       DIVIDENDS_CACHE_KEY,
       { version },
     );
-    if (cached && !cached.stale && !staleRef.current) {
-      setDividends(cached.value);
+    const metricsCached = readCachedDividendIncome(currentSnapshot);
+    const freshValue =
+      sessionEntry !== null
+        ? sessionEntry.stale
+          ? null
+          : sessionEntry.value
+        : metricsCached;
+    if (freshValue !== null && !staleRef.current && !revisionChanged) {
+      setDividends(freshValue);
       loadedVersionRef.current = version;
       return;
     }
-    if (loadedVersionRef.current === version && !staleRef.current) return;
+    if (
+      loadedVersionRef.current === version &&
+      !staleRef.current &&
+      !revisionChanged
+    )
+      return;
     let mounted = true;
-    fetchSessionCache(session, DIVIDENDS_CACHE_KEY, getDividendIncome, {
+    const bypassMetricsCache =
+      (staleRef.current || Boolean(sessionEntry?.stale) || revisionChanged) &&
+      metricsCached !== null;
+    const loader = bypassMetricsCache
+      ? getDividendIncome
+      : () => loadDividendIncome(currentSnapshot);
+    fetchSessionCache(session, DIVIDENDS_CACHE_KEY, loader, {
       persist: "memory",
       version,
     })
@@ -101,16 +140,18 @@ export function AssetOverview({
         if (mounted) {
           loadedVersionRef.current = version;
           staleRef.current = false;
+          prevDataRevisionRef.current = dataRevision;
           setDividends(next);
         }
       })
       .catch(() => {
-        if (mounted && !cached) setDividends(null);
+        if (mounted && !sessionEntry && metricsCached === null)
+          setDividends(null);
       });
     return () => {
       mounted = false;
     };
-  }, [active, version, refresh, session]);
+  }, [active, version, dataRevision, refresh, session]);
   const currency = latest?.baseCurrency ?? snapshot.profile.baseCurrency;
   const total = !snapshot.valuationStatus.comparable
     ? null
@@ -142,79 +183,76 @@ export function AssetOverview({
   const symbol = currencySymbol(currency);
   return (
     <section className="portfolio-summary" aria-label="资产总览">
-      <Card size="small">
-        <div className="asset-overview">
-          <div className="hero-main">
-            <span className="metric-label">总资产（{currency}）</span>
-            <div className="hero-amount">
-              <span className="currency-symbol">{symbol}</span>
-              <Money as="strong" className="num">
-                {total == null ? "—" : formatAmount(total, currency)}
-              </Money>
-            </div>
-            {latest && latest.liabilities > 0 && (
-              <p className="hero-net">
-                净资产{" "}
-                <Money className="num">
-                  {latest.netAssets == null
-                    ? "—"
-                    : formatMoney(
-                        latest.exactNetAssets ?? latest.netAssets,
-                        currency,
-                      )}
-                </Money>{" "}
-                · 已扣负债{" "}
-                <Money className="num">
-                  {formatMoney(
-                    latest.exactLiabilities ?? latest.liabilities,
-                    currency,
-                  )}
-                </Money>
-              </p>
-            )}
+      <div className="asset-overview">
+        <div className="hero-main">
+          <span className="metric-label">总资产（{currency}）</span>
+          <div className="hero-amount">
+            <span className="currency-symbol">{symbol}</span>
+            <Money as="strong" className="num">
+              {total == null ? "—" : formatAmount(total, currency)}
+            </Money>
           </div>
-          <div className="hero-changes">
-            <div title={dividendNote}>
-              <span className="metric-label">近 12 个月分红（税前）</span>
-              <Money as="strong" className="num">
-                {dividends == null
+          {latest && latest.liabilities > 0 && (
+            <p className="hero-net">
+              净资产{" "}
+              <Money className="num">
+                {latest.netAssets == null
                   ? "—"
-                  : formatAmount(dividends.value, dividends.baseCurrency)}
+                  : formatMoney(
+                      latest.exactNetAssets ?? latest.netAssets,
+                      currency,
+                    )}
+              </Money>{" "}
+              · 已扣负债{" "}
+              <Money className="num">
+                {formatMoney(
+                  latest.exactLiabilities ?? latest.liabilities,
+                  currency,
+                )}
               </Money>
-              {dividends?.assetsPct != null && (
-                <small>占总资产 {dividends.assetsPct}%</small>
-              )}
-            </div>
-            <div>
-              <span className="metric-label">现金价值（{currency}）</span>
-              <Money as="strong" className="num">
-                {cashValue == null ? "—" : formatAmount(cashValue, currency)}
-              </Money>
-              {cashPct != null && <small>占总资产 {cashPct}%</small>}
-            </div>
-          </div>
-          {snapshot.valuationStatus.issues.length > 0 && (
-            <details className="hero-issues">
-              <summary>
-                {snapshot.valuationStatus.issues.length} 项需要处理
-              </summary>
-              {snapshot.valuationStatus.issues.map((issue) => (
-                <button
-                  className="text-button"
-                  key={`${issue.code}-${issue.holdingIds.join()}`}
-                  disabled={issuesDisabled}
-                  onClick={() => onLocateIssue?.(issue)}
-                >
-                  定位{" "}
-                  {snapshot.holdings.find((h) =>
-                    issue.holdingIds.includes(h.id),
-                  )?.name ?? issue.currency}
-                </button>
-              ))}
-            </details>
+            </p>
           )}
         </div>
-      </Card>
+        <div className="hero-changes">
+          <div title={dividendNote}>
+            <span className="metric-label">近 12 个月分红（税前）</span>
+            <Money as="strong" className="num">
+              {dividends == null
+                ? "—"
+                : formatAmount(dividends.value, dividends.baseCurrency)}
+            </Money>
+            {dividends?.assetsPct != null && (
+              <small>占总资产 {dividends.assetsPct}%</small>
+            )}
+          </div>
+          <div>
+            <span className="metric-label">现金价值（{currency}）</span>
+            <Money as="strong" className="num">
+              {cashValue == null ? "—" : formatAmount(cashValue, currency)}
+            </Money>
+            {cashPct != null && <small>占总资产 {cashPct}%</small>}
+          </div>
+        </div>
+        {snapshot.valuationStatus.issues.length > 0 && (
+          <details className="hero-issues">
+            <summary>
+              {snapshot.valuationStatus.issues.length} 项需要处理
+            </summary>
+            {snapshot.valuationStatus.issues.map((issue) => (
+              <button
+                className="text-button"
+                key={`${issue.code}-${issue.holdingIds.join()}`}
+                disabled={issuesDisabled}
+                onClick={() => onLocateIssue?.(issue)}
+              >
+                定位{" "}
+                {snapshot.holdings.find((h) => issue.holdingIds.includes(h.id))
+                  ?.name ?? issue.currency}
+              </button>
+            ))}
+          </details>
+        )}
+      </div>
     </section>
   );
 }
