@@ -30,6 +30,7 @@ impl Database {
                             Value::Integer(v) => SyncValue::Integer(*v),
                             Value::Real(v) => SyncValue::Real(*v),
                             Value::Text(v) => SyncValue::Text(v.clone()),
+                            Value::TextArray(_) => SyncValue::Null,
                         })
                     })
                     .collect()

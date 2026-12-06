@@ -32,8 +32,8 @@
   --success-tint: light-dark(#e5eee6, #213027);
   --focus-ring: var(--brand);
   --overlay: light-dark(rgb(14 29 48 / 38%), rgb(6 12 20 / 62%));
-  --material-bar: light-dark(rgb(237 241 246 / 86%), rgb(19 30 43 / 88%));
-  --material-pop: light-dark(rgb(255 255 255 / 92%), rgb(33 49 69 / 92%));
+  --material-bar: light-dark(rgb(237 241 246 / 96%), rgb(19 30 43 / 96%));
+  --material-pop: light-dark(#ffffff, #213145);
   --font-sans:
     "Inter", -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans SC",
     sans-serif;
@@ -56,12 +56,15 @@
   --radius-sm: 8px;
   --radius-md: 12px;
   --radius-lg: 18px;
-  --chrome-height: 56px;
+  --radius-xl: 24px;
+  --chrome-height: 44px;
   --tabbar-height: 0px;
   --shadow-card: 0 1px 2px rgb(18 35 58 / 6%);
   --shadow-lift: 0 8px 22px -12px rgb(18 35 58 / 18%);
   --shadow-pop: 0 0 0 1px var(--line), 0 14px 34px -12px rgb(18 35 58 / 24%);
   --shadow-drawer: -18px 0 48px -16px rgb(18 35 58 / 28%);
+  --duration-hover: 120ms;
+  --duration-enter: 180ms;
   --ease: cubic-bezier(0.2, 0, 0, 1);
   --up: light-dark(#b4382f, #ea7a6a);
   --down: light-dark(#2f7350, #6fbf8e);
@@ -82,7 +85,7 @@
 }
 @media (max-width: 900px) {
   :root {
-    --chrome-height: calc(56px + env(safe-area-inset-top));
-    --tabbar-height: calc(60px + env(safe-area-inset-bottom));
+    --chrome-height: calc(44px + env(safe-area-inset-top));
+    --tabbar-height: calc(54px + env(safe-area-inset-bottom));
   }
 }

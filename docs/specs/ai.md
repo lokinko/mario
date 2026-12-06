@@ -14,7 +14,9 @@ AI 域基于授权资料提供可追溯的分析，管理模型执行与讨论�
 
 执行器接收冻结任务，不直接读取账号数据库，也不写入用户账本。模型选择与执行能力不改变资料的业务授权。
 
-实现依据：[模型配置用例](../../server/src/application/model_settings.rs)、[执行端口](../../server/src/ports/analysis.rs)、[模型管理端口](../../server/src/ports/model.rs)、[本机授权与加密存储](../../server/src/chatgpt_auth.rs)、[Agent](../../server/src/agent.rs)。
+本机 Antigravity 原生模型通道（`provider: "antigravity"`、固定地址 `antigravity://local`）无需配置 API Key，也不写入账号 `secret.model`。服务端通过本机 `agy` CLI（按 `MARIO_ANTIGRAVITY_BIN`、`PATH` 与 `$HOME/.local/bin/agy` 解析）拉取可用模型目录并在独立空临时目录中以 `--disable-slash-commands --sandbox --mode plan --output-format stream-json` 执行流式/非流式推理，按平台命令行参数上限校验提示词长度并在取消或超时时立即终止子进程；原生通道始终在本地执行（不转发至独立远程 Agent），暂不支持原生网页搜索且不伪造外部核查。仅在账号未保存 `model.source` 且站点未启用 `OPENAI_API_KEY` 时，可选环境变量 `MARIO_ANTIGRAVITY_DEFAULT_MODEL` 作为默认 Antigravity 模型生效；显式保存的模型选择与站点模型优先级不变。
+
+实现依据：[模型配置用例](../../server/src/application/model_settings.rs)、[Antigravity 提供器](../../server/src/ai/antigravity.rs)、[执行端口](../../server/src/ports/analysis.rs)、[模型管理端口](../../server/src/ports/model.rs)、[本机授权与加密存储](../../server/src/chatgpt_auth.rs)、[Agent](../../server/src/agent.rs)。
 
 ## 2. 资料授权与上下文冻结
 

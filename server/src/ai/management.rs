@@ -1,26 +1,29 @@
-use super::{bridge, ChatMessage, ModelProvider, NativeModelProvider};
-use crate::models::connection::{BridgePairing, CodexBridgeStatus, ModelConnectionTest};
+use super::{antigravity, bridge, ChatMessage, ModelProvider, NativeModelProvider};
+use crate::models::connection::{
+    AntigravityStatus, BridgePairing, CodexBridgeStatus, ModelConnectionTest,
+};
 use crate::models::provider::{ModelProviderKind, ModelTarget};
-use crate::ports::model::{BridgeRegistry, ModelConnector};
+use crate::ports::model::{AntigravityRuntime, BridgeRegistry, ModelConnector};
 use crate::AppResult;
 pub(crate) struct ModelConnectorAdapter;
 #[async_trait::async_trait]
 impl ModelConnector for ModelConnectorAdapter {
     async fn test(&self, target: ModelTarget) -> AppResult<ModelConnectionTest> {
         let config = target.config;
-        let provider: Box<dyn ModelProvider> = if config.provider == ModelProviderKind::CodexBridge
-        {
-            Box::new(bridge::BridgeProvider::new(
+        let provider: Box<dyn ModelProvider> = match config.provider {
+            ModelProviderKind::CodexBridge => Box::new(bridge::BridgeProvider::new(
                 target.credential,
                 config.model.clone(),
-            ))
-        } else {
-            Box::new(NativeModelProvider::new(
+            )),
+            ModelProviderKind::Antigravity => {
+                Box::new(antigravity::AntigravityProvider::new(config.model.clone())?)
+            }
+            _ => Box::new(NativeModelProvider::new(
                 config.provider,
                 config.base_url,
                 config.model.clone(),
                 target.credential,
-            )?)
+            )?),
         };
         let started = std::time::Instant::now();
         provider
@@ -51,5 +54,13 @@ impl BridgeRegistry for BridgeRegistryAdapter {
     }
     async fn start_oauth(&self, id: &str, new_account: bool) -> AppResult<String> {
         bridge::start_oauth(id, new_account).await
+    }
+}
+
+pub(crate) struct AntigravityRuntimeAdapter;
+#[async_trait::async_trait]
+impl AntigravityRuntime for AntigravityRuntimeAdapter {
+    async fn status(&self) -> AntigravityStatus {
+        antigravity::status().await
     }
 }

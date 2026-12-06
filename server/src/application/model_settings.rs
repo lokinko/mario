@@ -1,13 +1,18 @@
 //! Account-owned configuration and frozen connection checks through execution ports.
-use crate::models::connection::ServerModelCatalog;
-use crate::models::connection::{AccountModelCatalog, AccountModelCatalogInput, ModelConfig};
-use crate::models::connection::{ModelConfigInput, ModelConfigSource, ModelConnectionTest};
-use crate::models::provider::{model_key_binding, ModelProviderKind as PK, ModelTarget};
+use crate::models::connection::{
+    AccountModelCatalog, AccountModelCatalogInput, AntigravityStatus, ModelConfig,
+    ModelConfigInput, ModelConfigSource, ModelConnectionTest, ServerModelCatalog,
+};
+use crate::models::provider::{
+    model_key_binding, ModelProviderKind as PK, ModelTarget, ANTIGRAVITY_BASE_URL,
+};
 use crate::ports::account::AccountSession;
 use crate::ports::ai_account::{ModelConfiguration, ModelSettingsStore};
-use crate::ports::model::{BridgeRegistry, CatalogProtocol, ModelCatalog, ModelConnector};
+use crate::ports::model::{
+    AntigravityRuntime, BridgeRegistry, CatalogProtocol, ModelCatalog, ModelConnector,
+};
 use crate::{AppError, AppResult as R};
-st! { pub(crate) struct ModelServices { pub connector: std::sync::Arc<dyn ModelConnector>, pub bridges: std::sync::Arc<dyn BridgeRegistry>, pub catalog: std::sync::Arc<dyn ModelCatalog>, pub server: Option<ServerOpenAi> } }
+st! { pub(crate) struct ModelServices { pub connector: std::sync::Arc<dyn ModelConnector>, pub bridges: std::sync::Arc<dyn BridgeRegistry>, pub catalog: std::sync::Arc<dyn ModelCatalog>, pub antigravity: std::sync::Arc<dyn AntigravityRuntime>, pub server: Option<ServerOpenAi> } }
 st! { pub(crate) struct ServerOpenAi { model: String, credential: String } }
 const OPENAI_URL: &str = "https://api.openai.com/v1";
 impl ServerOpenAi {
@@ -23,12 +28,33 @@ impl ServerOpenAi {
         })
     }
 }
+fn parse_antigravity_default_model(raw: Option<&str>) -> Option<String> {
+    raw.map(str::trim)
+        .filter(|v| !v.is_empty() && !v.chars().any(|c| c.is_whitespace() || c.is_control()))
+        .map(String::from)
+}
 pub(crate) fn configuration(
     db: &impl ModelConfiguration,
     srv: Option<&ServerOpenAi>,
 ) -> R<ModelConfig> {
+    configuration_with_antigravity_default(
+        db,
+        srv,
+        parse_antigravity_default_model(
+            std::env::var("MARIO_ANTIGRAVITY_DEFAULT_MODEL")
+                .ok()
+                .as_deref(),
+        ),
+    )
+}
+fn configuration_with_antigravity_default(
+    db: &impl ModelConfiguration,
+    srv: Option<&ServerOpenAi>,
+    antigravity_default: Option<String>,
+) -> R<ModelConfig> {
     let mut cfg = db.model_config()?;
-    if cfg.source == ModelConfigSource::Server || (srv.is_some() && db.model_source()?.is_none()) {
+    let saved_source = db.model_source()?;
+    if cfg.source == ModelConfigSource::Server || (srv.is_some() && saved_source.is_none()) {
         cfg.source = ModelConfigSource::Server;
         cfg.provider = PK::OpenaiResponses;
         cfg.base_url = OPENAI_URL.into();
@@ -37,6 +63,14 @@ pub(crate) fn configuration(
             .or_else(|| srv.map(|s| s.model.clone()))
             .unwrap_or_default();
         cfg.has_api_key = srv.is_some();
+    } else if srv.is_none() && saved_source.is_none() {
+        if let Some(default_model) = antigravity_default {
+            cfg.source = ModelConfigSource::Account;
+            cfg.provider = PK::Antigravity;
+            cfg.base_url = ANTIGRAVITY_BASE_URL.into();
+            cfg.model = default_model;
+            cfg.has_api_key = true;
+        }
     }
     cfg.server_model = srv.map(|s| s.model.clone());
     Ok(cfg)
@@ -68,6 +102,12 @@ pub(crate) async fn server_models(
         default_model: srv.model.clone(),
     })
 }
+pub(crate) async fn antigravity_models(
+    db: &impl AccountSession,
+    sv: &ModelServices,
+) -> R<AntigravityStatus> {
+    db.without_account_lock(sv.antigravity.status()).await
+}
 pub(crate) async fn account_models(
     db: &(impl ModelConfiguration + AccountSession),
     input: AccountModelCatalogInput,
@@ -96,7 +136,7 @@ pub(crate) async fn account_models(
     let proto = match input.provider {
         PK::Anthropic => CatalogProtocol::Anthropic,
         PK::OpenaiResponses | PK::OpenaiChat => CatalogProtocol::Openai,
-        PK::CodexBridge => unreachable!("non-native provider rejected above"),
+        PK::CodexBridge | PK::Antigravity => unreachable!("non-native provider rejected above"),
     };
     let models = db
         .without_account_lock(sv.catalog.list_provider(proto, &base, &cred))
@@ -130,11 +170,19 @@ fn frozen_target(
     cfg: &ModelConfig,
     srv: Option<&ServerOpenAi>,
 ) -> R<ModelTarget> {
-    let credential = if cfg.provider == PK::CodexBridge {
-        super::codex_bridge::id(db)?
-    } else {
-        crate::models::endpoint::validate_endpoint(&cfg.base_url)?;
-        configured_model_key(db, cfg, srv)?
+    let credential = match cfg.provider {
+        PK::CodexBridge => super::codex_bridge::id(db)?,
+        PK::Antigravity => {
+            reject!(
+                cfg.base_url != ANTIGRAVITY_BASE_URL,
+                "Antigravity 原生模型地址无效"
+            );
+            String::new()
+        }
+        _ => {
+            crate::models::endpoint::validate_endpoint(&cfg.base_url)?;
+            configured_model_key(db, cfg, srv)?
+        }
     };
     Ok(ModelTarget {
         config: cfg.clone(),
@@ -203,6 +251,44 @@ pub(crate) async fn save(
         super::codex_bridge::save(db, &i.model, bridges)?;
         return configuration(db, srv);
     }
+    if i.provider == PK::Antigravity {
+        reject!(
+            i.base_url.trim().trim_end_matches('/') != ANTIGRAVITY_BASE_URL,
+            "Antigravity 原生模型地址必须为 antigravity://local"
+        );
+        reject!(
+            i.api_key.as_deref().is_some_and(|k| !k.trim().is_empty()),
+            "Antigravity 原生模型无需且不能传入 API Key"
+        );
+        let model = i.model.trim();
+        reject!(model.is_empty(), "请选择 Antigravity 模型");
+        reject!(
+            model.chars().any(|c| c.is_whitespace() || c.is_control()),
+            "模型名称不能包含空格或控制字符"
+        );
+        let rev = db.revision()?;
+        let status = antigravity_models(db, sv).await?;
+        reject!(
+            db.revision()? != rev,
+            Conflict,
+            "读取 Antigravity 模型目录期间账号资料已变化，请刷新后重试"
+        );
+        if !status.available {
+            let reason = status
+                .error
+                .as_deref()
+                .unwrap_or("未检测到可用的本机 Antigravity CLI");
+            return Err(AppError::Validation(format!(
+                "当前环境不可用 Antigravity 原生模型：{reason}"
+            )));
+        }
+        reject!(
+            !status.models.iter().any(|item| item.model == model),
+            "此模型不在当前本机 Antigravity 可用模型目录中，请刷新模型列表后重新选择"
+        );
+        db.save_model_configuration(PK::Antigravity, ANTIGRAVITY_BASE_URL, model, None)?;
+        return configuration(db, srv);
+    }
     let prev = db.model_config()?;
     reject!(
         prev.has_api_key
@@ -213,4 +299,203 @@ pub(crate) async fn save(
     );
     db.save_model_configuration(i.provider, &i.base_url, &i.model, i.api_key.as_deref())?;
     configuration(db, srv)
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::db::Database;
+    use crate::models::connection::AntigravityModel;
+    use std::sync::Arc;
+    use tokio::sync::{oneshot, Mutex, Notify};
+    struct StubCatalog;
+    #[async_trait::async_trait]
+    impl ModelCatalog for StubCatalog {
+        async fn list(&self, _: &str) -> R<Vec<String>> {
+            Ok(vec!["catalog-fixture".into()])
+        }
+        async fn list_provider(&self, _: CatalogProtocol, _: &str, _: &str) -> R<Vec<String>> {
+            Ok(vec![])
+        }
+    }
+    struct StubAntigravity(AntigravityStatus);
+    #[async_trait::async_trait]
+    impl AntigravityRuntime for StubAntigravity {
+        async fn status(&self) -> AntigravityStatus {
+            self.0.clone()
+        }
+    }
+    struct AntigravityConnector;
+    #[async_trait::async_trait]
+    impl ModelConnector for AntigravityConnector {
+        async fn test(&self, t: ModelTarget) -> R<ModelConnectionTest> {
+            assert_eq!(t.config.provider, PK::Antigravity);
+            assert_eq!(t.config.base_url, ANTIGRAVITY_BASE_URL);
+            assert!(t.credential.is_empty());
+            Ok(ModelConnectionTest {
+                ok: true,
+                model: t.config.model,
+                latency_ms: 1,
+            })
+        }
+    }
+    fn antigravity_status() -> AntigravityStatus {
+        AntigravityStatus {
+            available: true,
+            default_model: Some("gemini-4-neon-high".into()),
+            models: vec![
+                AntigravityModel {
+                    model: "gemini-4-neon-high".into(),
+                    display_name: "Gemini 4 Neon (High)".into(),
+                    is_default: true,
+                },
+                AntigravityModel {
+                    model: "claude-opus-5-5-high".into(),
+                    display_name: "Claude Opus 5.5 (High)".into(),
+                    is_default: false,
+                },
+            ],
+            error: None,
+        }
+    }
+    fn sv(antigravity: Arc<dyn AntigravityRuntime>, server: Option<ServerOpenAi>) -> ModelServices {
+        ModelServices {
+            connector: Arc::new(AntigravityConnector),
+            bridges: Arc::new(crate::ai::management::BridgeRegistryAdapter),
+            catalog: Arc::new(StubCatalog),
+            antigravity,
+            server,
+        }
+    }
+    #[tokio::test]
+    async fn antigravity_save_validates_catalog_and_tests_without_secret() {
+        let db = Database::test();
+        let services = sv(Arc::new(StubAntigravity(antigravity_status())), None);
+        let _lock = db.lock_account().unwrap();
+        let mk = || ModelConfigInput {
+            source: ModelConfigSource::Account,
+            provider: PK::Antigravity,
+            base_url: ANTIGRAVITY_BASE_URL.into(),
+            model: "claude-opus-5-5-high".into(),
+            api_key: None,
+        };
+        let rev = db.revision().unwrap();
+        for c in 0..3 {
+            let mut bad = mk();
+            match c {
+                0 => bad.base_url = "https://example.test/v1".into(),
+                1 => bad.api_key = Some("sk-not-allowed".into()),
+                _ => bad.model = "unknown-antigravity-model".into(),
+            }
+            assert!(save(&db, bad, &services).await.is_err());
+        }
+        assert_eq!(db.revision().unwrap(), rev);
+        let unavail = sv(
+            Arc::new(StubAntigravity(AntigravityStatus {
+                available: false,
+                default_model: None,
+                models: vec![],
+                error: Some("未安装 agy".into()),
+            })),
+            None,
+        );
+        assert!(save(&db, mk(), &unavail)
+            .await
+            .unwrap_err()
+            .to_string()
+            .contains("未安装 agy"));
+        let saved = save(&db, mk(), &services).await.unwrap();
+        assert_eq!(
+            (saved.provider, saved.model.as_str(), saved.has_api_key),
+            (PK::Antigravity, "claude-opus-5-5-high", true)
+        );
+        assert!(db.model_credential().is_err());
+        assert!(
+            test_connection(&db, &AntigravityConnector, None)
+                .await
+                .unwrap()
+                .ok
+        );
+    }
+    #[test]
+    fn antigravity_default_model_applies_only_without_saved_source_or_site_openai() {
+        let db = Database::test();
+        let dm = parse_antigravity_default_model(Some("  gemini-4-neon-high  "));
+        assert_eq!(dm.as_deref(), Some("gemini-4-neon-high"));
+        assert!(parse_antigravity_default_model(Some("bad model")).is_none());
+        let fb = configuration_with_antigravity_default(&db, None, dm.clone()).unwrap();
+        assert_eq!(
+            (fb.provider, fb.model.as_str(), fb.has_api_key),
+            (PK::Antigravity, "gemini-4-neon-high", true)
+        );
+        let site = ServerOpenAi::new("site".into(), "key".into()).unwrap();
+        assert_eq!(
+            configuration_with_antigravity_default(&db, Some(&site), dm.clone())
+                .unwrap()
+                .source,
+            ModelConfigSource::Server
+        );
+        db.save_model_configuration(PK::OpenaiChat, "https://example.test/v1", "p", None)
+            .unwrap();
+        assert_eq!(
+            configuration_with_antigravity_default(&db, None, dm)
+                .unwrap()
+                .provider,
+            PK::OpenaiChat
+        );
+    }
+    struct WaitingAntigravity {
+        entered: Notify,
+        gate: Mutex<Option<oneshot::Receiver<()>>>,
+    }
+    #[async_trait::async_trait]
+    impl AntigravityRuntime for WaitingAntigravity {
+        async fn status(&self) -> AntigravityStatus {
+            self.entered.notify_one();
+            if let Some(g) = self.gate.lock().await.take() {
+                let _ = g.await;
+            }
+            antigravity_status()
+        }
+    }
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn antigravity_selection_unlocks_and_rejects_stale_revision_after_probe() {
+        for changed in [false, true] {
+            let acc = crate::db::TestAccount::new();
+            let (db, peer) = (acc.open(), acc.open());
+            let (tx, rx) = oneshot::channel();
+            let rt = Arc::new(WaitingAntigravity {
+                entered: Notify::new(),
+                gate: Mutex::new(Some(rx)),
+            });
+            let services = sv(rt.clone(), None);
+            let outer = db.lock_account().unwrap();
+            let mut pending = Box::pin(save(
+                &db,
+                ModelConfigInput {
+                    source: ModelConfigSource::Account,
+                    provider: PK::Antigravity,
+                    base_url: ANTIGRAVITY_BASE_URL.into(),
+                    model: "gemini-4-neon-high".into(),
+                    api_key: None,
+                },
+                &services,
+            ));
+            tokio::time::timeout(std::time::Duration::from_secs(5), async {
+                tokio::select! { _ = rt.entered.notified() => {}, r = pending.as_mut() => panic!("did not wait: {r:?}") }
+            }).await.unwrap();
+            if changed {
+                let _l = peer.lock_account().unwrap();
+                peer.set_setting("unrelated.antigravity", "changed")
+                    .unwrap();
+            }
+            tx.send(()).unwrap();
+            let res = pending.await;
+            if changed {
+                assert!(matches!(res, Err(AppError::Conflict(_))));
+            } else {
+                assert_eq!(res.unwrap().provider, PK::Antigravity);
+            }
+            drop(outer);
+        }
+    }
 }

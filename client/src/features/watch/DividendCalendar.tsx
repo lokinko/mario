@@ -1,3 +1,8 @@
+<<<<<<< HEAD
+=======
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Button, Segmented } from "antd";
+>>>>>>> main
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import * as WatchApi from "../../api/watch";
@@ -9,9 +14,35 @@ import {
   Segmented,
 } from "../../components/ui";
 import { formatNumber } from "../../lib/format";
+<<<<<<< HEAD
 import { useRequestGuard } from "../../lib/useRequestGuard";
 import "./watch.css";
 const stages: Record<WatchApi.DividendPlanStage, string> = {
+=======
+import { currentSession } from "../../lib/webSession";
+import {
+  fetchSessionCache,
+  invalidateSessionCache,
+  readSessionCacheEntry,
+} from "../../lib/sessionCache";
+import { DATA_SAVED, SERVER_DATA_UPDATED } from "../../lib/syncEvents";
+import "./dividend-calendar.css";
+
+const CALENDAR_STALE_MS = 60_000;
+const CALENDAR_CACHE_PREFIX = "watch:dividendCalendar:";
+const shanghaiDateTimeFormat = new Intl.DateTimeFormat("zh-CN", {
+  timeZone: "Asia/Shanghai",
+  year: "numeric",
+  month: "numeric",
+  day: "numeric",
+  hour: "2-digit",
+  minute: "2-digit",
+  second: "2-digit",
+  hour12: false,
+});
+
+const stages: Record<DividendPlanStage, string> = {
+>>>>>>> main
   preannounced: "预披露",
   proposed: "董事会预案",
   approved: "已获批准，日期待定",
@@ -42,6 +73,25 @@ const rangeTitle = (s: string, e: string) => {
   const [y1, m1, d1] = s.split("-").map(Number),
     [y2, m2, d2] = e.split("-").map(Number);
   return `${y1}年${m1}月${d1}日 – ${y2 === y1 ? "" : `${y2}年`}${m2}月${d2}日`;
+<<<<<<< HEAD
+=======
+}
+const stamp = (time: string | null) => {
+  if (!time) return "尚未获取";
+  const parsed = new Date(time);
+  return Number.isNaN(parsed.getTime())
+    ? time
+    : shanghaiDateTimeFormat.format(parsed);
+};
+function calendarCacheKey(scope: DividendCalendarScope, from: string) {
+  return `${CALENDAR_CACHE_PREFIX}${scope}:${from}`;
+}
+type CalendarDayEvent = {
+  date: string;
+  label: string;
+  kind: string;
+  row: DividendCalendarEntry;
+>>>>>>> main
 };
 function PlanCard({
   row,
@@ -153,6 +203,7 @@ export function DividendCalendar({
   embedded?: boolean;
   active?: boolean;
 } = {}) {
+<<<<<<< HEAD
   const [scope, setScope] = useState<WatchApi.DividendCalendarScope>("all"),
     [from, setFrom] = useState(""),
     [selected, setSelected] = useState<string | null>(null),
@@ -215,6 +266,177 @@ export function DividendCalendar({
     board?.entries.filter(
       (r) => !selected || dates(r).some((x) => x.date === selected),
     ) ?? [];
+=======
+  const [session] = useState(currentSession);
+  const [scope, setScope] = useState<DividendCalendarScope>("all");
+  const [from, setFrom] = useState("");
+  const [loaded, setLoaded] = useState<{
+    scope: DividendCalendarScope;
+    from: string;
+    board: DividendCalendarBoard;
+    loadedAt: number;
+  }>(() => {
+    const cached = readSessionCacheEntry<DividendCalendarBoard>(
+      session,
+      calendarCacheKey("all", ""),
+      { ttlMs: CALENDAR_STALE_MS },
+    );
+    return cached
+      ? {
+          scope: "all",
+          from: "",
+          board: cached.value,
+          loadedAt: cached.updatedAt,
+        }
+      : (undefined as never);
+  });
+  const [selected, setSelected] = useState<string | null>(null);
+  const [failure, setFailure] = useState<{
+    scope: DividendCalendarScope;
+    from: string;
+    message: string;
+  }>();
+  const [invalidationTick, setInvalidationTick] = useState(0);
+  const staleRef = useRef(false);
+  const loadedRef = useRef(loaded);
+  loadedRef.current = loaded;
+  const cacheKey = calendarCacheKey(scope, from);
+  const cachedForView = readSessionCacheEntry<DividendCalendarBoard>(
+    session,
+    cacheKey,
+    { ttlMs: CALENDAR_STALE_MS },
+  );
+  const board =
+    loaded?.scope === scope && loaded.from === from
+      ? loaded.board
+      : (cachedForView?.value ?? null);
+  const error =
+    failure?.scope === scope && failure.from === from ? failure.message : "";
+  const navigationStart = from || board?.start || loaded?.board.start;
+  const guard = useRequestGuard();
+  const load = useCallback(
+    async (targetScope: DividendCalendarScope, targetFrom: string) => {
+      const current = guard.begin();
+      setFailure(undefined);
+      try {
+        const next = await fetchSessionCache(
+          session,
+          calendarCacheKey(targetScope, targetFrom),
+          () => getDividendCalendar(targetScope, targetFrom),
+          { persist: "memory" },
+        );
+        if (current()) {
+          staleRef.current = false;
+          setLoaded({
+            scope: targetScope,
+            from: targetFrom,
+            board: next,
+            loadedAt: Date.now(),
+          });
+        }
+      } catch (err) {
+        if (current())
+          setFailure({
+            scope: targetScope,
+            from: targetFrom,
+            message: String(err),
+          });
+      }
+    },
+    [guard, session],
+  );
+  useEffect(() => {
+    const onInvalidate = () => {
+      invalidateSessionCache(session, (key) =>
+        key.startsWith(CALENDAR_CACHE_PREFIX),
+      );
+      staleRef.current = true;
+      setInvalidationTick((value) => value + 1);
+    };
+    window.addEventListener(SERVER_DATA_UPDATED, onInvalidate);
+    window.addEventListener(DATA_SAVED, onInvalidate);
+    return () => {
+      window.removeEventListener(SERVER_DATA_UPDATED, onInvalidate);
+      window.removeEventListener(DATA_SAVED, onInvalidate);
+    };
+  }, [session]);
+  useEffect(() => {
+    if (!active) return;
+    const key = calendarCacheKey(scope, from);
+    const cached = readSessionCacheEntry<DividendCalendarBoard>(session, key, {
+      ttlMs: CALENDAR_STALE_MS,
+    });
+    const hasFreshInState =
+      loadedRef.current?.scope === scope &&
+      loadedRef.current.from === from &&
+      !staleRef.current &&
+      Date.now() - loadedRef.current.loadedAt < CALENDAR_STALE_MS;
+    if (cached && !cached.stale && !staleRef.current) {
+      if (
+        loadedRef.current?.scope !== scope ||
+        loadedRef.current.from !== from
+      ) {
+        setLoaded({
+          scope,
+          from,
+          board: cached.value,
+          loadedAt: cached.updatedAt,
+        });
+      }
+    } else if (!hasFreshInState) {
+      void load(scope, from);
+    }
+    const interval = window.setInterval(() => {
+      if (document.visibilityState === "visible") void load(scope, from);
+    }, 30000);
+    return () => {
+      window.clearInterval(interval);
+      guard.invalidate();
+    };
+  }, [active, scope, from, invalidationTick, load, guard, session]);
+  const boardStart = board?.start;
+  const eventsByDate = useMemo(() => {
+    const map = new Map<string, CalendarDayEvent[]>();
+    for (const row of board?.entries ?? []) {
+      for (const item of dates(row)) {
+        const list = map.get(item.date);
+        const event = { ...item, row };
+        if (list) list.push(event);
+        else map.set(item.date, [event]);
+      }
+    }
+    return map;
+  }, [board?.entries]);
+  const days = useMemo(
+    () =>
+      boardStart
+        ? Array.from({ length: 30 }, (_, i) => addDays(boardStart, i))
+        : [],
+    [boardStart],
+  );
+  const offset = useMemo(
+    () =>
+      boardStart
+        ? (new Date(`${boardStart}T00:00:00Z`).getUTCDay() + 6) % 7
+        : 0,
+    [boardStart],
+  );
+  const relevant = useMemo(() => {
+    if (!board) return [];
+    if (!selected) return board.entries;
+    const dayEvents = eventsByDate.get(selected);
+    if (!dayEvents?.length) return [];
+    const seen = new Set<string>();
+    const rows: DividendCalendarEntry[] = [];
+    for (const event of dayEvents) {
+      if (!seen.has(event.row.plan.id)) {
+        seen.add(event.row.plan.id);
+        rows.push(event.row);
+      }
+    }
+    return rows;
+  }, [board, selected, eventsByDate]);
+>>>>>>> main
   return (
     <div
       className={
@@ -272,7 +494,7 @@ export function DividendCalendar({
         {error && (
           <Callout tone="danger">
             {error}
-            <Button onClick={() => void load()}>重新读取日历</Button>
+            <Button onClick={() => void load(scope, from)}>重新读取日历</Button>
           </Callout>
         )}
         {!board && !error && <p role="status">正在读取分红日历…</p>}
@@ -292,7 +514,11 @@ export function DividendCalendar({
                   <span key={`e-${i}`} aria-hidden="true" />
                 ))}
                 {days.map((day) => {
+<<<<<<< HEAD
                   const evs = eventsByDay.get(day) ?? [];
+=======
+                  const events = eventsByDate.get(day) ?? [];
+>>>>>>> main
                   return (
                     <Act
                       key={day}

@@ -2,6 +2,8 @@ use crate::{AppError, AppResult};
 use serde::{Deserialize, Serialize};
 // Frozen execution destination. Credentials deliberately have no Debug or serialization.
 st! { #[derive(Clone)] pub(crate) struct ModelTarget { pub config: crate::models::connection::ModelConfig, pub credential: String } }
+/// Fixed local endpoint identifier for the native Antigravity CLI channel.
+pub const ANTIGRAVITY_BASE_URL: &str = "antigravity://local";
 /// Model endpoint family. The kebab-case form is the stored setting value and wire format.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -11,6 +13,8 @@ pub enum ModelProviderKind {
     Anthropic,
     /// Local ChatGPT OAuth model reached through the paired bridge.
     CodexBridge,
+    /// Native Antigravity model reached through the local `agy` CLI.
+    Antigravity,
 }
 impl ModelProviderKind {
     pub const fn as_str(self) -> &'static str {
@@ -19,6 +23,7 @@ impl ModelProviderKind {
             Self::OpenaiChat => "openai-chat",
             Self::Anthropic => "anthropic",
             Self::CodexBridge => "codex-bridge",
+            Self::Antigravity => "antigravity",
         }
     }
     /// Native providers call a remote HTTP model API with a stored API key.
@@ -42,9 +47,10 @@ impl std::str::FromStr for ModelProviderKind {
             "openai-chat" => Self::OpenaiChat,
             "anthropic" => Self::Anthropic,
             "codex-bridge" => Self::CodexBridge,
+            "antigravity" => Self::Antigravity,
             _ => {
                 return Err(AppError::Validation(
-                    "请选择 OpenAI Chat Completions、OpenAI Responses、Anthropic Messages 或本机 ChatGPT 桥接"
+                    "请选择 OpenAI Chat Completions、OpenAI Responses、Anthropic Messages、本机 ChatGPT 桥接或 Antigravity 原生模型"
                         .into(),
                 ))
             }
@@ -54,4 +60,27 @@ impl std::str::FromStr for ModelProviderKind {
 /// The destination a stored model credential may be sent to.
 pub(crate) fn model_key_binding(provider: ModelProviderKind, base_url: &str) -> String {
     format!("{} {}", provider, base_url.trim_end_matches('/'))
+}
+#[cfg(test)]
+mod tests {
+    use super::ModelProviderKind;
+    #[test]
+    fn stored_and_wire_names_round_trip() {
+        for kind in [
+            ModelProviderKind::OpenaiResponses,
+            ModelProviderKind::OpenaiChat,
+            ModelProviderKind::Anthropic,
+            ModelProviderKind::CodexBridge,
+            ModelProviderKind::Antigravity,
+        ] {
+            assert_eq!(kind.as_str().parse::<ModelProviderKind>().unwrap(), kind);
+            assert_eq!(
+                serde_json::to_value(kind).unwrap(),
+                serde_json::json!(kind.as_str())
+            );
+        }
+        assert!(!ModelProviderKind::Antigravity.is_native());
+        assert!("openai-compatible".parse::<ModelProviderKind>().is_err());
+        assert!("codex".parse::<ModelProviderKind>().is_err());
+    }
 }

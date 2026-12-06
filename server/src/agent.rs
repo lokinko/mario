@@ -77,11 +77,14 @@ impl AnalysisExecutor for AgentExecutor {
         crate::ai::generate_daily_review(local_provider(c, k, None)?.as_ref(), &i).await
     }
 }
+/// The remote Agent endpoint, unless the model runs locally (ChatGPT bridge or Antigravity CLI).
 fn remote_agent(config: &ModelConfig) -> R<Option<(String, String)>> {
-    let Some(ep) = std::env::var("MARIO_AGENT_URL")
-        .ok()
-        .filter(|_| config.provider != ModelProviderKind::CodexBridge)
-    else {
+    let Some(ep) = std::env::var("MARIO_AGENT_URL").ok().filter(|_| {
+        !matches!(
+            config.provider,
+            ModelProviderKind::CodexBridge | ModelProviderKind::Antigravity
+        )
+    }) else {
         return Ok(None);
     };
     let tok = std::env::var("MARIO_AGENT_TOKEN")
@@ -108,12 +111,18 @@ fn local_provider(
     key: Option<String>,
     ev: Option<EventSender>,
 ) -> R<Box<dyn ModelProvider>> {
-    Ok(if c.provider == ModelProviderKind::CodexBridge {
-        let k = key.ok_or_else(|| AppError::Validation("请先配对本机 ChatGPT 桥接".into()))?;
-        Box::new(crate::ai::bridge::BridgeProvider::new(k, c.model).with_events(ev))
-    } else {
-        let k = key.ok_or_else(|| AppError::Validation("请配置 API Key".into()))?;
-        Box::new(NativeModelProvider::new(c.provider, c.base_url, c.model, k)?.with_events(ev))
+    Ok(match c.provider {
+        ModelProviderKind::CodexBridge => {
+            let k = key.ok_or_else(|| AppError::Validation("请先配对本机 ChatGPT 桥接".into()))?;
+            Box::new(crate::ai::bridge::BridgeProvider::new(k, c.model).with_events(ev))
+        }
+        ModelProviderKind::Antigravity => {
+            Box::new(crate::ai::antigravity::AntigravityProvider::new(c.model)?.with_events(ev))
+        }
+        _ => {
+            let k = key.ok_or_else(|| AppError::Validation("请配置 API Key".into()))?;
+            Box::new(NativeModelProvider::new(c.provider, c.base_url, c.model, k)?.with_events(ev))
+        }
     })
 }
 async fn with_timeout<T>(dur: Duration, msg: &str, f: impl Future<Output = R<T>>) -> R<T> {

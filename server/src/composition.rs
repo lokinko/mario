@@ -22,6 +22,7 @@ pub(crate) fn model_services() -> Arc<ModelServices> {
         connector: Arc::new(crate::ai::management::ModelConnectorAdapter),
         bridges: Arc::new(crate::ai::management::BridgeRegistryAdapter),
         catalog: Arc::new(crate::ai::model_catalog::OpenAiModelCatalog::default()),
+        antigravity: Arc::new(crate::ai::management::AntigravityRuntimeAdapter),
         server: None,
     })
 }
@@ -41,7 +42,8 @@ impl MarketRuntime {
     pub fn start_account_tasks(&mut self, accounts: Arc<Accounts>, pool: Arc<ConnectionPool>) {
         let (services, acc1, pool1) = (self.services.clone(), accounts.clone(), pool.clone());
         self.tasks.push(tokio::spawn(async move {
-            let mut iv = staggered_interval(15, 300);
+            tracing::info!("holding closing price background checks started; first run in 30s and every 5 minutes");
+            let mut iv = staggered_interval(30, 300);
             loop {
                 iv.tick().await;
                 for user in acc1.user_ids().unwrap_or_default() {
@@ -59,7 +61,7 @@ impl MarketRuntime {
             self.dividend_plans.clone(),
         );
         self.tasks.push(tokio::spawn(async move {
-            let mut iv = staggered_interval(45, 1800);
+            let mut iv = staggered_interval(90, 1800);
             loop {
                 iv.tick().await;
                 let (m, p) = tokio::join!(catalog.refresh(None, false), async {
@@ -81,7 +83,7 @@ impl MarketRuntime {
         }));
         let (provider, plans) = (self.watch_provider.clone(), self.dividend_plans.clone());
         self.tasks.push(tokio::spawn(async move {
-            let mut iv = staggered_interval(90, 1800);
+            let mut iv = staggered_interval(60, 1800);
             loop {
                 iv.tick().await;
                 for user in accounts.user_ids().unwrap_or_default() {
@@ -172,7 +174,7 @@ impl MarketRuntime {
             crate::market_data::price_universe::Csi300Source::new()?,
         );
         let price_task = tokio::spawn(async move {
-            let mut iv = staggered_interval(5, 300);
+            let mut iv = staggered_interval(15, 300);
             loop {
                 iv.tick().await;
                 if let Err(error) = refresh_prices.refresh_universe(&universe_source).await {
@@ -182,7 +184,7 @@ impl MarketRuntime {
             }
         });
         let fx_task = tokio::spawn(async move {
-            let mut iv = staggered_interval(10, 3600);
+            let mut iv = staggered_interval(5, 3600);
             loop {
                 iv.tick().await;
                 let q = FxRateQuery {

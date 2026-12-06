@@ -85,6 +85,7 @@ export function useApplicationData(view: View) {
       const nextModelError =
         modelResult.status === "rejected" ? String(modelResult.reason) : "";
       if (protectDrafts && protectDraft()) return false;
+      SC.invalidateSessionCache(session);
       if (nextModel) setModel(nextModel);
       setModelError(nextModelError);
       setSnapshotState(next);

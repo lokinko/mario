@@ -1,36 +1,335 @@
-.daily-review-toolbar,
-.daily-review-filters,
-.daily-review-card-head,
-.daily-review-card-actions {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: var(--space-2);
-}
-.daily-review-card-head {
-  justify-content: space-between;
-}
-.daily-review-feed {
+.daily-review-page {
   display: flex;
   flex-direction: column;
   gap: var(--space-3);
 }
-.daily-review-card {
+.daily-review-page .page-header {
+  margin-bottom: 0;
+}
+.daily-review-actions,
+.daily-review-status-bar,
+.daily-review-filters,
+.daily-review-filter-chips,
+.daily-review-filter-controls,
+.feed-card-head,
+.feed-author,
+.feed-head-badges,
+.feed-metrics,
+.feed-tags,
+.feed-card-footer,
+.feed-footer-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+.daily-review-status-bar {
+  gap: var(--space-1) var(--space-3);
+  padding: 6px var(--space-3);
   background: var(--surface);
   border: 1px solid var(--line);
   border-radius: var(--radius-md);
-  padding: var(--space-4);
+  color: var(--text-3);
+  font-size: var(--fs-caption);
 }
-.daily-review-card.is-unread {
-  border-left: 3px solid var(--brand);
+.daily-review-status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: var(--brand-tint);
+  color: var(--brand);
+  font-weight: 600;
+  font-size: var(--fs-caption);
 }
-.daily-review-card.tone-positive {
-  border-left-color: var(--up);
+.daily-review-status-pill.paused {
+  background: var(--surface-sunken);
+  color: var(--text-3);
 }
-.daily-review-card.tone-negative {
-  border-left-color: var(--down);
+.daily-review-filters,
+.feed-card-head,
+.feed-card-footer {
+  justify-content: space-between;
 }
-.daily-review-meta {
+.daily-review-filter-chips,
+.feed-author,
+.feed-head-badges,
+.feed-metrics {
+  gap: 6px;
+}
+.daily-review-filter-controls,
+.feed-footer-actions {
+  margin-left: auto;
+}
+.feed-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  min-height: 28px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--text-2);
+  font-size: var(--fs-caption);
+}
+.feed-chip:hover {
+  background: var(--surface-hover);
+  border-color: var(--line-strong);
+}
+.feed-chip[aria-pressed="true"] {
+  background: var(--brand);
+  border-color: var(--brand);
+  color: var(--on-brand);
+  font-weight: 600;
+}
+.feed-chip-count {
+  padding: 0 5px;
+  border-radius: 999px;
+  background: rgb(255 255 255 / 22%);
+  font-size: 11px;
+  font-weight: 700;
+}
+.feed-chip:not([aria-pressed="true"]) .feed-chip-count {
+  background: var(--danger-tint);
+  color: var(--danger);
+}
+.daily-review-select {
+  display: inline-flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
   font-size: var(--fs-caption);
   color: var(--text-3);
+}
+.daily-review-select select {
+  min-height: 30px;
+  padding: 3px 8px;
+  font-size: var(--fs-caption);
+}
+.daily-review-reset {
+  font-size: var(--fs-caption);
+  padding: 4px 6px;
+  white-space: nowrap;
+}
+.daily-review-stream,
+.feed-sources,
+.daily-review-settings-form,
+.daily-review-run-history {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+.daily-review-load-more {
+  display: flex;
+  justify-content: center;
+  padding: var(--space-2) 0 var(--space-4);
+}
+.feed-day-divider {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin: var(--space-1) 0 var(--space-2);
+  color: var(--text-3);
+  font-size: var(--fs-caption);
+  font-weight: 600;
+}
+.feed-day-divider::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--line);
+}
+.feed-card {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  padding: var(--space-3) var(--space-4);
+  box-shadow: var(--shadow-card);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+.feed-card.unread {
+  border-left: 3px solid var(--brand);
+}
+.feed-avatar {
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  background: var(--accent-tint);
+  color: var(--accent);
+}
+.feed-avatar.kind-portfolioSummary,
+.feed-avatar.kind-holdingMove {
+  background: var(--brand-tint);
+  color: var(--brand);
+}
+.feed-avatar.kind-officialAnnouncement {
+  background: var(--warning-tint);
+  color: var(--warning);
+}
+.feed-avatar.kind-dividendUpdate,
+.feed-avatar.kind-watchSignal {
+  background: var(--success-tint);
+  color: var(--success);
+}
+.feed-avatar.kind-aiInsight,
+.feed-avatar.kind-externalClue {
+  background: var(--info-tint);
+  color: var(--info);
+}
+.feed-author-name {
+  font-weight: 600;
+  font-size: var(--fs-caption);
+}
+.feed-time {
+  font-size: var(--fs-caption);
+  color: var(--text-4);
+}
+.feed-unread-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: var(--brand);
+}
+.feed-card-title {
+  margin: 0;
+  font-size: var(--fs-body);
+  font-weight: 600;
+  line-height: 1.4;
+}
+.feed-card-summary,
+.feed-card-body {
+  margin: 0;
+  font-size: var(--fs-body-sm);
+  line-height: 1.55;
+  color: var(--text-2);
+}
+.feed-card-body {
+  white-space: pre-wrap;
+  background: var(--surface-sunken);
+  border-radius: var(--radius-sm);
+  padding: var(--space-2) var(--space-3);
+}
+.feed-metric {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
+  padding: 3px 8px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-sunken);
+  border: 1px solid var(--line);
+  font-size: var(--fs-caption);
+}
+.feed-metric-label {
+  color: var(--text-4);
+}
+.feed-metric-value {
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+.feed-metric.tone-positive {
+  background: var(--up-tint);
+  border-color: transparent;
+}
+.feed-metric.tone-positive .feed-metric-value {
+  color: var(--up);
+}
+.feed-metric.tone-negative {
+  background: var(--down-tint);
+  border-color: transparent;
+}
+.feed-metric.tone-negative .feed-metric-value {
+  color: var(--down);
+}
+.feed-source-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: var(--fs-caption);
+  color: var(--brand);
+  text-decoration: none;
+  word-break: break-all;
+}
+.feed-tag {
+  font-size: 11px;
+  color: var(--text-3);
+  background: var(--surface-sunken);
+  padding: 1px 7px;
+  border-radius: 999px;
+}
+.feed-card-footer {
+  padding-top: var(--space-2);
+  border-top: 1px solid var(--line);
+}
+.feed-action-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: 0;
+  background: transparent;
+  color: var(--text-3);
+  font-size: var(--fs-caption);
+  padding: 3px 7px;
+  border-radius: var(--radius-sm);
+}
+.feed-action-btn:hover {
+  background: var(--surface-hover);
+  color: var(--text-1);
+}
+.feed-action-btn.primary-link {
+  color: var(--brand);
+  font-weight: 500;
+}
+.daily-review-toggle {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-3);
+  border-radius: var(--radius-md);
+  background: var(--surface-sunken);
+  border: 1px solid var(--line);
+}
+.daily-review-toggle span {
+  font-weight: 600;
+  color: var(--text-1);
+}
+.daily-review-toggle small {
+  display: block;
+  color: var(--text-3);
+  font-size: var(--fs-caption);
+  margin-top: 2px;
+}
+.daily-review-run-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: 6px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-sunken);
+  font-size: var(--fs-caption);
+  color: var(--text-2);
+}
+@media (max-width: 720px) {
+  .feed-card {
+    padding: var(--space-3);
+  }
+  .daily-review-filter-controls {
+    margin-left: 0;
+  }
+}
+@media (max-width: 600px) {
+  .daily-review-select select {
+    min-height: 36px;
+  }
 }

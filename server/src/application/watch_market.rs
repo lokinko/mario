@@ -51,6 +51,22 @@ impl SecurityMarketProvider for SharedWatchProvider {
             }
         }
     }
+    fn dividend_seeds(
+        &self,
+        symbols: &[String],
+        day: NaiveDate,
+    ) -> BTreeMap<String, DividendHistory> {
+        match self.store.get_many(symbols) {
+            Ok(histories) => histories
+                .into_iter()
+                .filter(|(_, history)| history.basis.as_of <= day)
+                .collect(),
+            Err(error) => {
+                tracing::warn!(%error, "public dividend batch lookup failed");
+                BTreeMap::new()
+            }
+        }
+    }
     async fn dividends(&self, symbol: &str, day: NaiveDate) -> AppResult<DividendHistory> {
         let lock = self.symbol_lock(symbol).await;
         let _guard = lock.lock().await;

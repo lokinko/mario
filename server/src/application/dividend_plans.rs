@@ -6,7 +6,8 @@ use chrono::{NaiveDate, Utc};
 use std::collections::BTreeMap;
 use std::sync::{Arc, Weak};
 use std::time::Duration;
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, Semaphore};
+const REFRESH_CONCURRENCY: usize = 6;
 st! { pub(crate) struct PublicDividendPlanService { store: Arc<PublicDividendPlans>, provider: Arc<dyn DividendPlanProvider>, locks: Mutex<BTreeMap<String, Weak<Mutex<()>>>> } }
 impl PublicDividendPlanService {
     pub fn new(store: Arc<PublicDividendPlans>, provider: Arc<dyn DividendPlanProvider>) -> Self {
@@ -21,14 +22,21 @@ impl PublicDividendPlanService {
         let day = Utc::now()
             .with_timezone(&chrono_tz::Asia::Shanghai)
             .date_naive();
-        let mut tasks = tokio::task::JoinSet::new();
         let symbols = symbols
             .iter()
             .map(|symbol| crate::models::market::canonical_symbol(symbol))
             .collect::<AppResult<std::collections::BTreeSet<_>>>()?;
+        let semaphore = Arc::new(Semaphore::new(REFRESH_CONCURRENCY));
+        let mut tasks = tokio::task::JoinSet::new();
         for symbol in symbols {
             let service = self.clone();
-            tasks.spawn(async move { service.check(&symbol, day, deadline).await });
+            let semaphore = semaphore.clone();
+            tasks.spawn(async move {
+                let Ok(_permit) = semaphore.acquire_owned().await else {
+                    return Ok(());
+                };
+                service.check(&symbol, day, deadline).await
+            });
         }
         while let Some(result) = tasks.join_next().await {
             result.map_err(|error| AppError::MarketData(error.to_string()))??;
@@ -94,6 +102,25 @@ impl DividendPlanReader for PublicDividendPlanService {
     fn snapshot(&self, symbol: &str) -> AppResult<PlanSnapshot> {
         self.store
             .calendar_snapshot(&crate::models::market::canonical_symbol(symbol)?)
+    }
+    fn snapshots(&self, symbols: &[String]) -> AppResult<BTreeMap<String, PlanSnapshot>> {
+        if symbols.is_empty() {
+            return Ok(BTreeMap::new());
+        }
+        let mut pairs = Vec::with_capacity(symbols.len());
+        let mut canonical = Vec::with_capacity(symbols.len());
+        for symbol in symbols {
+            let normalized = crate::models::market::canonical_symbol(symbol)?;
+            canonical.push(normalized.clone());
+            pairs.push((symbol.clone(), normalized));
+        }
+        let fetched = self.store.calendar_snapshots(&canonical)?;
+        let mut out = BTreeMap::new();
+        for (original, normalized) in pairs {
+            let snapshot = fetched.get(&normalized).cloned().unwrap_or_default();
+            out.insert(original, snapshot);
+        }
+        Ok(out)
     }
 }
 #[cfg(test)]

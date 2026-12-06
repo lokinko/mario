@@ -23,8 +23,8 @@ use std::path::PathBuf;
 use std::sync::{Arc, PoisonError, RwLock};
 use std::time::{Duration, Instant};
 use tower_http::{compression::CompressionLayer, cors::CorsLayer, trace::TraceLayer};
-const REQUEST_SLOTS: usize = 24;
-const IDLE_TENANT_CONNECTIONS: usize = 16;
+const REQUEST_SLOTS: usize = 16;
+const IDLE_TENANT_CONNECTIONS: usize = 8;
 const AUTH_SLOTS: usize = 2;
 const READ_CACHE_TTL: Duration = Duration::from_secs(10);
 sdto! { struct ServerInfo { mode: &'static str, database: &'static str, protocol: u32, codex_bridge: u32, analysis_timeout_seconds: u64, codex_max_attempts: usize, public_dividend_data: u32 } }
@@ -79,6 +79,17 @@ pub async fn serve<F: Future<Output = ()> + Send + 'static>(
         state.model_services.clone(),
         state.analysis_executor.clone(),
     );
+    let app = build_app(state, web_dir)?;
+    let listener = tokio::net::TcpListener::bind(address).await?;
+    tracing::info!(%address,"hosted service started");
+    axum::serve(listener, app)
+        .with_graceful_shutdown(shutdown)
+        .await?;
+    drop(mr);
+    Ok(())
+}
+
+fn build_app(state: Arc<HostedState>, web_dir: Option<PathBuf>) -> R<Router> {
     let private = api_router()
         .route("/api/sync/version", get(version))
         .route("/api/data/export", get(export))
@@ -101,7 +112,6 @@ pub async fn serve<F: Future<Output = ()> + Send + 'static>(
         .merge(public)
         .merge(crate::http::codex_bridge::worker_router())
         .layer(DefaultBodyLimit::max(64 * 1024 * 1024))
-        .layer(CompressionLayer::new().gzip(true))
         .layer(cors_layer()?)
         .layer(middleware::map_response(|mut r: Response| async move {
             r.headers_mut()
@@ -114,13 +124,7 @@ pub async fn serve<F: Future<Output = ()> + Send + 'static>(
     if let Some(dir) = web_dir {
         app = app.merge(web_router(&dir));
     }
-    let listener = tokio::net::TcpListener::bind(address).await?;
-    tracing::info!(%address, "hosted service started");
-    axum::serve(listener, app)
-        .with_graceful_shutdown(shutdown)
-        .await?;
-    drop(mr);
-    Ok(())
+    Ok(app.layer(CompressionLayer::new().gzip(true)))
 }
 async fn server_info() -> Json<ServerInfo> {
     Json(ServerInfo {
@@ -377,5 +381,178 @@ mod web_tests {
                 expected
             );
         }
+    }
+
+    #[tokio::test]
+    async fn compressed_json_responses_preserve_no_store_and_data_revision() {
+        use super::*;
+        use crate::application::portfolio::MarketServices;
+        use std::sync::Arc;
+
+        struct StubProvider;
+        #[async_trait::async_trait]
+        impl crate::ports::market::FxRateProvider for StubProvider {
+            async fn quote(
+                &self,
+                _: &crate::models::market::quotes::FxRateQuery,
+            ) -> R<crate::models::market::quotes::FxRateQuote> {
+                Err(E::MarketData("stub".into()))
+            }
+        }
+        #[async_trait::async_trait]
+        impl crate::ports::market::SecurityPriceProvider for StubProvider {
+            async fn quote(
+                &self,
+                _: &crate::models::market::quotes::SecurityPriceQuery,
+            ) -> R<crate::models::market::quotes::SecurityPriceQuote> {
+                Err(E::MarketData("stub".into()))
+            }
+        }
+        #[async_trait::async_trait]
+        impl crate::ports::market::SecurityMarketProvider for StubProvider {
+            async fn dividends(
+                &self,
+                _: &str,
+                _: chrono::NaiveDate,
+            ) -> R<crate::models::market::dividends::DividendHistory> {
+                Err(E::MarketData("stub".into()))
+            }
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("assets")).unwrap();
+        std::fs::write(
+            dir.path().join("index.html"),
+            "<html><body>mario</body></html>",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.path().join("assets/index-abc.js"),
+            "export const data = 'mario-bundle-payload-'.repeat(40);\n".repeat(10),
+        )
+        .unwrap();
+
+        crate::secrets::use_test_master_key();
+        let url = std::env::var("MARIO_TEST_DATABASE_URL").unwrap();
+        let accounts = Arc::new(Accounts::open(url).unwrap());
+        let session = accounts
+            .register(&Credentials {
+                email: format!("gzip-{}@example.test", uuid::Uuid::new_v4()),
+                password: "long-password-1234".into(),
+            })
+            .unwrap();
+        let provider = Arc::new(StubProvider);
+        let (calendar, plans) = crate::application::dividend_calendar::tests::fixture_services();
+        let state = Arc::new(HostedState {
+            tenant_connections: Arc::new(crate::storage::ConnectionPool::new(
+                accounts.url.clone(),
+                4,
+            )),
+            model_services: crate::composition::model_services(),
+            accounts,
+            openai: None,
+            slots: tokio::sync::Semaphore::new(REQUEST_SLOTS),
+            auth_slots: tokio::sync::Semaphore::new(AUTH_SLOTS),
+            read_cache: RwLock::new(HashMap::new()),
+            market: Arc::new(MarketServices::new(provider.clone(), provider.clone())),
+            public_prices: Arc::new(crate::application::public_prices::PublicPriceService::new(
+                Arc::new(crate::db::PublicPrices::test()),
+                Arc::new(crate::market_data::PublicMarketSource::new().unwrap()),
+            )),
+            watch_provider: provider,
+            watch_catalog: crate::application::watch_catalog::tests::fixture_service(),
+            dividend_calendar: calendar,
+            dividend_plans: plans,
+            announcements: crate::application::announcements::tests::fixture_service(),
+            analysis_executor: Arc::new(crate::agent::AgentExecutor),
+        });
+        let app = build_app(state, Some(dir.path().to_path_buf())).unwrap();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+        let raw_client = reqwest::Client::builder().no_gzip().build().unwrap();
+        let gzip_res = raw_client
+            .get(format!("{base}/api/watch/catalog"))
+            .bearer_auth(&session.token)
+            .header(header::ACCEPT_ENCODING, "gzip")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(gzip_res.status(), StatusCode::OK);
+        assert_eq!(
+            gzip_res
+                .headers()
+                .get(header::CONTENT_ENCODING)
+                .and_then(|v| v.to_str().ok()),
+            Some("gzip")
+        );
+        assert_eq!(
+            gzip_res
+                .headers()
+                .get(header::CACHE_CONTROL)
+                .and_then(|v| v.to_str().ok()),
+            Some("no-store")
+        );
+        assert!(gzip_res.headers().get("x-data-revision").is_some());
+        let compressed_bytes = gzip_res.bytes().await.unwrap();
+        assert!(compressed_bytes.starts_with(&[0x1f, 0x8b]));
+
+        // Plain request returns full uncompressed JSON; gzip shrinks the large catalog substantially.
+        let plain_res = raw_client
+            .get(format!("{base}/api/watch/catalog"))
+            .bearer_auth(&session.token)
+            .header(header::ACCEPT_ENCODING, "identity")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(plain_res.status(), StatusCode::OK);
+        assert!(plain_res.headers().get(header::CONTENT_ENCODING).is_none());
+        let plain_bytes = plain_res.bytes().await.unwrap();
+        assert!(
+            compressed_bytes.len() * 3 < plain_bytes.len(),
+            "expected gzip to compress catalog by >66%: {} vs {}",
+            compressed_bytes.len(),
+            plain_bytes.len()
+        );
+
+        // Auto-decompressing client parses valid JSON transparently.
+        let auto_client = reqwest::Client::new();
+        let decoded: serde_json::Value = auto_client
+            .get(format!("{base}/api/watch/catalog"))
+            .bearer_auth(&session.token)
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert!(decoded["catalog"]["industries"].is_array());
+        assert!(decoded["rows"].is_array());
+
+        // Static fingerprinted assets are also gzip-compressed while keeping immutable caching.
+        let asset_res = raw_client
+            .get(format!("{base}/assets/index-abc.js"))
+            .header(header::ACCEPT_ENCODING, "gzip")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(asset_res.status(), StatusCode::OK);
+        assert_eq!(
+            asset_res
+                .headers()
+                .get(header::CONTENT_ENCODING)
+                .and_then(|v| v.to_str().ok()),
+            Some("gzip")
+        );
+        assert_eq!(
+            asset_res
+                .headers()
+                .get(header::CACHE_CONTROL)
+                .and_then(|v| v.to_str().ok()),
+            Some("public, max-age=31536000, immutable")
+        );
+
+        server.abort();
     }
 }

@@ -37,7 +37,14 @@ impl Database {
         histories: &BTreeMap<String, crate::models::market::dividends::DividendHistory>,
         today: chrono::NaiveDate,
     ) -> R<crate::models::accounting::DividendIncome> {
-        super::amounts::trailing_dividends(&self.snapshot()?, histories, today)
+        Self::trailing_dividends_for_snapshot(&self.snapshot()?, histories, today)
+    }
+    pub fn trailing_dividends_for_snapshot(
+        snapshot: &pm::Snapshot,
+        histories: &BTreeMap<String, crate::models::market::dividends::DividendHistory>,
+        today: chrono::NaiveDate,
+    ) -> R<crate::models::accounting::DividendIncome> {
+        super::amounts::trailing_dividends(snapshot, histories, today)
     }
     pub fn base_currency(&self) -> R<String> {
         Ok(self

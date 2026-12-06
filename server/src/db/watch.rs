@@ -4,15 +4,21 @@ use crate::models::watch::{WatchEntry, WatchInput, WatchRow, WatchStatus, MAX_WA
 use crate::{db::Database, storage::params, AppError, AppResult};
 mod rules;
 use chrono::{Datelike, Duration, NaiveDate, Utc};
+fn summary_payload(observation: &Observation) -> AppResult<String> {
+    let mut summary = observation.clone();
+    summary.trends = None;
+    summary.dividend_history = None;
+    Ok(serde_json::to_string(&summary)?)
+}
 /// One query for entry state, the latest observation and unread status. The list
-/// projection discards heavy evidence in PostgreSQL before transfer and JSON parsing.
+/// projection reads the persisted `summary_payload` directly without runtime JSONB stripping.
 fn watch_rows(
     conn: &crate::storage::Connection,
     symbol: Option<&str>,
     rules: &crate::models::watch::rules::WatchRules,
 ) -> AppResult<Vec<WatchRow>> {
     let values = conn.query_all(
-        "SELECT e.payload,e.checked_at,e.checked_for,e.refresh_failed, CASE WHEN $1::text IS NULL THEN (o.payload::jsonb - 'trends' - 'dividendHistory')::text ELSE o.payload END, EXISTS(SELECT 1 FROM watch_observations a WHERE a.symbol=e.symbol AND a.alert=1 AND a.read_at IS NULL) FROM watch_entries e LEFT JOIN LATERAL (SELECT payload FROM watch_observations WHERE symbol=e.symbol ORDER BY day DESC LIMIT 1) o ON TRUE WHERE ($1::text IS NULL OR e.symbol=$1) ORDER BY e.symbol",
+        "SELECT e.payload,e.checked_at,e.checked_for,e.refresh_failed, CASE WHEN $1::text IS NULL THEN COALESCE(o.summary_payload, (o.payload::jsonb - 'trends' - 'dividendHistory')::text) ELSE o.payload END, EXISTS(SELECT 1 FROM watch_observations a WHERE a.symbol=e.symbol AND a.alert=1 AND a.read_at IS NULL) FROM watch_entries e LEFT JOIN LATERAL (SELECT payload, summary_payload FROM watch_observations WHERE symbol=e.symbol ORDER BY day DESC LIMIT 1) o ON TRUE WHERE ($1::text IS NULL OR e.symbol=$1) ORDER BY e.symbol",
         [symbol],
         |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?, r.get::<_, Option<String>>(2)?, r.get::<_, i64>(3)? != 0, r.get::<_, Option<String>>(4)?, r.get::<_, bool>(5)?)),
     )?;
@@ -149,7 +155,7 @@ impl Database {
         let conn = self.conn()?;
         let rows = watch_rows(&conn, None, &rules)?;
         let weekly = conn.query_json_vec(
-            "SELECT (payload::jsonb - 'trends' - 'dividendHistory')::text FROM watch_observations WHERE day >= $1 AND day <= $2 ORDER BY day,symbol",
+            "SELECT COALESCE(summary_payload, (payload::jsonb - 'trends' - 'dividendHistory')::text) FROM watch_observations WHERE day >= $1 AND day <= $2 ORDER BY day,symbol",
             params![start.to_string(), end.to_string()],
         )?;
         Ok(WatchBoard {
@@ -226,8 +232,17 @@ impl Database {
             {
                 return Ok(());
             }
-            let known = tx.query_json_vec::<Observation>("SELECT (payload::jsonb - 'trends' - 'dividendHistory')::text FROM watch_observations WHERE symbol=$1 ORDER BY day DESC", [symbol])?
-                .into_iter().map(|mut p| { p.apply_rules(&rules); p }).find(|p| p.status != WatchStatus::Incomplete);
+            let known = tx
+                .query_json_vec::<Observation>(
+                    "SELECT COALESCE(summary_payload, (payload::jsonb - 'trends' - 'dividendHistory')::text) FROM watch_observations WHERE symbol=$1 ORDER BY day DESC",
+                    [symbol],
+                )?
+                .into_iter()
+                .map(|mut p| {
+                    p.apply_rules(&rules);
+                    p
+                })
+                .find(|p| p.status != WatchStatus::Incomplete);
             let alert = observation.status != WatchStatus::Incomplete
                 && known.map_or(observation.status == WatchStatus::Attention, |v| {
                     v.status != observation.status
@@ -238,7 +253,11 @@ impl Database {
                 p != *observation
             });
             if changed {
-                tx.execute("INSERT INTO watch_observations(symbol,day,payload,alert,read_at) VALUES ($1,$2,$3,$4,NULL) ON CONFLICT(symbol,day) DO UPDATE SET payload=excluded.payload, alert=GREATEST(watch_observations.alert,excluded.alert), read_at=CASE WHEN excluded.alert=1 THEN NULL ELSE watch_observations.read_at END", params![symbol, observation.observed_on, serde_json::to_string(observation)?, i64::from(alert)])?;
+                let summary = summary_payload(observation)?;
+                tx.execute(
+                    "INSERT INTO watch_observations(symbol,day,payload,summary_payload,alert,read_at) VALUES ($1,$2,$3,$4,$5,NULL) ON CONFLICT(symbol,day) DO UPDATE SET payload=excluded.payload, summary_payload=excluded.summary_payload, alert=GREATEST(watch_observations.alert,excluded.alert), read_at=CASE WHEN excluded.alert=1 THEN NULL ELSE watch_observations.read_at END",
+                    params![symbol, observation.observed_on, serde_json::to_string(observation)?, summary, i64::from(alert)],
+                )?;
             }
         }
         tx.execute("UPDATE watch_entries SET checked_at=$2,refresh_failed=$3,checked_for=$4 WHERE symbol=$1", params![symbol, checked_at, i64::from(result.is_none()), checked_for.to_string()])?;
@@ -288,6 +307,11 @@ pub(super) fn validate(conn: &crate::storage::Connection) -> AppResult<()> {
                 || chrono::DateTime::parse_from_rfc3339(&value.checked_at).is_err(),
             "观察历史备份无效"
         );
+        let summary = summary_payload(&value)?;
+        conn.execute(
+            "UPDATE watch_observations SET summary_payload=$3 WHERE symbol=$1 AND day=$2 AND summary_payload IS NULL",
+            params![symbol, day, summary],
+        )?;
     }
     for history in
         conn.query_json_vec::<DividendHistory>("SELECT payload FROM watch_dividends", [])?
@@ -295,4 +319,83 @@ pub(super) fn validate(conn: &crate::storage::Connection) -> AppResult<()> {
         history.validate()?;
     }
     Ok(())
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::models::watch::{evaluate, tests::market_fixture};
+    #[test]
+    fn summary_payload_persists_and_migrates_from_v23() {
+        let url = std::env::var("MARIO_TEST_DATABASE_URL").unwrap();
+        let user_id = format!("watch_mig_{}", uuid::Uuid::new_v4().simple());
+        let db = Database::postgres(&url, &user_id).unwrap();
+        let entry = db
+            .save_watch(WatchInput {
+                symbol: "600036.SS".into(),
+                name: "测试公司".into(),
+                thesis: "长期研究".into(),
+            })
+            .unwrap();
+        let (data, day) = market_fixture();
+        let obs = evaluate(
+            &Default::default(),
+            &entry.input.symbol,
+            &data,
+            day,
+            "2026-07-03T12:00:00Z".into(),
+        );
+        db.save_watch_observation(&entry, Some(&obs), &obs.checked_at, day, None)
+            .unwrap();
+        {
+            let conn = db.conn().unwrap();
+            let raw: Option<String> = conn
+                .query_row(
+                    "SELECT summary_payload FROM watch_observations WHERE symbol=$1 AND day=$2",
+                    params![entry.input.symbol.as_str(), day.to_string()],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            let v: serde_json::Value = serde_json::from_str(raw.as_deref().unwrap()).unwrap();
+            assert!(v.get("trends").is_none() && v.get("dividendHistory").is_none());
+            conn.execute_batch(
+                "UPDATE watch_observations SET summary_payload = NULL;
+                 DROP INDEX IF EXISTS idx_watch_observations_day_symbol;
+                 UPDATE data_revision SET schema_version = 23 WHERE id = 1;",
+            )
+            .unwrap();
+        }
+        drop(db);
+        let migrated = Database::postgres(&url, &user_id).unwrap();
+        let conn = migrated.conn().unwrap();
+        let ver: i64 = conn
+            .query_row(
+                "SELECT schema_version FROM data_revision WHERE id = 1",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(ver, super::super::schema::POSTGRES_SCHEMA_VERSION);
+        let has_idx: bool = conn
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM pg_indexes WHERE schemaname=current_schema() AND indexname='idx_watch_observations_day_symbol')",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert!(has_idx);
+        drop(conn);
+        assert!(migrated.watch_board(day).unwrap().rows[0]
+            .latest
+            .as_ref()
+            .unwrap()
+            .trends
+            .is_none());
+        assert!(migrated
+            .watch_row(&entry.input.symbol)
+            .unwrap()
+            .latest
+            .unwrap()
+            .trends
+            .is_some());
+    }
 }

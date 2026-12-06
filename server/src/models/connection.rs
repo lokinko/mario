@@ -13,5 +13,7 @@ dto! {
     #[derive(Default)] pub(crate) struct CodexBridgeStatus { pub paired: bool, pub online: bool, pub model: Option<String>, pub models: Vec<CodexModel>, #[serde(default)] pub mode: Option<BridgeMode>, #[serde(default)] pub account_label: Option<String>, #[serde(default)] pub auth_required: bool }
     pub struct ModelConfigInput { pub provider: ModelProviderKind, pub base_url: String, pub model: String, pub api_key: Option<String>, #[serde(default)] pub source: ModelConfigSource }
     pub struct ModelConnectionTest { pub ok: bool, pub model: String, pub latency_ms: u128 }
+    #[derive(PartialEq, Eq)] pub struct AntigravityModel { pub model: String, pub display_name: String, #[serde(default)] pub is_default: bool }
+    #[derive(Default, PartialEq, Eq)] pub struct AntigravityStatus { pub available: bool, #[serde(default)] pub default_model: Option<String>, #[serde(default)] pub models: Vec<AntigravityModel>, #[serde(default)] pub error: Option<String> }
 }
 st! { pub(crate) struct BridgePairing { pub id: String, pub code: String } }

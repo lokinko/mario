@@ -7,6 +7,19 @@ export type AccountModelCatalogInput = {
   apiKey?: string | null;
 };
 export type AccountModelCatalog = { models: string[] };
+export type AntigravityModel = {
+  model: string;
+  displayName: string;
+  isDefault: boolean;
+};
+export type AntigravityStatus = {
+  available: boolean;
+  defaultModel?: string | null;
+  models: AntigravityModel[];
+  error?: string | null;
+};
+export const getAntigravityStatus = () =>
+  httpRequest<AntigravityStatus>("/model-config/antigravity");
 export type BridgeMode = "chatgpt";
 export type CodexBridgeStatus = {
   paired: boolean;

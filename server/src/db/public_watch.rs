@@ -2,11 +2,17 @@
 use crate::models::watch::catalog::{Catalog, CatalogSnapshot};
 use crate::storage::{params, Connection, ManagedConn, OptionalRow};
 use crate::AppResult;
-use std::collections::BTreeMap;
-use std::sync::RwLock;
+use std::collections::{BTreeMap, HashMap};
+use std::sync::{atomic::AtomicUsize, Arc, RwLock};
 use std::time::{Duration, Instant};
 const SUMMARIES_CACHE_TTL: Duration = Duration::from_secs(30);
-st! { pub(crate) struct PublicWatch { db: ManagedConn, summaries_cache: RwLock<Option<(BTreeMap<String, CatalogSnapshot>, Instant)>> } }
+const CATALOG_CACHE_TTL: Duration = Duration::from_secs(30);
+type SummariesMap = Arc<BTreeMap<String, CatalogSnapshot>>;
+type CachedCatalogEntry = (Arc<Catalog>, i64, Arc<HashMap<String, String>>);
+st! {
+    struct CatalogCache { catalog: Arc<Catalog>, revision: i64, industries: Arc<HashMap<String, String>>, cached_at: Instant }
+    pub(crate) struct PublicWatch { db: ManagedConn, catalog_cache: RwLock<Option<CatalogCache>>, summaries_cache: RwLock<Option<(SummariesMap, Instant)>>, catalog_loads: AtomicUsize }
+}
 impl PublicWatch {
     pub fn postgres(url: &str) -> AppResult<Self> {
         Self::open(url, "mario_market")
@@ -34,10 +40,28 @@ impl PublicWatch {
         tx.commit()?;
         Ok(Self {
             db: ManagedConn::new(connection, url, schema),
+            catalog_cache: RwLock::new(None),
             summaries_cache: RwLock::new(None),
+            catalog_loads: AtomicUsize::new(0),
         })
     }
-    pub fn catalog(&self) -> AppResult<(Catalog, i64)> {
+    fn load_catalog_cache(&self) -> AppResult<CachedCatalogEntry> {
+        if let Some(c) = self
+            .catalog_cache
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .as_ref()
+        {
+            if c.cached_at.elapsed() < CATALOG_CACHE_TTL {
+                return Ok((
+                    Arc::clone(&c.catalog),
+                    c.revision,
+                    Arc::clone(&c.industries),
+                ));
+            }
+        }
+        self.catalog_loads
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let (payload, revision): (String, i64) = self.db.read(|c| {
             c.query_row(
                 "SELECT payload,revision FROM watch_catalog WHERE id=1",
@@ -45,7 +69,41 @@ impl PublicWatch {
                 |r| Ok((r.get(0)?, r.get(1)?)),
             )
         })?;
-        Ok((Catalog::parse(&payload)?, revision))
+        let parsed = Catalog::parse(&payload)?;
+        let industries = Arc::new(
+            parsed
+                .industries
+                .iter()
+                .flat_map(|ind| {
+                    ind.companies
+                        .iter()
+                        .map(|co| (co.symbol.clone(), ind.name.clone()))
+                })
+                .collect(),
+        );
+        let catalog = Arc::new(parsed);
+        *self
+            .catalog_cache
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(CatalogCache {
+            catalog: Arc::clone(&catalog),
+            revision,
+            industries: Arc::clone(&industries),
+            cached_at: Instant::now(),
+        });
+        Ok((catalog, revision, industries))
+    }
+    pub fn catalog_shared(&self) -> AppResult<(Arc<Catalog>, i64)> {
+        let (catalog, revision, _) = self.load_catalog_cache()?;
+        Ok((catalog, revision))
+    }
+    pub fn industries(&self) -> AppResult<Arc<HashMap<String, String>>> {
+        Ok(self.load_catalog_cache()?.2)
+    }
+    #[cfg(test)]
+    pub(crate) fn catalog_load_count(&self) -> usize {
+        self.catalog_loads
+            .load(std::sync::atomic::Ordering::Relaxed)
     }
     pub fn save_catalog(&self, catalog: &Catalog, revision: i64, user_id: &str) -> AppResult<()> {
         catalog.validate()?;
@@ -77,8 +135,15 @@ impl PublicWatch {
             "公共目录已被更新，请重新读取后核对；当前草稿已保留"
         );
         tx.commit()?;
+        self.invalidate_catalog();
         self.invalidate_summaries();
         Ok(())
+    }
+    fn invalidate_catalog(&self) {
+        *self
+            .catalog_cache
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
     }
     fn invalidate_summaries(&self) {
         *self
@@ -118,6 +183,7 @@ impl PublicWatch {
             )?;
         }
         tx.commit()?;
+        self.invalidate_catalog();
         self.invalidate_summaries();
         Ok(())
     }
@@ -137,7 +203,8 @@ impl PublicWatch {
             .transpose()?
             .unwrap_or_default())
     }
-    pub fn summaries(&self) -> AppResult<BTreeMap<String, CatalogSnapshot>> {
+    /// List facts only; full persisted evidence remains available through `get`.
+    pub fn summaries(&self) -> AppResult<SummariesMap> {
         if let Some((cached, at)) = self
             .summaries_cache
             .read()
@@ -145,7 +212,7 @@ impl PublicWatch {
             .as_ref()
         {
             if at.elapsed() < SUMMARIES_CACHE_TTL {
-                return Ok(cached.clone());
+                return Ok(Arc::clone(cached));
             }
         }
         let values = self.db.read(|c| {
@@ -159,12 +226,13 @@ impl PublicWatch {
             .into_iter()
             .map(|(symbol, payload)| Ok((symbol, serde_json::from_str(&payload)?)))
             .collect::<AppResult<_>>()?;
+        let shared = Arc::new(map);
         *self
             .summaries_cache
             .write()
             .unwrap_or_else(std::sync::PoisonError::into_inner) =
-            Some((map.clone(), Instant::now()));
-        Ok(map)
+            Some((Arc::clone(&shared), Instant::now()));
+        Ok(shared)
     }
     pub fn save(&self, symbol: &str, snapshot: &CatalogSnapshot) -> AppResult<()> {
         self.db.conn()?.execute(
@@ -181,5 +249,50 @@ impl PublicWatch {
             &format!("market_test_{}", uuid::Uuid::new_v4().simple()),
         )
         .unwrap()
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn catalog_and_industries_hit_memory_cache_and_invalidate_on_writes() {
+        let store = PublicWatch::test();
+        assert_eq!(store.catalog_load_count(), 0);
+        let (c1, r1) = store.catalog_shared().unwrap();
+        let (c2, r2) = store.catalog_shared().unwrap();
+        assert_eq!(r1, r2);
+        assert!(Arc::ptr_eq(&c1, &c2));
+        let (i1, i2) = (store.industries().unwrap(), store.industries().unwrap());
+        assert!(Arc::ptr_eq(&i1, &i2));
+        assert_eq!(store.catalog_load_count(), 1);
+        let (s1, s2) = (store.summaries().unwrap(), store.summaries().unwrap());
+        assert!(Arc::ptr_eq(&s1, &s2));
+        let mut updated = (*c1).clone();
+        updated.industries[0].companies[0].name = "缓存失效测试公司".into();
+        let sym = updated.industries[0].companies[0].symbol.clone();
+        store.save_catalog(&updated, r1, "owner").unwrap();
+        let (c3, r3) = store.catalog_shared().unwrap();
+        assert_eq!((r3, store.catalog_load_count()), (r1 + 1, 2));
+        assert_eq!(c3.industries[0].companies[0].name, "缓存失效测试公司");
+        let resolved = c3.industries[0].companies[0].clone();
+        let mut pending = resolved.clone();
+        pending.sources.clear();
+        pending.sources_checked_on = None;
+        let mut missing = (*c3).clone();
+        missing.industries[0].companies[0] = pending.clone();
+        store.save_catalog(&missing, r3, "owner").unwrap();
+        let (_, r4) = store.catalog_shared().unwrap();
+        store.complete_sources(&pending, &resolved).unwrap();
+        let (c5, r5) = store.catalog_shared().unwrap();
+        assert_eq!((r5, store.catalog_load_count()), (r4 + 1, 4));
+        assert_eq!(
+            c5.industries[0]
+                .companies
+                .iter()
+                .find(|c| c.symbol == sym)
+                .unwrap()
+                .sources,
+            resolved.sources
+        );
     }
 }

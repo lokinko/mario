@@ -7,6 +7,7 @@ import * as researchApi from "./api/evidence";
 import * as portfolioApi from "./api/portfolio";
 import * as settingsApi from "./api/settings";
 import * as watchApi from "./api/watch";
+import { setWebToken } from "./lib/webSession";
 import * as F from "./test/fixtures";
 vi.mock("./api/activity", () => ({
   recordActivity: vi.fn().mockResolvedValue({ ok: true }),
@@ -119,4 +120,89 @@ it("offers retry when startup snapshot fails and falls back to watch for unknown
   vi.mocked(portfolioApi.getSnapshot).mockResolvedValueOnce(F.mkSnapshot());
   F.click("重新连接");
   await F.waitFor(() => expect(F.screen.getByLabelText("主导航")).toBeTruthy());
+});
+
+it("keeps core views mounted across switches without refetching portfolio, watch, or daily review data", async () => {
+  window.location.hash = "watch";
+  setWebToken("keepalive-token", undefined, { email: "perf@example.test" });
+  vi.spyOn(window, "scrollTo").mockImplementation(() => {});
+  vi.mocked(portfolioApi.getSnapshot).mockResolvedValue(F.mkSnapshot());
+  vi.mocked(settingsApi.getModelConfig).mockResolvedValue({
+    provider: "openai-responses",
+    baseUrl: "https://api.openai.com/v1",
+    model: "test",
+    hasApiKey: true,
+  });
+  const getAllocation = vi
+    .spyOn(portfolioApi, "getAllocation")
+    .mockResolvedValue({
+      baseCurrency: "CNY",
+      byClass: [],
+      byIndustry: [],
+      missing: 0,
+    });
+  const getDividendIncome = vi
+    .spyOn(portfolioApi, "getDividendIncome")
+    .mockResolvedValue({
+      baseCurrency: "CNY",
+      since: "2025-11-16",
+      value: "0",
+      assetsPct: null,
+      missing: [],
+    });
+  try {
+    F.render(<App />);
+    await F.screen.findByRole("heading", { name: "买点观察" });
+    await F.waitFor(() =>
+      expect(watchApi.getWatchBoard).toHaveBeenCalledTimes(1),
+    );
+    await F.waitFor(() =>
+      expect(watchApi.getWatchCatalog).toHaveBeenCalledTimes(1),
+    );
+
+    const sidebar = F.screen.getByRole("complementary", { name: "主导航" });
+    F.fireEvent.click(
+      F.within(sidebar).getByRole("button", { name: "我的情况" }),
+    );
+    await F.screen.findByRole("heading", { name: "我的情况" });
+    await F.waitFor(() => expect(getAllocation).toHaveBeenCalledTimes(1));
+    await F.waitFor(() => expect(getDividendIncome).toHaveBeenCalledTimes(1));
+    await F.waitFor(() =>
+      expect(portfolioApi.getDailyAssets).toHaveBeenCalledTimes(1),
+    );
+
+    F.fireEvent.click(
+      F.within(sidebar).getByRole("button", { name: "每日复盘" }),
+    );
+    await F.screen.findByRole("heading", { name: "每日复盘" });
+    await F.waitFor(() =>
+      expect(dailyReviewApi.getDailyReviewFeed).toHaveBeenCalledTimes(1),
+    );
+
+    // Switching back and forth across kept-alive views must not re-fire cold requests.
+    F.fireEvent.click(
+      F.within(sidebar).getByRole("button", { name: "买点观察" }),
+    );
+    expect(F.screen.getByRole("heading", { name: "买点观察" })).toBeTruthy();
+    F.fireEvent.click(
+      F.within(sidebar).getByRole("button", { name: "我的情况" }),
+    );
+    expect(F.screen.getByRole("heading", { name: "我的情况" })).toBeTruthy();
+    F.fireEvent.click(
+      F.within(sidebar).getByRole("button", { name: "每日复盘" }),
+    );
+    expect(F.screen.getByRole("heading", { name: "每日复盘" })).toBeTruthy();
+
+    expect(watchApi.getWatchBoard).toHaveBeenCalledTimes(1);
+    expect(watchApi.getWatchCatalog).toHaveBeenCalledTimes(1);
+    expect(getAllocation).toHaveBeenCalledTimes(1);
+    expect(getDividendIncome).toHaveBeenCalledTimes(1);
+    expect(portfolioApi.getDailyAssets).toHaveBeenCalledTimes(1);
+    expect(dailyReviewApi.getDailyReviewFeed).toHaveBeenCalledTimes(1);
+  } finally {
+    F.cleanup();
+    setWebToken();
+    localStorage.clear();
+    sessionStorage.clear();
+  }
 });

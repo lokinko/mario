@@ -44,6 +44,14 @@ pub(crate) trait PortfolioAccount: FxAccount + ValuationAccount {
     fn ensure_daily(&self, i: &dm::EnsureInput) -> R<dm::DailyHistory>;
     fn daily_history(&self, q: &dm::HistoryQuery) -> R<dm::DailyHistory>;
     fn trailing_dividends(&self, hs: &BTreeMap<String, Div>, d: NaiveDate) -> R<DividendIncome>;
+    fn trailing_dividends_for_snapshot(
+        &self,
+        _snapshot: &S,
+        hs: &BTreeMap<String, Div>,
+        d: NaiveDate,
+    ) -> R<DividendIncome> {
+        self.trailing_dividends(hs, d)
+    }
 }
 pub(crate) trait WatchAccount: AccountSession {
     fn watch_board(&self, d: NaiveDate) -> R<wm::WatchBoard>;

@@ -19,7 +19,8 @@ impl DividendCalendarService {
         personal: &[WatchInput],
         scope: CalendarScope,
     ) -> AppResult<Vec<CalendarCompany>> {
-        Ok(companies(&self.store.catalog()?.0, personal, scope))
+        let (catalog, _) = self.store.catalog_shared()?;
+        Ok(companies(&catalog, personal, scope))
     }
     pub fn board(
         &self,
@@ -27,11 +28,16 @@ impl DividendCalendarService {
         scope: CalendarScope,
         start: NaiveDate,
     ) -> AppResult<CalendarBoard> {
-        let mut snapshots = Vec::new();
-        for company in self.companies(personal, scope)? {
-            let snapshot = self.plans.snapshot(&company.symbol)?;
-            snapshots.push((company, snapshot));
-        }
+        let companies = self.companies(personal, scope)?;
+        let symbols: Vec<String> = companies.iter().map(|c| c.symbol.clone()).collect();
+        let mut by_symbol = self.plans.snapshots(&symbols)?;
+        let snapshots = companies
+            .into_iter()
+            .map(|company| {
+                let snapshot = by_symbol.remove(&company.symbol).unwrap_or_default();
+                (company, snapshot)
+            })
+            .collect();
         CalendarBoard::build(start, today(), scope, snapshots)
     }
 }
@@ -144,5 +150,34 @@ pub(crate) mod tests {
                 && a.revision().unwrap() == rev
                 && b.watch_entries().unwrap().is_empty()
         );
+    }
+
+    #[test]
+    fn public_board_reads_full_catalog_in_at_most_one_plan_query() {
+        let watch_store = Arc::new(PublicWatch::test());
+        let plan_store = Arc::new(PublicDividendPlans::test());
+        let plans = Arc::new(PublicDividendPlanService::new(
+            plan_store.clone(),
+            Arc::new(Source {
+                calls: AtomicUsize::new(0),
+                fail: AtomicBool::new(false),
+            }),
+        ));
+        let service = DividendCalendarService::new(watch_store.clone(), plans);
+
+        let first = service.board(&[], CalendarScope::Public, today()).unwrap();
+        assert!(
+            first.coverage.len() >= 200,
+            "expected full public catalog coverage, got {}",
+            first.coverage.len()
+        );
+        assert_eq!(plan_store.query_count(), 1);
+        assert_eq!(watch_store.catalog_load_count(), 1);
+
+        // Repeated read hits both catalog and plan memory caches with 0 additional queries.
+        let second = service.board(&[], CalendarScope::Public, today()).unwrap();
+        assert_eq!(second.coverage.len(), first.coverage.len());
+        assert_eq!(plan_store.query_count(), 1);
+        assert_eq!(watch_store.catalog_load_count(), 1);
     }
 }

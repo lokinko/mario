@@ -290,13 +290,21 @@ const SavedAccounts = (p: {
 export function AccountSettings() {
   const acc = useContext(AccountAccess);
   if (!acc) return null;
+  const currentEmail = acc.accounts.find(
+    (item) => item.token === acc.connected,
+  )?.email;
   return (
     <section className="panel form-panel account-panel" aria-label="账号">
       <div className="panel-title">
-        <h2>
-          <I.UserRound size={18} />
-          账号
-        </h2>
+        <div className="account-identity">
+          <h2>
+            <I.UserRound size={16} />
+            账号
+          </h2>
+          {currentEmail && (
+            <span className="account-email">{currentEmail}</span>
+          )}
+        </div>
         <div className="account-actions">
           {!acc.picking && (
             <Act c="secondary" d={acc.busy} on={acc.openPicker}>

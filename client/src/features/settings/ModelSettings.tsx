@@ -17,6 +17,7 @@ import {
 import * as S from "../../api/settings";
 import { serviceUrl } from "../../lib/service";
 import type { ModelConfig, ModelProviderKind } from "../../types/ai";
+import { AntigravityModelSelect } from "./AntigravityModelSelect";
 const PROVIDERS = [
   [
     "openai-chat",
@@ -26,6 +27,7 @@ const PROVIDERS = [
   ["openai-responses", "OpenAI Responses", "https://api.openai.com/v1"],
   ["anthropic", "Anthropic Messages", "https://api.anthropic.com/v1"],
   ["codex-bridge", "本机 ChatGPT 官方授权（OAuth）", "codex://bridge"],
+  ["antigravity", "Antigravity 原生模型（免 API Key）", "antigravity://local"],
 ] as const;
 const USAGE_URL = "https://chatgpt.com/settings/usage";
 const blankStatus = (paired: boolean): S.CodexBridgeStatus => ({
@@ -180,7 +182,7 @@ function CodexModelSelect(p: {
   );
 }
 function AccountModelSelect(p: {
-  provider: Exclude<ModelProviderKind, "codex-bridge">;
+  provider: Exclude<ModelProviderKind, "codex-bridge" | "antigravity">;
   baseUrl: string;
   apiKey: string;
   value: string;
@@ -672,9 +674,16 @@ export function ModelSettings({
         await S.saveModelConfig({
           source,
           provider: usingServer ? "openai-responses" : provider,
-          baseUrl: usingServer ? "https://api.openai.com/v1" : baseUrl,
+          baseUrl: usingServer
+            ? "https://api.openai.com/v1"
+            : provider === "antigravity"
+              ? "antigravity://local"
+              : baseUrl,
           model: usingServer ? serverModel : modelName,
-          apiKey: usingServer ? undefined : apiKey || undefined,
+          apiKey:
+            usingServer || provider === "antigravity"
+              ? undefined
+              : apiKey || undefined,
         }),
       );
       setApiKey("");
@@ -695,11 +704,21 @@ export function ModelSettings({
     });
   const disabled = busy !== null;
   const modelPanel = (
-    <section className="panel form-panel" id="model-settings">
-      <div className="panel-title">
-        <div>
-          <h2>模型连接</h2>
-        </div>
+    <section
+      className="panel form-panel"
+      id="model-settings"
+      aria-label="模型连接"
+    >
+      <div className="settings-status-row">
+        <span className="settings-status-summary">
+          {model.hasApiKey
+            ? `${usingServer ? "站点模型" : "个人模型"} · ${
+                (usingServer ? serverModel : modelName) ||
+                model.model ||
+                "已连接"
+              }`
+            : "尚未完成模型连接配置"}
+        </span>
         <Badge tone={model.hasApiKey ? "success" : "neutral"}>
           {model.hasApiKey ? "已配置" : "未配置"}
         </Badge>
@@ -743,15 +762,16 @@ export function ModelSettings({
                 opts={PROVIDERS.map(([k, l]) => [k, l])}
                 on={(v) => {
                   const next = v as ModelConfig["provider"];
+                  const changed = next !== provider;
                   setProvider(next);
                   setBaseUrl(PROVIDERS.find(([k]) => k === next)![2]);
-                  setModelName("");
+                  if (changed) setModelName("");
                   setApiKey("");
                   setConnRes("");
                 }}
               />
             </label>
-            {provider !== "codex-bridge" && (
+            {provider !== "codex-bridge" && provider !== "antigravity" && (
               <>
                 <label>
                   <span>API Base URL</span>
@@ -792,6 +812,12 @@ export function ModelSettings({
                 value={modelName}
                 onChange={setModelName}
                 bridgeStatus={bridgeStatus}
+              />
+            ) : provider === "antigravity" ? (
+              <AntigravityModelSelect
+                value={modelName}
+                disabled={disabled}
+                onChange={setModelName}
               />
             ) : (
               <AccountModelSelect
@@ -835,7 +861,8 @@ export function ModelSettings({
         <div className="key-actions">
           {model.source !== "server" &&
             model.hasApiKey &&
-            model.provider !== "codex-bridge" && (
+            model.provider !== "codex-bridge" &&
+            model.provider !== "antigravity" && (
               <Act c="danger-text" d={disabled} on={clearKey}>
                 <I.Trash2 size={14} />
                 移除密钥
@@ -873,11 +900,23 @@ export function ModelSettings({
   const tabItems = [
     { key: "model", label: "模型连接", children: modelPanel },
     ...(accountSettings
-      ? [{ key: "account", label: "账号与数据", children: accountSettings }]
-      : []),
-    ...(displaySettings
-      ? [{ key: "display", label: "显示偏好", children: displaySettings }]
-      : []),
+      ? [
+          {
+            key: "account",
+            label: "账号与数据",
+            children: displaySettings ? (
+              <div className="settings-stack">
+                {accountSettings}
+                {displaySettings}
+              </div>
+            ) : (
+              accountSettings
+            ),
+          },
+        ]
+      : displaySettings
+        ? [{ key: "display", label: "显示偏好", children: displaySettings }]
+        : []),
   ];
   return (
     <div className="page narrow settings-page">

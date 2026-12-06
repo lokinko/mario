@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
 import { beforeEach, expect, it, vi } from "vitest";
 import * as api from "../../api/dailyReview";
+import { SERVER_DATA_UPDATED } from "../../lib/syncEvents";
+import { setWebToken } from "../../lib/webSession";
 import * as F from "../../test/fixtures";
 import type { DailyReviewFeedResponse } from "../../types/ai";
 import { DailyReviewPage } from "./DailyReviewPage";
@@ -139,4 +141,127 @@ it("renders feed, filters announcements, marks read, asks AI, and saves schedule
   await F.waitFor(() =>
     expect(api.saveDailyReviewSettings).toHaveBeenCalledWith(next),
   );
+});
+it("paginates initial feed cards to 20 and serves cached feed across remounts until invalidated", async () => {
+  const manyItems = Array.from({ length: 25 }, (_, idx) => ({
+    ...sampleFeed.items[0],
+    id: `item-${idx}`,
+    title: `复盘动态 ${idx + 1}`,
+    createdAt: `2026-11-20T${String(23 - Math.floor(idx / 2)).padStart(2, "0")}:${idx % 2 === 0 ? "30" : "00"}:00Z`,
+  }));
+  vi.mocked(api.getDailyReviewFeed).mockResolvedValue({
+    ...sampleFeed,
+    items: manyItems,
+  });
+  setWebToken("daily-review-cache-token");
+  try {
+    const first = F.render(
+      <DailyReviewPage
+        snapshot={snap}
+        onAsk={vi.fn()}
+        onOpenSettings={vi.fn()}
+        flash={vi.fn()}
+      />,
+    );
+    expect(await F.screen.findByText("复盘动态 1")).toBeTruthy();
+    expect(F.screen.queryByText("复盘动态 25")).toBeNull();
+    F.click("加载更多（剩余 5 条）");
+    expect(F.screen.getByText("复盘动态 25")).toBeTruthy();
+    expect(api.getDailyReviewFeed).toHaveBeenCalledTimes(1);
+    first.unmount();
+    F.render(
+      <DailyReviewPage
+        snapshot={snap}
+        onAsk={vi.fn()}
+        onOpenSettings={vi.fn()}
+        flash={vi.fn()}
+      />,
+    );
+    expect(F.screen.getByText("复盘动态 1")).toBeTruthy();
+    expect(api.getDailyReviewFeed).toHaveBeenCalledTimes(1);
+    window.dispatchEvent(new Event(SERVER_DATA_UPDATED));
+    await F.waitFor(() =>
+      expect(api.getDailyReviewFeed).toHaveBeenCalledTimes(2),
+    );
+  } finally {
+    F.cleanup();
+    setWebToken();
+    localStorage.clear();
+    sessionStorage.clear();
+  }
+});
+it("uses compact selects for symbols and multi-day filters, hides redundant controls, and resets filtered empty state", async () => {
+  F.render(
+    <DailyReviewPage
+      snapshot={snap}
+      onAsk={vi.fn()}
+      onOpenSettings={vi.fn()}
+      flash={vi.fn()}
+    />,
+  );
+  await F.screen.findByText("贵州茅台：中期分红公告");
+  expect(
+    F.screen.queryByRole("combobox", { name: "按复盘日期筛选" }),
+  ).toBeNull();
+  expect(F.screen.queryByRole("button", { name: "全部标的" })).toBeNull();
+  expect(
+    (F.screen.getByRole("combobox", { name: "按标的筛选" }) as HTMLSelectElement)
+      .value,
+  ).toBe("");
+  F.click("持仓变动");
+  expect(F.screen.getByText("当前筛选条件下没有动态")).toBeTruthy();
+  F.fireEvent.click(F.screen.getAllByRole("button", { name: "重置筛选" })[0]);
+  expect(F.screen.getByText("贵州茅台：中期分红公告")).toBeTruthy();
+  F.cleanup();
+  vi.mocked(api.getDailyReviewFeed).mockResolvedValueOnce({
+    ...sampleFeed,
+    items: [
+      sampleFeed.items[0],
+      {
+        ...sampleFeed.items[1],
+        id: "ai:2026-11-19:0",
+        reviewDay: "2026-11-19",
+        symbol: "601398.SS",
+        assetName: "工商银行",
+      },
+    ],
+  });
+  F.render(
+    <DailyReviewPage
+      snapshot={snap}
+      onAsk={vi.fn()}
+      onOpenSettings={vi.fn()}
+      flash={vi.fn()}
+    />,
+  );
+  await F.screen.findByText("贵州茅台：中期分红公告");
+  F.fireEvent.change(
+    F.screen.getByRole("combobox", { name: "按复盘日期筛选" }),
+    { target: { value: "2026-11-19" } },
+  );
+  expect(F.screen.queryByText("贵州茅台：中期分红公告")).toBeNull();
+  expect(F.screen.getByText("昨日组合复盘")).toBeTruthy();
+  F.fireEvent.change(F.screen.getByRole("combobox", { name: "按标的筛选" }), {
+    target: { value: "600519.SS" },
+  });
+  expect(F.screen.getByText("当前筛选条件下没有动态")).toBeTruthy();
+});
+it("hides the filter toolbar when there are no feed items yet", async () => {
+  vi.mocked(api.getDailyReviewFeed).mockResolvedValueOnce({
+    ...sampleFeed,
+    unreadCount: 0,
+    runs: [],
+    items: [],
+  });
+  F.render(
+    <DailyReviewPage
+      snapshot={snap}
+      onAsk={vi.fn()}
+      onOpenSettings={vi.fn()}
+      flash={vi.fn()}
+    />,
+  );
+  await F.screen.findByText("还没有每日复盘动态");
+  expect(F.screen.queryByRole("group", { name: "动态类型筛选" })).toBeNull();
+  expect(F.screen.queryByRole("combobox", { name: "按标的筛选" })).toBeNull();
 });

@@ -5,13 +5,13 @@ import * as Preload from "./app/preload";
 import { useActivityTracking } from "./app/useActivityTracking";
 import { useApplicationData } from "./app/useApplicationData";
 import { useDisplayPreferences } from "./app/useDisplayPreferences";
+import { DisplayPreferences } from "./components/DisplayPreferences";
 import {
   Act,
   AmountPrivacy,
   ApplicationSkeleton,
   Callout,
   DeferredPage,
-  DisplayPreferences,
   DraftProtection,
   PageHeader,
   Tabs,
@@ -38,19 +38,40 @@ const SYNC_LABELS = {
   paused: "同步暂停",
   attention: "同步需处理",
 };
+const keepAliveViews = new Set<Nav.View>([
+  "watch",
+  "dailyReview",
+  "facts",
+  "settings",
+]);
 function App() {
   const display = useDisplayPreferences(),
     [view, setView] = useState<Nav.View>(Nav.initialView);
   useActivityTracking(view === "dailyReview" ? "review" : view);
-  const [visited, setVisited] = useState<Set<Nav.View>>(
-      () => new Set([Nav.initialView()]),
+  const [advisorVisited, setAdvisorVisited] = useState(
+      () => Nav.initialView() === "advisor",
     ),
-    [discarded, setDiscarded] = useState<Partial<Record<Nav.View, number>>>({}),
     app = useApplicationData(view),
-    draftProtection = useMemo(
-      () => ({ markEdited: app.markEdited, clearDraft: app.clearDraft }),
-      [app.markEdited, app.clearDraft],
-    );
+    [visitedState, setVisitedState] = useState<{
+      revision: number;
+      views: Set<Nav.View>;
+    }>(() => ({
+      revision: app.remoteViewRevision,
+      views: new Set([Nav.initialView()]),
+    }));
+  const remoteRevRef = useRef(app.remoteViewRevision);
+  remoteRevRef.current = app.remoteViewRevision;
+  const visitedViews = useMemo(
+    () =>
+      visitedState.revision === app.remoteViewRevision
+        ? visitedState.views
+        : new Set<Nav.View>([view]),
+    [visitedState, app.remoteViewRevision, view],
+  );
+  const draftProtection = useMemo(
+    () => ({ markEdited: app.markEdited, clearDraft: app.clearDraft }),
+    [app.markEdited, app.clearDraft],
+  );
   const [pendingQuestion, setPendingQuestion] = useState<
     { id: number; question: string } | undefined
   >(() => {
@@ -141,35 +162,55 @@ function App() {
   );
   const changeView = useCallback(
     (next: Nav.View) => {
-      const prev = currentView.current;
-      if (next === prev) return true;
-      const hadDraft = prev !== "advisor" && app.hasDraft();
+      const leaving = currentView.current;
+      if (next === leaving) return true;
+      const hadDraft = leaving !== "advisor" && app.hasDraft();
       if (
         hadDraft &&
         !window.confirm("有未保存的修改，离开当前页面会丢弃输入。确认离开？")
       )
         return false;
       app.clearDraft();
-      if (hadDraft) setDiscarded((p) => ({ ...p, [prev]: (p[prev] ?? 0) + 1 }));
       currentView.current = next;
       focusAfterNav.current = true;
       setView(next);
-      setVisited((p) => (p.has(next) ? p : new Set(p).add(next)));
+      const revision = remoteRevRef.current;
+      setVisitedState((prev) => {
+        const set =
+          prev.revision === revision
+            ? new Set(prev.views)
+            : new Set<Nav.View>([leaving]);
+        if (hadDraft) set.delete(leaving);
+        if (keepAliveViews.has(next)) set.add(next);
+        return { revision, views: set };
+      });
+      if (next === "advisor") setAdvisorVisited(true);
       setMobileNavOpen(false);
       window.scrollTo({ top: 0, behavior: "auto" });
       return true;
     },
     [app.clearDraft, app.hasDraft],
   );
-  const navigate = (next: Nav.View) => {
-    const changed = currentView.current !== next;
-    if (!changeView(next)) return false;
-    setMobileNavOpen(false);
-    if (changed) window.history.pushState(null, "", `#${next}`);
-    return true;
-  };
-  const startAnalysis = (question: string) =>
-    navigate("advisor") && setPendingQuestion({ id: ++qId.current, question });
+  const navigate = useCallback(
+    (next: Nav.View) => {
+      const changed = currentView.current !== next;
+      if (!changeView(next)) return false;
+      setMobileNavOpen(false);
+      if (changed) window.history.pushState(null, "", `#${next}`);
+      return true;
+    },
+    [changeView],
+  );
+  const openSettings = useCallback(() => {
+    navigate("settings");
+  }, [navigate]);
+  const startAnalysis = useCallback(
+    (question: string) => {
+      if (!navigate("advisor")) return;
+      setPendingQuestion({ id: ++qId.current, question });
+    },
+    [navigate],
+  );
   useEffect(() => {
     const follow = () =>
       !changeView(Nav.initialView()) &&
@@ -199,8 +240,6 @@ function App() {
         <small>{app.startupError}</small>
       </div>
     );
-  const vk = (id: Nav.View) =>
-    `${app.remoteViewRevision}-${discarded[id] ?? 0}`;
   const serverDataEl = (
     <ServerData
       flash={flash}
@@ -209,99 +248,6 @@ function App() {
       onRetryAuto={app.retrySync}
     />
   );
-  const keptPages: { id: Nav.View; node: React.ReactNode }[] = [
-    {
-      id: "dailyReview",
-      node: (
-        <DailyReviewPage
-          key={vk("dailyReview")}
-          snapshot={app.snapshot}
-          onAsk={startAnalysis}
-          onOpenSettings={() => navigate("settings")}
-          flash={flash}
-        />
-      ),
-    },
-    {
-      id: "watch",
-      node: (
-        <BuyWatch
-          key={vk("watch")}
-          active={view === "watch"}
-          snapshot={app.snapshot}
-          onAsk={startAnalysis}
-          flash={flash}
-          onEdited={app.markEdited}
-          onSaved={app.clearDraft}
-        />
-      ),
-    },
-    {
-      id: "facts",
-      node: (
-        <MyFacts
-          key={vk("facts")}
-          snapshot={app.snapshot}
-          onUpdate={app.setSnapshot}
-          flash={flash}
-          section={factsSection}
-          onSectionChange={setFactsSection}
-          onSaved={app.clearDraft}
-        />
-      ),
-    },
-    {
-      id: "evidence",
-      node: (
-        <EvidenceWorkbench
-          key={vk("evidence")}
-          snapshot={app.snapshot}
-          onAsk={startAnalysis}
-          flash={flash}
-        />
-      ),
-    },
-    {
-      id: "methodology",
-      node: (
-        <InvestmentMethodology
-          key={vk("methodology")}
-          flash={flash}
-          onSaved={app.clearDraft}
-          onEdited={app.markEdited}
-        />
-      ),
-    },
-    {
-      id: "settings",
-      node: app.model ? (
-        <ModelSettings
-          key={vk("settings")}
-          displaySettings={<DisplayPreferences {...display} />}
-          accountSettings={serverDataEl}
-          model={app.model}
-          onUpdate={app.setModel}
-          onSaved={app.clearDraft}
-          flash={flash}
-        />
-      ) : (
-        <div className="page narrow settings-page">
-          <PageHeader title="设置" />
-          <Tabs
-            aria-label="设置分区"
-            items={[
-              { key: "account", label: "账号与数据", children: serverDataEl },
-              {
-                key: "display",
-                label: "显示偏好",
-                children: <DisplayPreferences {...display} />,
-              },
-            ]}
-          />
-        </div>
-      ),
-    },
-  ];
   const preloadProps = (id: Nav.View) => ({
     onMouseEnter: () => Preload.preloadView(id),
     onFocus: () => Preload.preloadView(id),
@@ -487,22 +433,116 @@ function App() {
                 <Act on={app.loadApplication}>重试</Act>
               </Callout>
             )}
-            {keptPages.map(
-              (p) =>
-                visited.has(p.id) && (
-                  <div key={p.id} hidden={view !== p.id}>
-                    <DeferredPage>{p.node}</DeferredPage>
-                  </div>
-                ),
+            {visitedViews.has("dailyReview") && (
+              <div hidden={view !== "dailyReview"}>
+                <DeferredPage>
+                  <DailyReviewPage
+                    key={app.remoteViewRevision}
+                    active={view === "dailyReview"}
+                    snapshot={app.snapshot}
+                    onAsk={startAnalysis}
+                    onOpenSettings={openSettings}
+                    flash={flash}
+                  />
+                </DeferredPage>
+              </div>
             )}
-            {app.model && visited.has("advisor") && (
+            {visitedViews.has("watch") && (
+              <div hidden={view !== "watch"}>
+                <DeferredPage>
+                  <BuyWatch
+                    key={app.remoteViewRevision}
+                    active={view === "watch"}
+                    snapshot={app.snapshot}
+                    onAsk={startAnalysis}
+                    flash={flash}
+                    onEdited={app.markEdited}
+                    onSaved={app.clearDraft}
+                  />
+                </DeferredPage>
+              </div>
+            )}
+            {visitedViews.has("facts") && (
+              <div hidden={view !== "facts"}>
+                <DeferredPage>
+                  <MyFacts
+                    key={app.remoteViewRevision}
+                    active={view === "facts"}
+                    dataRevision={app.dataRevision}
+                    snapshot={app.snapshot}
+                    onUpdate={app.setSnapshot}
+                    flash={flash}
+                    section={factsSection}
+                    onSectionChange={setFactsSection}
+                    onSaved={app.clearDraft}
+                  />
+                </DeferredPage>
+              </div>
+            )}
+            {(view === "evidence" || view === "methodology") && (
+              <DeferredPage key={view}>
+                {view === "evidence" && (
+                  <EvidenceWorkbench
+                    key={app.remoteViewRevision}
+                    snapshot={app.snapshot}
+                    onAsk={startAnalysis}
+                    flash={flash}
+                  />
+                )}
+                {view === "methodology" && (
+                  <InvestmentMethodology
+                    key={app.remoteViewRevision}
+                    flash={flash}
+                    onSaved={app.clearDraft}
+                    onEdited={app.markEdited}
+                  />
+                )}
+              </DeferredPage>
+            )}
+            {visitedViews.has("settings") && (
+              <div hidden={view !== "settings"}>
+                <DeferredPage>
+                  {app.model ? (
+                    <ModelSettings
+                      key={app.remoteViewRevision}
+                      displaySettings={<DisplayPreferences {...display} />}
+                      accountSettings={serverDataEl}
+                      model={app.model}
+                      onUpdate={app.setModel}
+                      onSaved={app.clearDraft}
+                      flash={flash}
+                    />
+                  ) : (
+                    <div className="page narrow settings-page">
+                      <PageHeader title="设置" />
+                      <Tabs
+                        aria-label="设置分区"
+                        items={[
+                          {
+                            key: "account",
+                            label: "账号与数据",
+                            children: serverDataEl,
+                          },
+                          {
+                            key: "display",
+                            label: "显示偏好",
+                            children: <DisplayPreferences {...display} />,
+                          },
+                        ]}
+                      />
+                    </div>
+                  )}
+                </DeferredPage>
+              </div>
+            )}
+            {app.model && advisorVisited && (
               <div hidden={view !== "advisor"}>
                 <DeferredPage>
                   <Advisor
                     key={app.dataRevision}
                     active={view === "advisor"}
                     model={app.model}
-                    onOpenSettings={() => navigate("settings")}
+                    onOpenSettings={openSettings}
                     pendingQuestion={pendingQuestion}
                     onQuestionAccepted={acceptQuestion}
                   />
