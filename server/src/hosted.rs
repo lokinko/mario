@@ -589,7 +589,8 @@ mod web_tests {
             .json()
             .await
             .unwrap();
-        assert!(decoded["industries"].is_array());
+        assert!(decoded["catalog"]["industries"].is_array());
+        assert!(decoded["rows"].is_array());
 
         // Static fingerprinted assets are also gzip-compressed while keeping immutable caching.
         let asset_res = raw_client
