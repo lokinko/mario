@@ -127,11 +127,21 @@ export function ModelSettings({
   };
 
   const modelPanel = (
-    <section className="panel form-panel" id="model-settings">
-      <div className="panel-title">
-        <div>
-          <h2>模型连接</h2>
-        </div>
+    <section
+      className="panel form-panel"
+      id="model-settings"
+      aria-label="模型连接"
+    >
+      <div className="settings-status-row">
+        <span className="settings-status-summary">
+          {model.hasApiKey
+            ? `${usingServer ? "站点模型" : "个人模型"} · ${
+                (usingServer ? serverModelName : modelName) ||
+                model.model ||
+                "已连接"
+              }`
+            : "尚未完成模型连接配置"}
+        </span>
         <Badge tone={model.hasApiKey ? "success" : "neutral"}>
           {model.hasApiKey ? "已配置" : "未配置"}
         </Badge>
@@ -326,11 +336,23 @@ export function ModelSettings({
   const tabItems = [
     { key: "model", label: "模型连接", children: modelPanel },
     ...(accountSettings
-      ? [{ key: "account", label: "账号与数据", children: accountSettings }]
-      : []),
-    ...(displaySettings
-      ? [{ key: "display", label: "显示偏好", children: displaySettings }]
-      : []),
+      ? [
+          {
+            key: "account",
+            label: "账号与数据",
+            children: displaySettings ? (
+              <div className="settings-stack">
+                {accountSettings}
+                {displaySettings}
+              </div>
+            ) : (
+              accountSettings
+            ),
+          },
+        ]
+      : displaySettings
+        ? [{ key: "display", label: "显示偏好", children: displaySettings }]
+        : []),
   ];
 
   return (

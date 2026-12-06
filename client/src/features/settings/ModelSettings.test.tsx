@@ -8,6 +8,7 @@ import {
 } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { ModelSettings } from "./ModelSettings";
+import { DisplayPreferences } from "../../components/DisplayPreferences";
 import * as settingsApi from "../../api/settings";
 
 vi.mock("../../api/settings", () => ({
@@ -290,4 +291,43 @@ it("does not copy the site default model into personal model selection when swit
   expect((screen.getByLabelText("模型名称") as HTMLSelectElement).value).toBe(
     "",
   );
+});
+
+it("avoids duplicate tab headings and groups display preferences with account settings", () => {
+  const setPnl = vi.fn();
+  const setTheme = vi.fn();
+  render(
+    <ModelSettings
+      model={existingModel}
+      accountSettings={<div data-testid="account-block">账号区</div>}
+      displaySettings={
+        <DisplayPreferences
+          pnl="cn"
+          theme="system"
+          setPnl={setPnl}
+          setTheme={setTheme}
+        />
+      }
+      onUpdate={vi.fn()}
+      flash={vi.fn()}
+    />,
+  );
+  expect(screen.getAllByRole("tab").map((tab) => tab.textContent)).toEqual([
+    "模型连接",
+    "账号与数据",
+  ]);
+  expect(screen.queryByRole("heading", { name: "模型连接" })).toBeNull();
+  expect(screen.getByRole("region", { name: "模型连接" })).toBeTruthy();
+  fireEvent.click(screen.getByRole("tab", { name: "账号与数据" }));
+  expect(screen.getByTestId("account-block")).toBeTruthy();
+  expect(screen.queryByRole("heading", { name: "显示偏好" })).toBeNull();
+  expect(screen.getByRole("region", { name: "显示偏好" })).toBeTruthy();
+  fireEvent.change(screen.getByLabelText("外观主题"), {
+    target: { value: "dark" },
+  });
+  fireEvent.change(screen.getByLabelText("涨跌色"), {
+    target: { value: "intl" },
+  });
+  expect(setTheme).toHaveBeenCalledWith("dark");
+  expect(setPnl).toHaveBeenCalledWith("intl");
 });

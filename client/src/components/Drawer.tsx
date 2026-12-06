@@ -175,7 +175,7 @@ export function Drawer({
           </div>
           <Button
             type="text"
-            icon={<X size={20} />}
+            icon={<X size={18} />}
             aria-label="关闭详情"
             disabled={busy || nestedBusy}
             onClick={dismiss}

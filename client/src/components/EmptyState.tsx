@@ -11,7 +11,7 @@ export function EmptyState({
 }) {
   return (
     <div className="empty-state">
-      <BookOpen size={32} aria-hidden="true" />
+      <BookOpen size={20} aria-hidden="true" />
       <strong>{title}</strong>
       {children && <p>{children}</p>}
       {action}
