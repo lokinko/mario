@@ -2,18 +2,18 @@
 
 本文从当前代码重新记录可调用接口，按用户、市场、AI 三域及支撑能力组织，供开发和查询使用。业务行为分别引用[用户 spec](specs/user.md)、[市场 spec](specs/market.md)、[AI spec](specs/ai.md)，代码归属见[架构](architecture.md)。文件名或 URL 前缀不改变功能归属。
 
-这里记录实际实现，不将已认可但未实现的行为写成可用能力。HTTP 传输契约与传给模型的上下文格式是两个层次；当前 HTTP 使用 JSON，模型输入的精简要求及实现差异见 [AI spec](specs/ai.md#9-现有实现差异)。本文不恢复旧文档，也不建立第二套手工维护的 OpenAPI。
+这里记录实际实现，不将已认可但未实现的行为写成可用能力。本文不恢复旧文档，也不建立第二套手工维护的 OpenAPI。
 
 ## 1. 阅读方式与公共约定
 
 - 下表路径是后端路由，包含 `/api`。部署可能在反向代理下增加网站前缀；客户端基址由[服务地址配置](../client/src/lib/service.ts)决定，不能无条件拼接第二个 `/api`。Agent 使用自己的地址和无 `/api` 前缀的路径。
-- `B` 表示 JSON 请求体，`Q` 表示查询参数，`—` 表示无需请求体。路径中的 `{id}`、`{symbol}`、`{attachment_id}`、`{mode}` 都是必填路径参数，调用者须 URL 编码；响应不统一包裹 `data`。
+- `B` 表示 JSON 请求体，`Q` 表示查询参数，`—` 表示无需请求体。路径中的 `{id}`、`{symbol}`、`{mode}` 都是必填路径参数，调用者须 URL 编码；响应不统一包裹 `data`。
 - 字段目录中的 `?` 表示可省略，`T/null` 表示可空；未注明可选的输入字段须提供。Rust `Option` 输入通常允许省略或 `null`，但业务校验可能要求特定组合。默认值、空字符串和 `null` 不能互相替代。
-- 对外字段通常为 camelCase；枚举按各类型的实际序列化值传输。内部 Agent 的 `api_key`、`payload_bytes` 等保留 snake_case，不套用外部命名规则。
+- 对外字段通常为 camelCase；枚举按各类型的实际序列化值传输。内部 Agent 的 `api_key` 等保留 snake_case，不套用外部命名规则。
 - 金额、股数、价格的精确字段使用十进制字符串；旧展示投影仍有 JSON number，不能笼统把所有金额都当 number 或 string。金额以对象的 `currency` 计价，汇总以 `baseCurrency` 计价；`Pct` 是百分数，`Bps` 是基点。成交数量是证券单位，期权数量是合约数，合约另有 `multiplier`。
 - 日历日期使用 `YYYY-MM-DD`；时间戳按类型区分日期时间字符串和 Unix 秒。`requestedOn` 是请求日期，`observedOn` 是数据实际日期，不保证相同。
-- 普通成功响应为 HTTP 200 JSON；记忆删除为 204 空响应，OAuth 回调为重定向，流式分析为 SSE。JSON 请求须带 `Content-Type: application/json`。
-- 请求体上限：托管接口总体 64 MiB，登录/OAuth/活跃度/看板/服务信息所在路由组 16 KiB，研究资料上传与桥接 Worker 为 8 MiB，独立 Agent 为 8 MiB。上限是传输层限制，不代替附件和字段自身校验。来源：[托管装配](../server/src/hosted.rs)、[研究 HTTP](../server/src/http/evidence.rs)、[桥接 HTTP](../server/src/http/codex_bridge.rs)、[Agent](../server/src/agent.rs)。
+- 普通成功响应为 HTTP 200 JSON；OAuth 回调为重定向。JSON 请求须带 `Content-Type: application/json`。
+- 请求体上限：托管接口总体 64 MiB，登录/OAuth/活跃度/看板/服务信息所在路由组 16 KiB，桥接 Worker 为 8 MiB，独立 Agent 为 8 MiB。上限是传输层限制，不代替字段自身校验。来源：[托管装配](../server/src/hosted.rs)、[桥接 HTTP](../server/src/http/codex_bridge.rs)、[Agent](../server/src/agent.rs)。
 
 ### 1.1 权限与版本记号
 
@@ -30,7 +30,7 @@
 
 账号版本从 `GET /api/sync/version` 的 `revision` 或账号路由响应头 `x-data-revision` 取得，按原字符串发送 `If-Match`。不匹配返回 409，响应体为 `{error:string, revision:string}`；此提前返回分支不保证附带版本响应头。普通账号处理器返回后会附带 `x-data-revision`，包括部分业务失败。客户端不能假设每种错误都有该响应头。
 
-接口表逐项标明当前版本要求。特别是成交修复预览虽不落账，当前仍要求 R；分析预览、模型测试、财务结果查询、公司解析、网格预览不要求 R。公共目录刷新要求 R，但不因此修改个人账本。依据：[版本策略](../server/src/http/policy.rs)、[账号中间件](../server/src/hosted.rs)、[客户端传输](../client/src/lib/httpClient.ts)。
+接口表逐项标明当前版本要求。特别是成交修复预览虽不落账，当前仍要求 R；模型测试、模型目录拉取、桥接 OAuth 启动、财务结果查询、公司解析、网格预览不要求 R。公共目录刷新要求 R，但不因此修改个人账本。依据：[版本策略](../server/src/http/policy.rs)、[账号中间件](../server/src/hosted.rs)、[客户端传输](../client/src/lib/httpClient.ts)。
 
 ### 1.2 错误与重试
 
@@ -126,20 +126,6 @@ OAuth 的 `url` 用于浏览器跳转，不是模型 API endpoint；回调后的
 | POST | `/api/watch/catalog/resolve` | —；管理 | B `{query:string}` → `Company` | 解析公司信息，不自动加入目录 |
 | GET | `/api/watch/dividend-calendar` | — | Q `scope?:all/favorites/public=all; from?:date` → `CalendarBoard` | 默认从服务的当前日期查看，从市场计划缓存只读生成账号日历与覆盖情况，不触发采集 |
 
-### 2.4 研究资料与方法论
-
-下表均需账号。来源：[研究 HTTP](../server/src/http/evidence.rs)、[方法论 HTTP](../server/src/http/methodology.rs)。
-
-| 方法 | 路径 | 版本 | 输入 → 响应 | 作用与限制 |
-| --- | --- | --- | --- | --- |
-| GET | `/api/research-evidence` | — | — → `ResearchEvidence[]` | 查询独立研究资料库 |
-| POST | `/api/research-evidence` | R | B `ResearchEvidenceInput` → `ResearchEvidence` | 保存原文、标签及附件 |
-| GET | `/api/research-evidence/{id}/attachments/{attachment_id}` | — | — → `{name:string,dataBase64:string}` | JSON 中返回附件内容，不是原始二进制下载 |
-| PUT | `/api/research-evidence/{id}/status` | R | B `{active:boolean}` → `ResearchEvidence` | 启用或归档 |
-| PUT | `/api/research-evidence/{id}/tags` | R | B `{assetName?:string,category?:string}` → `ResearchEvidence` | 标签字段默认空字符串，按保存语义提交，不当作局部 PATCH |
-| GET | `/api/investment-methodology` | — | — → `InvestmentMethodology` | 当前方法论、默认文本及长度限制 |
-| PUT | `/api/investment-methodology` | R | B `{prompt:string}` → `InvestmentMethodology` | 保存方法论 |
-
 ## 3. 市场域接口
 
 这些入口位于[财务 HTTP](../server/src/http/portfolio.rs)，由[市场用例](../server/src/application/portfolio.rs)提供能力。公共价格在底层复用，但 HTTP 入口均需账号 token。
@@ -154,9 +140,9 @@ OAuth 的 `url` 用于浏览器跳转，不是模型 API endpoint；回调后的
 
 ## 4. AI 域接口
 
-### 4.1 模型、分析与记忆
+### 4.1 模型连接、每日复盘与桥接
 
-以下均需账号 token。来源：[设置 HTTP](../server/src/http/model_settings.rs)、[分析 HTTP](../server/src/http/analysis.rs)、[每日复盘 HTTP](../server/src/http/daily_review.rs)、[记忆 HTTP](../server/src/http/memory.rs)、[桥接管理 HTTP](../server/src/http/codex_bridge.rs)。
+以下均需账号 token。来源：[设置 HTTP](../server/src/http/model_settings.rs)、[每日复盘 HTTP](../server/src/http/daily_review.rs)、[桥接管理 HTTP](../server/src/http/codex_bridge.rs)。
 
 | 方法 | 路径 | 版本 | 输入 → 响应 | 作用与限制 |
 | --- | --- | --- | --- | --- |
@@ -166,61 +152,15 @@ OAuth 的 `url` 用于浏览器跳转，不是模型 API endpoint；回调后的
 | GET | `/api/model-config/models` | — | — → `{models:string[],defaultModel:string}` | 站点模型目录 |
 | POST | `/api/model-config/models` | — | B `AccountModelCatalogInput` → `AccountModelCatalog` | 拉取个人原生接口的可用模型目录；优先使用请求密钥，未提供时仅复用已绑定同接口与地址的个人密钥 |
 | DELETE | `/api/model-key` | R | — → `ModelConfig` | 移除个人密钥；站点密钥不能由个人移除 |
-| GET | `/api/analysis-settings` | — | — → `AnalysisSettings` | 已保存的问答预设 |
-| PUT | `/api/analysis-settings` | R | B `AnalysisSettings` → `AnalysisSettings` | 保存预设，不执行分析 |
-| POST | `/api/analysis/preview` | — | B `AnalysisRequest` → `AnalysisPreview` | 准备授权上下文与指纹，不执行完整模型问答 |
-| POST | `/api/analysis` | R | B `AnalysisRequest` → `AnalysisResult` | 执行并保存完整结果，无通用幂等重放保证 |
-| POST | `/api/analysis/stream` | R | B `AnalysisRequest` → SSE | 流式执行，终态见下节 |
-| GET | `/api/analyses` | — | — → `AnalysisHistoryItem[]` | 分析历史摘要 |
-| GET | `/api/analyses/{id}` | — | — → `StoredAnalysis` | 已保存的回答与审计信息 |
 | GET | `/api/daily-review` | — | Q `day?,kind?,symbol?,unreadOnly?,before?,limit?` → `DailyReviewFeedResponse` | 每日自动复盘设置、运行记录与微博式信息流动态 |
 | PUT | `/api/daily-review/settings` | R | B `DailyReviewSettings` → `DailyReviewSettings` | 保存自动复盘开关、触发时间、跟踪范围与联网检索偏好 |
 | POST | `/api/daily-review/run` | R | B `{reviewDay?:string}` → `DailyReviewRunResult` | 手动立即触发一次指定日或前一日复盘（先刷新巨潮官方公告，再聚合持仓事实与 AI 洞察） |
 | POST | `/api/daily-review/read` | R | B `{id?:string,all?:boolean}` → `{ok:true,unreadCount:integer}` | 标记单条或全部每日复盘动态为已读 |
-| GET | `/api/memory` | — | — → `MemoryOverview` | 当前记忆与整理状态 |
-| POST | `/api/memory/dream` | R | — → `MemoryOverview` | 执行记忆整理，可能调用模型并写入记忆 |
-| PUT | `/api/memory/{id}/status` | R | B `{active:boolean}` → `MemoryNote` | 启用或停用记忆 |
-| DELETE | `/api/memory/{id}` | R | — → 204 空响应 | 删除记忆 |
 | GET | `/api/codex-bridge` | — | — → `CodexBridgeStatus` | 配对及在线状态 |
 | POST | `/api/codex-bridge` | R | — → `{pairingCode:string,expiresInSeconds:600}` | 创建短期配对凭据 |
 | DELETE | `/api/codex-bridge` | R | — → `{ok:true}` | 撤销桥接 |
 | POST | `/api/codex-bridge/enable` | R | — → `ModelConfig` | 启用配对桥接作为模型配置 |
 | POST | `/api/codex-bridge/oauth` | — | B `{newAccount?:boolean=false}` → `{url:string}` | 请求已连接本机桥接启动 `127.0.0.1` 回环回调并返回官方 ChatGPT OAuth 授权跳转地址 |
-
-预览返回 `contextRevision`，执行请求必须用 `previewRevision` 携带匹配指纹；字段在反序列化层可省略，但执行时缺失或不匹配会失败。它表示授权输入与模型目标的准备状态，不替代 `If-Match`。客户端可自动准备再执行，不要求额外弹窗确认。分析执行与校验见[分析用例](../server/src/application/analysis.rs)。省略 `webSearch` 时默认开启；已保存的用户关闭选择由客户端显式传入并继续尊重。当前也未提供通用 CSV 模型附件接口。
-
-### 4.2 流式协议
-
-SSE 内容类型为 `text/event-stream`，JSON 放在 `data:` 行中，以对象的 `type` 分派；没有为每种类型设置 SSE `event:` 名称。可以有保活注释，不是每个分片都含完整 JSON。来源：[事件类型](../server/src/models/inference.rs)、[SSE 适配](../server/src/streaming.rs)。
-
-| type | 其他字段 | 含义 |
-| --- | --- | --- |
-| `status` | `message:string` | 执行进度 |
-| `draft` | `proposal:string, answer:string` | 某提案的未验证即时文本，不能当最终结论 |
-| `complete` | `result:AnalysisResult` | 完整结果，替换草稿展示 |
-| `error` | `message:string` | 流中失败终态，不生成完整成功结果 |
-
-进入流前的认证、版本、请求校验或容量失败使用普通 HTTP 错误；进入流后 HTTP 200 不代表成功，必须读取终态。断开连接会取消仍在执行的工作，但结果若已保存而终态传输丢失，不能声称保存已回滚；先检查历史再决定是否重试。流起始响应头的版本不能视为完成后的最终版本，可重新查询账号版本。
-
-最小请求示例（虚构问题；实际使用读取到的版本与预览指纹）：
-
-```http
-POST /api/analysis/stream
-Authorization: Bearer <session-token>
-If-Match: <account-revision>
-Content-Type: application/json
-
-{"question":"讨论当前持仓结构","workflow":"council","webSearch":true,"contextSelection":{"includeProfile":true,"includeHoldings":true,"includeEvidence":true,"includeMemory":true},"previewRevision":"<context-revision>"}
-```
-
-```text
-data: {"type":"status","message":"正在分析"}
-
-data: {"type":"draft","proposal":"P1","answer":"初步分析文本"}
-
-```
-
-上例仅展示事件帧格式，不是一次已完成的分析记录；成功必须另收到含完整 `AnalysisResult` 的 `complete`。
 
 ## 5. 支撑与内部接口
 
@@ -235,7 +175,7 @@ data: {"type":"draft","proposal":"P1","answer":"初步分析文本"}
 | POST | `/api/activity` | 账号 / — | B `{page:Page}` → `{ok:true}` | 记录页面活跃元数据，不写个人账本 |
 | GET | `/api/dashboard` | 管理 / — | Q `days?:integer=30` → `Dashboard` | 账号活跃度与公共价格采集状态，权限由账号数据库判定 |
 
-`Page` 为 `watch/facts/evidence/review/advisor/methodology/settings`。看板数据类型见[活跃度类型](../server/src/accounts/activity.rs)及[价格监控类型](../server/src/models/market/monitor.rs)。网站 `/dashboard`、`/dashboard/` 是静态页面入口，不是数据 API。静态资源中 `/assets/` 下带内容指纹的文件成功响应时返回 `public, max-age=31536000, immutable`，未找到时返回 `no-store`；页面入口与其余静态文件返回 `no-cache`，接口响应保持 `no-store`。[本机运行器](../scripts/host-runtime.mjs)生成的 nginx 片段对脚本、样式、JSON、SVG 和纯文本启用 gzip，事件流不压缩。`/api/{*path}` 是未知路径的 404 兜底，也不是通用调用接口。
+`Page` 为 `watch/facts/review/settings`。看板数据类型见[活跃度类型](../server/src/accounts/activity.rs)及[价格监控类型](../server/src/models/market/monitor.rs)。网站 `/dashboard`、`/dashboard/` 是静态页面入口，不是数据 API。静态资源中 `/assets/` 下带内容指纹的文件成功响应时返回 `public, max-age=31536000, immutable`，未找到时返回 `no-store`；页面入口与其余静态文件返回 `no-cache`，接口响应保持 `no-store`。[本机运行器](../scripts/host-runtime.mjs)生成的 nginx 片段对脚本、样式、JSON、SVG 和纯文本启用 gzip。`/api/{*path}` 是未知路径的 404 兜底，也不是通用调用接口。
 
 ### 5.2 桥接 Worker
 
@@ -246,7 +186,7 @@ data: {"type":"draft","proposal":"P1","answer":"初步分析文本"}
 | POST | `/api/codex-bridge/worker/poll` | B `{runner:string,model?:string="",models?:CodexModel[],mode?:BridgeMode,accountLabel?:string/null,authRequired?:boolean=false}` → `BridgeJob/null` | 宣告能力并领取任务，暂无任务可返回 null |
 | POST | `/api/codex-bridge/worker/event` | B `{runner:string,jobId:string,event:BridgeEvent}` → `{active:boolean}` | 上报输出/心跳；active 表示任务仍有效 |
 
-`BridgeJob` 为 `{id,model,messages,search,oauthNewAccount?:boolean}`，其中 `messages` 是模型消息数组，`search` 是布尔值，`oauthNewAccount` 为网页触发 ChatGPT OAuth 授权时的控制标记。`BridgeEvent` 为带 `type` 的联合类型：`delta{text}`、`complete{result:SearchCompletion}`、`oauthReady{url}`、`error`、`heartbeat`、`status{message}`、`failure{reason:CodexFailure}`。这与浏览器分析 SSE 是不同协议，不能混用 `complete` 的字段。`CodexFailure` 的枚举见[推理契约](../server/src/models/inference.rs)。
+`BridgeJob` 为 `{id,model,messages,search,oauthNewAccount?:boolean}`，其中 `messages` 是模型消息数组，`search` 是布尔值，`oauthNewAccount` 为网页触发 ChatGPT OAuth 授权时的控制标记。`BridgeEvent` 为带 `type` 的联合类型：`delta{text}`、`complete{result:SearchCompletion}`、`oauthReady{url}`、`error`、`heartbeat`、`status{message}`、`failure{reason:CodexFailure}`。`CodexFailure` 的枚举见[推理契约](../server/src/models/inference.rs)。
 
 ### 5.3 独立 Agent
 
@@ -255,16 +195,13 @@ data: {"type":"draft","proposal":"P1","answer":"初步分析文本"}
 | 方法 | 路径 | 输入 → 响应 | 作用 |
 | --- | --- | --- | --- |
 | GET | `/health` | — → `{status:"ok"}` | Agent 健康状态 |
-| POST | `/execute` | B `AgentJob` → `AnalysisResult` | 执行已冻结任务，不直接保存账号数据 |
-| POST | `/execute/stream` | B `AgentJob` → SSE `AnalysisEvent` | 流式执行已冻结任务 |
-| POST | `/dream` | B `DreamJob` → `DreamOutcome` | 生成记忆整理结果，账号写入由主服务负责 |
-| POST | `/daily-review` | B `DailyReviewJob` → `AiReviewOutcome` | 基于冻结昨日持仓、官方公告与规则生成多条每日复盘动态 |
+| POST | `/daily-review` | B `DailyReviewJob` → `AiReviewOutcome` | 基于冻结昨日持仓、官方公告与观察信号生成多条每日复盘动态 |
 
-`AgentJob` 是 `{request:AnalysisRequest,context:BuiltContext,config:ModelConfig,api_key:string}`；`DreamJob` 是 `{input:DreamInput,config:ModelConfig,api_key:string}`。`BuiltContext` 的完整字段为 `payload,groups,payload_bytes,revision,evidence_items,valuation_evidence,evidence_catalog`，见[冻结上下文](../server/src/context.rs)；后两个集合可省略并默认空。`DreamInput` 是 `{analyses:DreamSourceAnalysis[],memories:MemoryNote[]}`，结果见[记忆类型](../server/src/models/memory.rs)。这些请求包含冻结凭据，只用于服务间调用，不作为浏览器公开执行入口。
+`DailyReviewJob` 是 `{input:DailyReviewPromptInput,config:ModelConfig,api_key:string}`，输入与结果定义见[每日复盘契约](../server/src/models/daily_review.rs)。该请求包含冻结凭据，只用于服务间调用，不作为浏览器公开执行入口。
 
-业务路由由认证中间件装配账号后，通过[所属请求上下文](../server/src/http/context.rs)提取各自能力；版本校验、财务回执、账号锁及流式取消仍作用于同一账号请求。实现层的职责划分与协议入口见[架构](architecture.md)。
+业务路由由认证中间件装配账号后，通过[所属请求上下文](../server/src/http/context.rs)提取各自能力；版本校验、财务回执、账号锁仍作用于同一账号请求。实现层的职责划分与协议入口见[架构](architecture.md)。
 
-设置存储内部改用具名的[用户键](../server/src/db/settings/user.rs)与[AI 键](../server/src/db/settings/ai.rs)，沿用既有存储名称和账号加密范围。原生备份的设置子集由[共享设置策略](../server/src/db/settings.rs)筛选和校验，导入保留接收账号的模型连接、预设与凭据。
+设置存储内部用具名的[用户键](../server/src/db/settings/user.rs)与[AI 键](../server/src/db/settings/ai.rs)，沿用既有存储名称和账号加密范围。原生备份的设置子集由[共享设置策略](../server/src/db/settings.rs)筛选和校验，导入保留接收账号的模型连接与凭据。
 
 ## 6. 共用字段与类型查询
 
@@ -291,23 +228,21 @@ data: {"type":"draft","proposal":"P1","answer":"初步分析文本"}
 | HoldingTrade | 返回记录含 `id,holdingId,kind,occurredOn,sequence,quantity,price,grossAmount,fees,taxes,currency,account,externalId,note,createdAt,updatedAt` |
 | TradeRepairInput | `expectedRevision:string; trades:HoldingTrade[]; reason:string`；提供完整修复集合 |
 | SplitEvent / ManualCorporateActionInput | SplitEvent 为 `effectiveOn,numerator,denominator:string`；手工输入为 `requestId,expectedRevision,reason:string; split:SplitEvent` |
-| SyncDataset | `schemaVersion:integer; exportedAt:string; tables:SyncTable[]`；仅接受当前版本 `schemaVersion = 34`（已剥离旧版本前向兼容迁移），每表 `{name,columns,rows}`，rows 为单元格二维数组；SyncValue 使用带类型值：`"Null"` 或 `{Integer:number}`、`{Real:number}`、`{Text:string}`，不是普通扁平对象数组 |
+| SyncDataset | `schemaVersion:integer; exportedAt:string; tables:SyncTable[]`；仅接受当前版本 `schemaVersion = 35`（已剥离旧版本前向兼容迁移），每表 `{name,columns,rows}`，rows 为单元格二维数组；SyncValue 使用带类型值：`"Null"` 或 `{Integer:number}`、`{Real:number}`、`{Text:string}`，不是普通扁平对象数组 |
 
-### 6.2 观察与研究输入
+### 6.2 观察输入
 
 | 类型 | 字段与定义来源 |
 | --- | --- |
 | WatchRules | `minYieldBps:integer; daily,weekly:BandRule`；BandRule 为 `reference:lower/middle/upper; mode:near/at_or_below/at_or_above; offsetBps:integer`。默认业务规则引用用户 spec，校验见[规则类型](../server/src/models/watch/rules.rs) |
 | GridPlan | `budget,basePrice:string; sizeUnit:amount/budgetPct; levels:{price:string,size:string}[]`，金额/价格均为十进制字符串，size 按 sizeUnit 解释。投影与合法范围见[网格类型](../server/src/models/watch/grid.rs) |
 | Catalog / Company | Catalog 为 `version:integer; verifiedOn:string; industries:{id:string,name:string,companies:Company[]}[]`；Company 为 `symbol,name:string; sources?:string[]; sourcesCheckedOn?:string/null`，见[用户共享候选目录类型](../server/src/models/watch/catalog.rs) |
-| ResearchEvidenceInput | `content?,assetName?,category?:string=""; attachments?:ResearchAttachmentInput[]=[]`；资料内容与附件还须通过业务校验，空默认不是“空资料一定可保存” |
-| ResearchAttachmentInput | `name:string,dataBase64:string`；传输是 JSON base64，不使用 multipart。响应附件元数据为 `id,name,byteSize,extractionNote`，提取的内部文本不序列化返回 |
 
 官方资料解析内部使用市场 [SecuritySources](../server/src/models/market/securities.rs)，再转换为用户目录 Company。目录 v7 的 Company 也可使用北交所 `.BJ` 代码；这类条目可读取目录详情，个人自选仍接受沪深 A 股代码。观察响应中的公共分红字段见[市场分红类型](../server/src/models/market/dividends.rs)，观察阈值和结果仍见用户观察类型。
 
 ### 6.3 AI 输入与共用输出
 
-定义：[分析契约](../server/src/models/analysis.rs)、[模型连接](../server/src/models/connection.rs)、[供应商枚举](../server/src/models/provider.rs)、[记忆类型](../server/src/models/memory.rs)。
+定义：[模型连接](../server/src/models/connection.rs)、[供应商枚举](../server/src/models/provider.rs)、[每日复盘契约](../server/src/models/daily_review.rs)。
 
 | 类型 | 字段与语义 |
 | --- | --- |
@@ -315,15 +250,6 @@ data: {"type":"draft","proposal":"P1","answer":"初步分析文本"}
 | ModelConfig | `provider,baseUrl,model,hasApiKey,source`，可有 `serverModel`；不返回 apiKey |
 | AccountModelCatalogInput / AccountModelCatalog | 输入 `provider:openai-responses/openai-chat/anthropic; baseUrl:string; apiKey?:string/null`；输出 `{models:string[]}` |
 | CodexModel / CodexBridgeStatus | CodexModel 为 `model,displayName:string; description?:string=""; isDefault?:boolean=false`；状态为 `paired,online:boolean; model:string/null; models:CodexModel[]; mode?:chatgpt/null; accountLabel?:string/null; authRequired?:boolean=false` |
-| ContextSelection | `includeProfile?,includeHoldings?,includeEvidence?,includeMemory?:boolean`，当前各字段默认 true |
-| AnalysisRequest | `question:string; workflow:"council"; webSearch?:boolean=true; previousTurn?:PreviousTurn/null; contextSelection?:ContextSelection; previewRevision?:string/null`；拒绝未知字段，不接收持仓账本 JSON 作为独立请求字段 |
-| PreviousTurn | `question,answer:string; suggestions:string[]; earlierQuestions?:string[]=[]; pendingQuestion?:string/null`；主摘要总长不超过 800 字符，建议最多 3 条；早期问题最多 5 条，每条不超过 300 字符，追问不超过 200 字符 |
-| AnalysisSettings | `workflow?:"council"; webSearch?:boolean=true; contextSelection?:ContextSelection`；按整组设置保存，缺省应用当前默认值 |
-| AnalysisPreview | `provider,model,workflow,groups,evidenceCandidates,payload,renderedContext,payloadBytes,contextRevision,systemPolicy,localOnly,generatedAt`；payload 是精简后的内部引用结构，renderedContext 是实际发送给模型的紧凑 Markdown 材料；payloadBytes 计 renderedContext 的 UTF-8 字节数，不含系统提示词或后续研究结果 |
-| AnalysisResult | `id,answer,stages,transparency,workflowTrace,createdAt,disclaimer`；transparency 含授权组、模型、指纹、调用与 token 统计；workflowTrace 含研究、提案、投票、引用及输出校验记录，嵌套类型见核心模型与[评议类型](../server/src/models/council.rs) |
-| AnalysisHistoryItem / StoredAnalysis | 列表项含 `id,question,createdAt,transparency,workflowVersion,verdict`；详情含 `id,question,answer,createdAt,transparency,workflowTrace` |
-| MemoryNote | `id,kind,origin,statement,rationale,sourceAnalysisIds,quote,active,createdAt,updatedAt`；kind 为 `preference/viewpoint/context`，origin 为 `userStated/modelInferred` |
-| MemoryOverview | `items:MemoryNote[]; dream:DreamState; pendingAnalyses:integer; dreamDue,enabled:boolean`；DreamState 含可空 `dreamedThrough,lastRunAt,lastResult`，lastResult 汇总 analyses/added/updated/archived/rejected |
 | DailyReviewSettings / DailyReviewFeedResponse | 设置为 `enabled:boolean; scheduleTime:string(HH:MM); scope:holdingsAndWatch/holdingsOnly; webSearch:boolean`；信息流返回 `settings,timezone,latestReviewDay,unreadCount,runs,items,hasMore,nextBefore`，定义见[每日复盘契约](../server/src/models/daily_review.rs) |
 
 ### 6.4 大型响应查询地图
@@ -341,13 +267,12 @@ data: {"type":"draft","proposal":"P1","answer":"初步分析文本"}
 | WatchEntry / WatchRow / WatchBoard | 个人条目、最新观察、历史、提醒及账号规则；日期与行情缺失状态保留其业务含义 | [观察类型](../server/src/models/watch.rs) |
 | CatalogBoard / CatalogRow / CalendarBoard | 目录版本、编辑权限、行业/公司观察；分红计划日历及覆盖状态 | [目录](../server/src/models/watch/catalog.rs)、[日历](../server/src/models/watch/calendar.rs)、[公共计划](../server/src/models/market/dividend_plans.rs) |
 | GridProjection | 网格档位与预算、买卖情景计算，不是成交记录 | [网格类型](../server/src/models/watch/grid.rs) |
-| ResearchEvidence | 原文和附件元数据、标签与归档 | [研究资料](../server/src/models/research.rs) |
-| InvestmentMethodology | prompt、defaultPrompt、maxLength | [方法论类型](../server/src/models/methodology.rs) |
+| DailyReviewFeedResponse / DailyReviewRunResult | 每日复盘设置、运行记录与信息流卡片（含 `kind/origin/importance/metrics/sources/tags/readAt`） | [每日复盘契约](../server/src/models/daily_review.rs) |
 | ServerInfo / Dashboard | mode/database/protocol/codexBridge/analysisTimeoutSeconds/codexMaxAttempts/publicDividendData；活跃统计与 marketPrices。marketPrices.rows 覆盖全部已存公共价格，逐行含 scope（csi300/reference/other）、market（cn/hk/us/other）、instrumentType、currency、tracked；停止跟踪行 status 为 inactive，不计入 summary 与 daily | [托管类型](../server/src/hosted.rs)、[看板](../server/src/hosted/activity.rs)、[价格监控](../server/src/models/market/monitor.rs) |
 
 ## 7. 维护与验证
 
-AI 账号访问的实现边界见[能力端口](../server/src/ports/ai_account.rs)与[存储适配](../server/src/db/ai_access.rs)。端口拆分保留既有 HTTP 字段、版本校验、凭据冻结与流式行为；这些内部接口不作为新的公开 HTTP API。
+AI 账号访问的实现边界见[能力端口](../server/src/ports/ai_account.rs)与[存储适配](../server/src/db/ai_access.rs)。端口拆分保留既有 HTTP 字段、版本校验与凭据冻结行为；这些内部接口不作为新的公开 HTTP API。
 
 新增或变更接口时，同次更新本文的方法、路径、权限、版本、输入输出及副作用；业务规则变更更新所属 spec。现有类型与路由说明当前行为，并不自动授权其所有历史行为继续成为产品要求；已采纳行为与代码差异应明确记录并修复。
 

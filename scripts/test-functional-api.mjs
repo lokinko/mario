@@ -312,19 +312,6 @@ try {
   await api("/watch/600036.SS/read", "POST");
   await api("/watch/600036.SS", "DELETE");
   assert.deepEqual((await api("/watch")).rows, []);
-  assert.equal((await fetch(base + "/investment-methodology")).status, 401);
-  const methodology = await api("/investment-methodology");
-  assert.equal(methodology.prompt, methodology.defaultPrompt);
-  const customMethodology = "先比较费用，再按我的时间投入排序。\n使用中文表格。";
-  assert.equal((await api("/investment-methodology", "PUT", { prompt: customMethodology })).prompt, customMethodology);
-  await api("/investment-methodology", "PUT", { prompt: " " }, 400);
-  await api("/investment-methodology", "PUT", { prompt: "中".repeat(4001) }, 400);
-  assert.equal((await api("/investment-methodology")).prompt, customMethodology);
-  const contextPreview = await api("/analysis/preview", "POST", { question: "如何分析", workflow: "council" });
-  assert.equal(contextPreview.payload.investmentMethodology, customMethodology);
-  assert(contextPreview.systemPolicy.includes(customMethodology));
-  assert.equal(contextPreview.payload.facts.summary.horizonYears, undefined);
-  assert.equal(contextPreview.payload.facts.summary.liabilities, undefined);
   const explicitProfile = {
     ...snap.profile,
     providedFields: ["liabilities", "horizonYears", "maxDrawdownPct"],
@@ -335,39 +322,8 @@ try {
   const savedProfile = await api("/profile", "PUT", explicitProfile);
   assert.deepEqual(savedProfile.profile.providedFields, explicitProfile.providedFields);
   assert.deepEqual((await api("/snapshot")).profile, savedProfile.profile);
-  const savedPreview = await api("/analysis/preview", "POST", { question: "如何分析", workflow: "council" });
-  assert.equal(savedPreview.payload.facts.summary.horizonYears, 5);
-  assert.equal(savedPreview.payload.facts.summary.liabilities, "0");
-  assert.equal(savedPreview.payload.facts.summary.maxDrawdownPct, "15");
-  assert.notEqual(savedPreview.contextRevision, contextPreview.contextRevision);
   await api("/profile", "PUT", { ...explicitProfile, providedFields: [] });
-  const clearedPreview = await api("/analysis/preview", "POST", { question: "如何分析", workflow: "council" });
-  assert.equal(clearedPreview.payload.facts.summary.horizonYears, undefined);
-  assert.equal(clearedPreview.payload.facts.summary.liabilities, undefined);
-  const defaults = await api("/analysis-settings");
-  assert.equal(defaults.workflow, "council");
-  assert.equal(defaults.webSearch, true);
-  assert.equal(defaults.reflect, undefined);
-  assert.equal(defaults.exploreAlternatives, undefined);
-  for (const retired of ["quick", "deep"]) {
-    await api("/analysis/preview", "POST", { question: "退役流程", workflow: retired }, 400);
-  }
-  await api("/analysis-settings", "PUT", { ...defaults, workflow: "deep" }, 400);
-  assert.equal(defaults.useMemory, undefined);
-  assert.equal(defaults.contextSelection.includeProfile, true);
-  assert.equal(defaults.contextSelection.includeHoldings, true);
-  assert.equal(defaults.contextSelection.includeEvidence, true);
-  for (const key of ["includePlanning", "includeRiskFindings", "includeRules", "includeSystemReviews", "includeDailyAssets"]) {
-    assert.equal(defaults.contextSelection[key], undefined);
-  }
-  assert.equal(defaults.contextSelection.includePortfolioCheckins, undefined);
-  assert.equal(defaults.contextSelection.includeGoals, undefined);
-  assert.equal(defaults.contextSelection.includePortfolioEvents, undefined);
-  const configured = { ...defaults, webSearch: false, contextSelection: { ...defaults.contextSelection, includeProfile: false } };
-  assert.deepEqual(await api("/analysis-settings", "PUT", configured), configured);
-  assert.deepEqual(await api("/analysis-settings"), configured);
-  await api("/analysis-settings", "PUT", { ...configured, workflow: "invalid" }, 400);
-  assert.deepEqual(await api("/analysis-settings"), configured);
+  assert.deepEqual((await api("/snapshot")).profile.providedFields, []);
   const profile = {
     ...snap.profile,
     monthlyIncome: 18000,
@@ -415,58 +371,9 @@ try {
   );
 
   await api(`/holdings/${cash}`, "PUT", {
-    ...holding("现金", 102100),
+    ...holding("现金", 102200),
     valuationDate: today,
   });
-
-  const evidence = { content: "利率资料\n来源：https://example.com/rate\n用于功能测试的资料，不构成真实行情", category: "研报" };
-  const source = await api("/research-evidence", "POST", evidence);
-  assert.equal(source.category, "研报");
-  await api("/research-evidence", "POST", { claim: "旧结构化表单" }, 422);
-  const retagged = await api(`/research-evidence/${source.id}/tags`, "PUT", {
-    assetName: "测试银行 600036.SS",
-    category: "公告",
-  });
-  assert.deepEqual(
-    [retagged.assetName, retagged.category, retagged.claim],
-    ["测试银行 600036.SS", "公告", source.claim],
-  );
-  await api(`/research-evidence/${source.id}/status`, "PUT", { active: false });
-  assert.equal(
-    (await api("/research-evidence")).find((e) => e.id === source.id).active,
-    false,
-  );
-  const originalFile = Buffer.from("黄金储备：原始重要信息\n\n下一段", "utf8");
-  const fileSource = await api("/research-evidence", "POST", {
-    content: "", attachments: [{ name: "资料.txt", dataBase64: originalFile.toString("base64") }],
-  });
-  assert.equal(fileSource.claim, "");
-  assert.equal(fileSource.attachments.length, 1);
-  const attachment = fileSource.attachments[0];
-  assert.equal(attachment.byteSize, originalFile.length);
-  assert.match(attachment.extractionNote, /已提取文字/);
-  assert.equal("dataBase64" in attachment, false);
-  const downloadPath = `/research-evidence/${fileSource.id}/attachments/${attachment.id}`;
-  assert.equal((await fetch(base + downloadPath)).status, 401);
-  const download = await api(downloadPath);
-  assert.equal(download.name, "资料.txt");
-  assert.deepEqual(Buffer.from(download.dataBase64, "base64"), originalFile);
-  await api(`/research-evidence/${source.id}/attachments/${attachment.id}`, "GET", undefined, 404);
-  const filePreview = await api("/analysis/preview", "POST", {
-    question: "黄金储备", workflow: "council", webSearch: false,
-  });
-  assert(filePreview.evidenceCandidates.some(item => item.id === fileSource.id && item.claim.includes("原始重要信息")));
-  assert(!JSON.stringify(filePreview).includes(originalFile.toString("base64")));
-  await api("/research-evidence", "POST", {content: "", attachments: [{name: "bad.txt", dataBase64: "bad!"}]}, 400);
-  await api(`/research-evidence/${fileSource.id}/status`, "PUT", { active: false });
-  assert.deepEqual(Buffer.from((await api(downloadPath)).dataBase64, "base64"), originalFile);
-  const largeFile = Buffer.alloc(2 * 1024 * 1024, 65);
-  const largeSource = await api("/research-evidence", "POST", {
-    content: "", attachments: [{ name: "large.txt", dataBase64: largeFile.toString("base64") }],
-  });
-  assert.equal(largeSource.attachments[0].byteSize, largeFile.length);
-  assert.match(largeSource.attachments[0].extractionNote, /前 20000/);
-  console.log("PASS evidence: text, file upload/download, attachment retrieval, authentication, archive, body limit");
 
   for (const retired of [
     "/decisions",
@@ -475,46 +382,24 @@ try {
     "/investment-rules",
     "/system-reviews",
     "/review-reminders",
+    "/research-evidence",
+    "/investment-methodology",
+    "/analysis-settings",
+    "/analyses",
+    "/memory",
   ]) {
     await api(retired, "GET", undefined, 404);
   }
-  console.log("PASS retired routes: decisions, investment rules and legacy reviews return 404");
-
-  const request = {
-    question: "分析我的现金资产变化",
-    workflow: "council",
-    webSearch: false,
-  };
-  const analysis = await api("/analysis/preview", "POST", request);
-  assert.equal(analysis.payload.dailyAssetHistory, undefined);
-  assert.ok(analysis.payload.facts.holdings);
-  for (const key of ["recentTrades", "recordedTradeCount", "tradeBasis", "dataIssues", "needsReconciliation"]) assert(!JSON.stringify(analysis.payload.facts).includes(key), key);
-  const previousTurn = { question: "上一问", answer: "上一轮结论", suggestions: ["上一轮动作"] };
-  const followup = await api("/analysis/preview", "POST", { ...request, previousTurn });
-  assert.deepEqual(followup.payload.previousTurn, previousTurn);
-  assert.equal(followup.payload.question, request.question);
-  assert.notEqual(followup.contextRevision, analysis.contextRevision);
-  await api("/analysis/preview", "POST", { ...request, previousTurn: { ...previousTurn, answer: "字".repeat(801) } }, 400);
-  const redacted = await api("/analysis/preview", "POST", { ...request, contextSelection: { includeProfile: false } });
-  assert.equal(redacted.payload.facts.summary.liabilities, undefined);
-  const omitted = await api("/analysis/preview", "POST", { ...request, contextSelection: { includeHoldings: false } });
-  assert.equal(omitted.payload.facts.holdings, undefined);
-  assert.equal(omitted.payload.dailyAssetHistory, undefined);
-  await api("/analysis/preview", "POST", { ...request, contextSelection: { includeHoldings: false, includeDailyAssets: true } }, 422);
-  await api(`/holdings/${cash}`, "PUT", {
-    ...holding("现金", 102200),
-    valuationDate: today,
-  });
-  await api(
+  for (const retiredPost of [
+    "/analysis/preview",
     "/analysis",
-    "POST",
-    { ...request, previewRevision: analysis.contextRevision },
-    400,
-  );
-  assert.deepEqual(await api("/analyses"), []);
-  console.log(
-    "PASS AI boundary: preview, double authorization, stale preview rejection; no model call",
-  );
+    "/analysis/stream",
+    "/memory/dream",
+    "/research-evidence",
+  ]) {
+    await api(retiredPost, "POST", {}, 404);
+  }
+  console.log("PASS retired routes: advisor, evidence, methodology, memory and legacy reviews return 404");
 
   await stopServer();
   await startServer();
@@ -523,7 +408,6 @@ try {
     await api("/model-key", "DELETE");
     assert.equal((await api("/model-config")).hasApiKey, false);
   }
-  assert.deepEqual(await api("/analysis-settings"), configured);
   snap=await api("/snapshot");
   assert.equal(snap.holdings[0].marketValue, 102200);
   assert.equal((await api("/daily-assets")).records[0].totalAssets, 102200);

@@ -228,14 +228,12 @@ export function serverSymbolViolation(source, target) {
   if (contractViolation) return contractViolation;
   const businessViolation = serverBusinessViolation(source, target);
   if (businessViolation) return businessViolation;
-  if (['application/analysis.rs', 'ports/ai_account.rs', 'context.rs'].includes(source)
+  if (['application/daily_review.rs', 'ports/ai_account.rs'].includes(source)
       && (['models::portfolio', 'models::portfolio::self'].includes(target)
         || ['models::portfolio::Snapshot', 'models::portfolio::HoldingTrade'].some(path => target === path || target.startsWith(path + '::'))))
     return 'AI inputs use the authorized current-state projection, never the full ledger snapshot';
   const capabilities = {
-    'application/analysis.rs': ['AnalysisAccount', 'ModelConfiguration'],
     'application/daily_review.rs': ['DailyReviewAccount', 'ModelConfiguration'],
-    'application/memory.rs': ['MemoryAccount'],
     'application/model_settings.rs': ['ModelConfiguration', 'ModelSettingsStore'],
     'application/codex_bridge.rs': ['ModelConfiguration', 'ModelSettingsStore'],
   }[source];
@@ -245,14 +243,12 @@ export function serverSymbolViolation(source, target) {
   const userCapabilities = userAccountCapabilities[source];
   if (userCapabilities && (target === 'ports::user_records' || target.startsWith('ports::user_records::')))
     return 'user use cases cannot widen their declared capability through record-management ports';
-  if (capabilities && (target === 'ports::ai_records' || target.startsWith('ports::ai_records::')))
-    return 'AI use cases cannot widen their declared capability through record-management ports';
   if (userCapabilities && (target === 'ports::user_account' || target.startsWith('ports::user_account::'))
       && !userCapabilities.some(name => target === `ports::user_account::${name}`))
     return 'user use case may import only its declared account capabilities';
   if (userCapabilities || ['ports/user_account.rs', 'db/user_access.rs'].includes(source)) {
-    if (['ai', 'context', 'ports::ai_account', 'ports::analysis', 'ports::model',
-      'application::analysis', 'application::memory', 'application::model_settings', 'application::codex_bridge']
+    if (['ai', 'ports::ai_account', 'ports::analysis', 'ports::model',
+      'application::daily_review', 'application::model_settings', 'application::codex_bridge']
       .some(path => target === path || target.startsWith(path + '::')))
       return 'user account workflows and adapters cannot obtain AI execution or account capabilities';
   }
@@ -294,7 +290,7 @@ export function rustModules(source) {
 }
 const core = new Set(serverLayers.domain);
 const infrastructure = new Set(['db', 'storage', 'accounts', 'secrets', 'market_data']);
-const transport = new Set(['http', 'hosted', 'runtime', 'agent', 'streaming', 'composition', 'codex_bridge_worker']);
+const transport = new Set(['http', 'hosted', 'runtime', 'agent', 'composition', 'codex_bridge_worker']);
 export function serverViolation(source, target) {
   if (source === 'openai_login' && target !== 'error')
     return 'website OIDC verifies identity without account storage or model execution';
@@ -306,7 +302,7 @@ export function serverViolation(source, target) {
     return 'ChatGPT credentials belong only to the local authentication command and worker';
   if (source === 'secrets' && !['error'].includes(target))
     return 'credential encryption cannot depend on account persistence';
-  if (source === 'ports' && !['models', 'context', 'error', 'ports'].includes(target))
+  if (source === 'ports' && !['models', 'error', 'ports'].includes(target))
     return 'execution contracts cannot depend on implementations or account state';
   if (source === 'market_data' && !['models', 'ports', 'error'].includes(target))
     return 'market adapters only implement query ports; account workflows belong in application';
@@ -330,7 +326,7 @@ export function serverViolation(source, target) {
 export function serverFileViolation(source, target) {
   if (httpCapabilities[source] && ['db', 'storage', 'accounts'].includes(target))
     return 'business HTTP routes use sealed request contexts, never the unified account store';
-  if (['application/analysis.rs', 'application/memory.rs', 'application/model_settings.rs', 'application/codex_bridge.rs'].includes(source)
+  if (['application/daily_review.rs', 'application/model_settings.rs', 'application/codex_bridge.rs'].includes(source)
       && ['db', 'storage', 'accounts'].includes(target))
     return 'AI use cases depend on narrow account ports, never the concrete database or ledger';
   if (userAccountCapabilities[source] && ['db', 'storage', 'accounts'].includes(target))
@@ -353,8 +349,6 @@ export function serverFileViolation(source, target) {
     return 'shared public dividend lookup cannot depend on accounts, private context or execution adapters';
   if (target === 'chatgpt_auth' && source.startsWith('ai/') && source !== 'ai/chatgpt.rs')
     return 'only the local ChatGPT provider can read local OAuth credentials';
-  if (source === 'application/analysis.rs' && target === 'ai')
-    return 'analysis lifecycle depends on the execution port, not workflow implementations';
   return undefined;
 }
 
@@ -484,7 +478,7 @@ export function checkArchitecture() {
       violations.push(`${name}: mutable market resources belong to injected instances`);
     if (/use\s+(?:super|crate)::\*/.test(code)) violations.push(`${name}: production imports must be explicit`);
     if (owner !== 'storage' && /\b(?:postgres|rusqlite)::/.test(code)) violations.push(`${name}: database drivers belong in storage.rs`);
-    if (['application', 'models', 'context', 'risk', 'planning', 'valuation', 'evidence', 'db', 'error'].includes(owner) && /\baxum::/.test(code))
+    if (['application', 'models', 'risk', 'planning', 'valuation', 'db', 'error'].includes(owner) && /\baxum::/.test(code))
       violations.push(`${name}: HTTP framework belongs in adapters`);
     if (!serverGraph.has(owner)) serverGraph.set(owner, new Set());
     for (const target of rustDependencies(source, modulePath)) {

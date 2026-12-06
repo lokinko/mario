@@ -3,9 +3,9 @@ import { test } from 'node:test';
 import { clientViolation, serverViolation, serverFileViolation, cycles, rustDependencies, rustModules, checkArchitecture } from './check-architecture.mjs';
 
 test('rejects reverse dependencies and cross-feature UI while allowing ports and domain data', () => {
-  assert(clientViolation('features/advisor/Report.tsx', 'features/reviews/List.tsx'));
-  assert(clientViolation('lib/transport.ts', 'api/analysis.ts'));
-  assert.equal(clientViolation('features/advisor/Report.tsx', 'components/PageHeader.tsx'), undefined);
+  assert(clientViolation('features/dailyReview/DailyReviewPage.tsx', 'features/watch/BuyWatch.tsx'));
+  assert(clientViolation('lib/transport.ts', 'api/dailyReview.ts'));
+  assert.equal(clientViolation('features/dailyReview/DailyReviewPage.tsx', 'components/PageHeader.tsx'), undefined);
   for (const [from, to] of [['models','ai'], ['ai','db'], ['db','application'], ['db','market_data'], ['application','agent'], ['agent','db']]) assert(serverViolation(from, to));
   assert(serverViolation('application', 'ai'));
   assert.equal(serverViolation('db', 'models'), undefined);
@@ -38,7 +38,7 @@ test('production module registration excludes test-only declarations with attrib
 });
 
 test('site activity cannot inspect tenant ledgers or private workflows', () => {
-  for (const target of ['db', 'application', 'ai', 'http', 'market_data', 'context'])
+  for (const target of ['db', 'application', 'ai', 'http', 'market_data'])
     assert(serverFileViolation('accounts/activity.rs', target));
   for (const target of ['accounts', 'storage', 'error'])
     assert.equal(serverFileViolation('accounts/activity.rs', target), undefined);
@@ -46,18 +46,18 @@ test('site activity cannot inspect tenant ledgers or private workflows', () => {
 test('shared public dividend data stays separate from accounts and private analysis', () => {
   for (const target of ['accounts', 'db', 'application', 'market_data'])
     assert(serverFileViolation('db/public_dividends.rs', target));
-  for (const target of ['accounts', 'context', 'ai', 'market_data'])
+  for (const target of ['accounts', 'ai', 'market_data'])
     assert(serverFileViolation('application/watch_market.rs', target));
   assert.equal(serverFileViolation('db/public_dividends.rs', 'storage'), undefined);
   assert.equal(serverFileViolation('application/watch_market.rs', 'ports'), undefined);
-  for (const target of ['accounts', 'context', 'ai', 'market_data', 'http']) {
+  for (const target of ['accounts', 'ai', 'market_data', 'http']) {
     assert(serverFileViolation('db/public_watch.rs', target));
     assert(serverFileViolation('application/watch_catalog.rs', target));
   }
   assert(serverFileViolation('db/public_watch.rs', 'db'));
   assert.equal(serverFileViolation('db/public_watch.rs', 'storage'), undefined);
   assert.equal(serverFileViolation('application/watch_catalog.rs', 'ports'), undefined);
-  for (const target of ['accounts', 'context', 'ai', 'http', 'application'])
+  for (const target of ['accounts', 'ai', 'http', 'application'])
     assert(serverFileViolation('application/dividend_calendar.rs', target));
   assert(serverFileViolation('db/public_dividend_plans.rs', 'accounts'));
   assert.equal(serverFileViolation('application/dividend_calendar.rs', 'ports'), undefined);
@@ -75,21 +75,21 @@ test('local ChatGPT credentials cannot leak into hosted workflows or domain stat
   assert.equal(serverViolation('runtime', 'chatgpt_auth'), undefined);
   assert.equal(serverViolation('codex_bridge_worker', 'chatgpt_auth'), undefined);
   assert.equal(serverFileViolation('ai/chatgpt.rs', 'chatgpt_auth'), undefined);
-  assert(serverFileViolation('ai/orchestrator.rs', 'chatgpt_auth'));
+  assert(serverFileViolation('ai/daily_review.rs', 'chatgpt_auth'));
 });
 
 test('domain clients can split internally without importing another domain', () => {
   assert.equal(clientViolation('api/portfolio.ts', 'api/portfolio/financialRequest.ts'), undefined);
-  assert(clientViolation('api/analysis.ts', 'api/portfolio/financialRequest.ts'));
+  assert(clientViolation('api/dailyReview.ts', 'api/portfolio/financialRequest.ts'));
   assert(clientViolation('api/portfolio/financialRequest.ts', 'api/settings.ts'));
-  assert(clientViolation('features/evidence/EvidenceWorkbench.tsx', 'app/navigation.ts'));
+  assert(clientViolation('features/watch/BuyWatch.tsx', 'app/navigation.ts'));
 });
 test('market ports and workflows cannot reach concrete providers or account-writing adapters', () => {
   for (const [source, target] of [['secrets', 'db'], ['ports', 'ai'], ['ports', 'db'], ['models', 'db'], ['models', 'application'], ['market_data', 'accounts'], ['application', 'market_data']])
     assert(serverViolation(source, target), `${source} -> ${target}`);
   assert.equal(serverViolation('application', 'ports'), undefined);
   assert.equal(serverViolation('prices', 'ports'), undefined);
-  assert(serverFileViolation('application/analysis.rs', 'ai'));
+  assert(serverViolation('application', 'ai'));
 });
 test('relative and grouped Rust paths cannot bypass dependency checks', () => {
   assert.deepEqual([...rustDependencies('use super::{db::Database, ai::Provider};', ['prices'])].sort(), ['ai', 'db']);
@@ -131,7 +131,7 @@ test('public collection monitoring preserves public orchestration boundaries', (
 
 test('site model catalogs only depend on execution ports and errors', () => {
   for (const target of ['ports', 'error']) assert.equal(serverFileViolation('ai/model_catalog.rs', target), undefined);
-  for (const target of ['db', 'accounts', 'context', 'application', 'http', 'ai', 'models']) assert(serverFileViolation('ai/model_catalog.rs', target));
+  for (const target of ['db', 'accounts', 'application', 'http', 'ai', 'models']) assert(serverFileViolation('ai/model_catalog.rs', target));
 });
 
 test('new modules require an explicit boundary instead of silently escaping the rules', async () => {
@@ -149,27 +149,27 @@ test('new modules require an explicit boundary instead of silently escaping the 
   assert.equal(clientBoundaryViolation('api/portfolio/financialRequest.ts'), undefined);
 });
 
-test('user features stay independent of AI while analysis can read user evidence through its API', async () => {
+test('user features stay independent of AI while AI features may read user APIs when needed', async () => {
   const { featureModules, apiModules, clientFeatureOwners, clientApiOwners } = await import('./architecture-boundaries.mjs');
   assert.deepEqual(Object.keys(clientFeatureOwners).sort(), [...featureModules].sort());
   assert.deepEqual(Object.keys(clientApiOwners).sort(), [...apiModules].sort());
-  for (const feature of ['evidence', 'methodology', 'portfolio', 'watch']) {
-    for (const api of ['analysis', 'settings', 'memory'])
+  for (const feature of ['portfolio', 'watch']) {
+    for (const api of ['dailyReview', 'settings'])
       assert(clientViolation(`features/${feature}/Page.tsx`, `api/${api}.ts`));
   }
-  assert.equal(clientViolation('features/evidence/Page.tsx', 'api/evidence.ts'), undefined);
-  assert.equal(clientViolation('features/methodology/Page.tsx', 'api/methodology.ts'), undefined);
-  assert.equal(clientViolation('features/advisor/ReportSources.tsx', 'api/evidence.ts'), undefined);
+  assert.equal(clientViolation('features/portfolio/MyFacts.tsx', 'api/portfolio.ts'), undefined);
+  assert.equal(clientViolation('features/watch/BuyWatch.tsx', 'api/watch.ts'), undefined);
+  assert.equal(clientViolation('features/dailyReview/DailyReviewPage.tsx', 'api/watch.ts'), undefined);
 });
 
-test('user evidence and methodology routes cannot be mixed back into AI adapters', async () => {
+test('user portfolio and watch routes cannot be mixed back into AI adapters', async () => {
   const { httpRouteViolation } = await import('./architecture-boundaries.mjs');
-  assert(httpRouteViolation('http/analysis.rs', 'POST /api/research-evidence'));
-  assert(httpRouteViolation('http/model_settings.rs', 'PUT /api/investment-methodology'));
-  assert(httpRouteViolation('http/evidence.rs', 'GET /api/analyses'));
-  assert(httpRouteViolation('http/other.rs', 'GET /api/analysis/preview'));
-  assert.equal(httpRouteViolation('http/evidence.rs', 'PUT /api/research-evidence/{id}/tags'), undefined);
-  assert.equal(httpRouteViolation('http/analysis.rs', 'GET /api/analyses/{id}'), undefined);
+  assert(httpRouteViolation('http/daily_review.rs', 'GET /api/snapshot'));
+  assert(httpRouteViolation('http/model_settings.rs', 'PUT /api/watch/rules'));
+  assert(httpRouteViolation('http/watch.rs', 'GET /api/daily-review'));
+  assert(httpRouteViolation('http/other.rs', 'POST /api/daily-review/run'));
+  assert.equal(httpRouteViolation('http/watch.rs', 'PUT /api/watch/rules'), undefined);
+  assert.equal(httpRouteViolation('http/daily_review.rs', 'POST /api/daily-review/run'), undefined);
 });
 
 test('public dividend plan capabilities exclude user catalogs and user projection cannot fetch', async () => {
@@ -192,16 +192,15 @@ test('public dividend plan capabilities exclude user catalogs and user projectio
 
 test('AI use cases cannot regain concrete account state or widen their declared capability', async () => {
   const { serverSymbolViolation } = await import('./check-architecture.mjs');
-  for (const file of ['analysis', 'memory', 'model_settings', 'codex_bridge']) {
+  for (const file of ['daily_review', 'model_settings', 'codex_bridge']) {
     for (const target of ['db', 'storage', 'accounts'])
       assert(serverFileViolation(`application/${file}.rs`, target));
     assert(serverSymbolViolation(`application/${file}.rs`, 'ports::ai_account'));
   }
-  assert(serverSymbolViolation('application/analysis.rs', 'ports::ai_account::ModelSettingsStore'));
-  assert(serverSymbolViolation('application/memory.rs', 'ports::ai_account::UserAnalysisSources'));
-  assert.equal(serverSymbolViolation('application/analysis.rs', 'ports::ai_account::AnalysisAccount'), undefined);
-  assert.equal(serverSymbolViolation('application/memory.rs', 'ports::ai_account::MemoryAccount'), undefined);
-  assert.equal(serverFileViolation('application/analysis.rs', 'ports'), undefined);
+  assert(serverSymbolViolation('application/daily_review.rs', 'ports::ai_account::ModelSettingsStore'));
+  assert(serverSymbolViolation('application/model_settings.rs', 'ports::ai_account::DailyReviewAccount'));
+  assert.equal(serverSymbolViolation('application/daily_review.rs', 'ports::ai_account::DailyReviewAccount'), undefined);
+  assert.equal(serverFileViolation('application/daily_review.rs', 'ports'), undefined);
   assert(serverSymbolViolation('application/model_settings.rs', 'ports::ai_account::AccountSession'));
   assert.equal(serverSymbolViolation('application/model_settings.rs', 'ports::account::AccountSession'), undefined);
 });
@@ -213,14 +212,14 @@ test('user workflows retain only portfolio FX valuation or watch capabilities wi
     for (const target of ['db', 'storage', 'accounts']) assert(serverFileViolation(source, target));
     for (const target of ['ports::user_account', 'ports::user_account::self', 'ports::user_account::*',
       'ports::ai_account::ModelConfiguration', 'ports::model::ModelConnector',
-      'application::analysis::AnalysisService', 'models::analysis::AnalysisSettings', 'models::connection::ModelConfig'])
+      'application::daily_review::DailyReviewService', 'models::daily_review::DailyReviewSettings', 'models::connection::ModelConfig'])
       assert(serverSymbolViolation(source, target), `${source} -> ${target}`);
     for (const capability of capabilities)
       assert.equal(serverSymbolViolation(source, `ports::user_account::${capability}`), undefined);
   }
   assert(serverSymbolViolation('application/fx.rs', 'ports::user_account::PortfolioAccount'));
   assert(serverSymbolViolation('application/watch.rs', 'ports::user_account::ValuationAccount'));
-  assert(serverSymbolViolation('application/analysis.rs', 'ports::user_account::PortfolioAccount'));
+  assert(serverSymbolViolation('application/daily_review.rs', 'ports::user_account::PortfolioAccount'));
   assert(serverSymbolViolation('db/user_access.rs', 'models::provider::ModelProviderKind'));
   assert(serverSymbolViolation('db/user_access.rs', 'ports::ai_account'));
   assert(serverSymbolViolation('ports/account.rs', 'models::portfolio::Snapshot'));
@@ -234,10 +233,10 @@ test('user workflows retain only portfolio FX valuation or watch capabilities wi
 
 test('production AI inputs cannot regain the financial snapshot or ledger records', async () => {
   const { serverSymbolViolation } = await import('./check-architecture.mjs');
-  for (const source of ['application/analysis.rs', 'ports/ai_account.rs', 'context.rs']) {
+  for (const source of ['application/daily_review.rs', 'ports/ai_account.rs']) {
     for (const target of ['models::portfolio::Snapshot', 'models::portfolio::Snapshot::default', 'models::portfolio::HoldingTrade', 'models::portfolio', 'models::portfolio::self', 'models::portfolio::*', 'models::*', 'models'])
       assert(serverSymbolViolation(source, target));
-    assert.equal(serverSymbolViolation(source, 'models::accounting::analysis::AuthorizedFinancialContext'), undefined);
+    assert.equal(serverSymbolViolation(source, 'models::daily_review::DailyReviewUserContext'), undefined);
   }
 });
 
@@ -247,23 +246,23 @@ test('owned contracts preserve user to market and AI to authorized user directio
   for (const [source, target] of [
     ['models/market/quotes.rs', 'models::portfolio::Holding'],
     ['models/market.rs', 'models::connection::ModelConfig'],
-    ['models/fx.rs', 'models::analysis::ContextSelection'],
-    ['models/accounting/analysis.rs', 'models::analysis::ContextSelection'],
+    ['models/fx.rs', 'models::daily_review::DailyReviewSettings'],
+    ['models/accounting.rs', 'models::daily_review::DailyReviewSettings'],
     ['models/decimal.rs', 'models::portfolio::Holding'],
     ['application/portfolio.rs', 'models'],
-    ['http/evidence.rs', 'models::*'],
-    ['http/evidence.rs', 'models::research::*'],
-    ['http/evidence.rs', 'models::self'],
+    ['http/watch.rs', 'models::*'],
+    ['http/watch.rs', 'models::watch::*'],
+    ['http/watch.rs', 'models::self'],
   ]) assert(serverSymbolViolation(source, target), `${source} -> ${target}`);
   for (const [source, target] of [
     ['models/fx.rs', 'models::market::quotes::FxRateQuote'],
-    ['models/analysis.rs', 'models::portfolio::HoldingValuationEvidence'],
+    ['models/daily_review.rs', 'models::portfolio::HoldingValuationEvidence'],
     ['models/portfolio.rs', 'models::decimal'],
     ['models/market/history.rs', 'models::market::quotes::SecurityPriceQuote'],
   ]) assert.equal(serverSymbolViolation(source, target), undefined, `${source} -> ${target}`);
-  const nested = rustPaths('use super::super::analysis::ContextSelection as Permission;', ['models', 'accounting', 'analysis']);
-  assert.deepEqual([...nested], ['models::analysis::ContextSelection']);
-  for (const target of nested) assert(serverSymbolViolation('models/accounting/analysis.rs', target));
+  const nested = rustPaths('use super::super::daily_review::DailyReviewSettings as Settings;', ['models', 'watch', 'rules']);
+  assert.deepEqual([...nested], ['models::daily_review::DailyReviewSettings']);
+  for (const target of nested) assert(serverSymbolViolation('models/watch/rules.rs', target));
   for (const [source, target] of [
     ['types/user.ts', 'types/ai.ts'], ['types/market.ts', 'types/user.ts'],
     ['types/market.ts', 'types/ai.ts'], ['types/user.ts', 'api/portfolio.ts'],
@@ -280,7 +279,7 @@ test('market sources and public repositories never depend on user watch contract
   for (const source of ['market_data/watch.rs', 'market_data/watch_catalog.rs', 'market_data/watch_archive.rs',
     'ports/market.rs', 'application/watch_market.rs', 'application/public_prices/monitor.rs', 'db/public_dividends.rs']) {
     for (const target of ['models::watch', 'models::watch::WatchInput', 'models::watch::MIN_YIELD_PCT',
-      'models::portfolio::Snapshot', 'models::analysis::ContextSelection', 'ports::user_account',
+      'models::portfolio::Snapshot', 'models::daily_review::DailyReviewSettings', 'ports::user_account',
       'ports::account::AccountSession', 'application::watch::refresh'])
       assert(serverSymbolViolation(source, target), `${source} -> ${target}`);
     for (const target of ['models::market::dividends::DividendHistory', 'models::market::series::SecurityMarketData',
@@ -292,7 +291,7 @@ test('market sources and public repositories never depend on user watch contract
   assert.equal(serverSymbolViolation('application/watch_export.rs', 'models::watch::MIN_YIELD_PCT'), undefined);
   assert.equal(serverSymbolViolation('application/watch_export.rs', 'models::market::dividend_archive::DividendArchive'), undefined);
   assert(serverViolation('application', 'market_data'));
-  assert(serverSymbolViolation('application/analysis.rs', 'application::watch'));
+  assert(serverSymbolViolation('application/daily_review.rs', 'application::watch'));
   assert(serverSymbolViolation('application/watch_catalog.rs', 'application::model_settings'));
   assert.equal(serverSymbolViolation('application/watch_catalog.rs', 'ports::market::SecuritySourceProvider'), undefined);
   const paths = rustPaths('use super::super::{models::watch as personal, ports::user_account as account};', ['application', 'watch_market']);
@@ -305,7 +304,7 @@ test('business HTTP adapters only receive their sealed scope and owned record ca
   const { httpCapabilities, httpRegistryViolations, serverHttpOwners, httpOwnedRoutes } = await import('./architecture-boundaries.mjs');
   assert.deepEqual(httpRegistryViolations(serverHttpOwners, httpCapabilities, httpOwnedRoutes), []);
   assert(httpRegistryViolations({ ...serverHttpOwners, unscoped: 'user' }, httpCapabilities, httpOwnedRoutes).some(issue => issue.includes('unscoped')));
-  const unregistered = { ...httpCapabilities, 'http/new.rs': { context: 'EvidenceContext', ports: [] } };
+  const unregistered = { ...httpCapabilities, 'http/new.rs': { context: 'WatchContext', ports: [] } };
   assert(httpRegistryViolations(serverHttpOwners, unregistered, httpOwnedRoutes).some(issue => issue.includes('one adapter')));
   assert(httpRegistryViolations(serverHttpOwners, unregistered, httpOwnedRoutes).some(issue => issue.includes('stale')));
   for (const [source, scope] of Object.entries(httpCapabilities)) {
@@ -318,14 +317,14 @@ test('business HTTP adapters only receive their sealed scope and owned record ca
     for (const target of ['db', 'storage', 'accounts']) assert(serverFileViolation(source, target));
     for (const port of scope.ports)
       assert.equal(serverSymbolViolation(source, `ports::${port}`), undefined, `${source} -> ${port}`);
-    for (const target of ['ports', 'ports::user_records', 'ports::ai_records', 'ports::user_account', 'ports::ai_account'])
+    for (const target of ['ports', 'ports::user_records', 'ports::user_account', 'ports::ai_account'])
       assert(serverSymbolViolation(source, target));
   }
-  const paths = rustPaths('use super::{context as all, RequestContext}; use super::context::ModelSettingsContext as Model;', ['http', 'evidence']);
+  const paths = rustPaths('use super::{context as all, RequestContext}; use super::context::ModelSettingsContext as Model;', ['http', 'watch']);
   assert.deepEqual([...paths].sort(), ['http::RequestContext', 'http::context', 'http::context::ModelSettingsContext']);
-  for (const target of paths) assert(serverSymbolViolation('http/evidence.rs', target));
+  for (const target of paths) assert(serverSymbolViolation('http/watch.rs', target));
   assert(serverSymbolViolation('application/fx.rs', 'ports::user_records::LedgerAccount'));
-  assert(serverSymbolViolation('application/analysis.rs', 'ports::ai_records::AnalysisArchive'));
+  assert(serverSymbolViolation('application/daily_review.rs', 'ports::user_records::WatchManagement'));
 });
 
 test('production storage graph follows declarations and excludes tests irrespective of filenames', async () => {
@@ -342,7 +341,7 @@ test('production storage graph follows declarations and excludes tests irrespect
     writeFileSync(join(directory, 'db', 'financial_tests.rs'), 'use crate::ai;');
     assert.deepEqual([...productionModules(directory).values()].map(path => path.join('/')), ['', 'db', 'db/owned']);
     assert.deepEqual([...rustPaths('pub(in crate::db) struct Key;')], []);
-    assert.deepEqual(rustSource('const SQL: &str = r#"SELECT * FROM holdings"#; // "UPDATE analyses"\n#[cfg(test)] fn fixture(){ let text="DELETE FROM analyses"; }').strings, ['SELECT * FROM holdings']);
+    assert.deepEqual(rustSource('const SQL: &str = r#"SELECT * FROM holdings"#; // "UPDATE daily_review_runs"\n#[cfg(test)] fn fixture(){ let text="DELETE FROM daily_review_runs"; }').strings, ['SELECT * FROM holdings']);
     writeFileSync(join(directory, 'lib.rs'), '#[path="elsewhere.rs"] mod alias;');
     assert.throws(() => productionModules(directory), /extend production module resolution/);
   } finally { rmSync(directory, { recursive: true, force: true }); }
@@ -351,24 +350,24 @@ test('production storage graph follows declarations and excludes tests irrespect
 test('stored table and settings ownership catches direct SQL bypasses without mistaking comments or JSON for tables', async () => {
   const { sqlTableAccess, sqlStorageViolations, storageImportViolation } = await import('./storage-boundaries.mjs');
   assert.deepEqual(sqlTableAccess('Historical data from another source'), []);
-  assert.deepEqual(sqlTableAccess(`SELECT 'DELETE FROM analyses -- literal' FROM holdings h
+  assert.deepEqual(sqlTableAccess(`SELECT 'DELETE FROM daily_review_runs -- literal' FROM holdings h
     LEFT JOIN LATERAL (SELECT payload FROM watch_observations) o ON TRUE;
-    UPDATE holdings SET name=$1 WHERE id=$2; -- DROP TABLE analyses
+    UPDATE holdings SET name=$1 WHERE id=$2; -- DROP TABLE daily_review_runs
     SELECT * FROM jsonb_array_elements($1) WHERE payload IS DISTINCT FROM old_payload;`), [
     { operation: 'FROM', table: 'holdings' }, { operation: 'FROM', table: 'watch_observations' }, { operation: 'UPDATE', table: 'holdings' },
   ]);
   for (const [source, sql] of [
-    ['db/portfolio.rs', 'DELETE FROM analyses'], ['db/memory.rs', 'UPDATE holdings SET name=$1'],
-    ['db/public_prices.rs', 'SELECT * FROM watch_catalog'], ['db/settings.rs', 'INSERT INTO analyses VALUES ($1)'],
+    ['db/portfolio.rs', 'DELETE FROM daily_review_runs'], ['db/daily_review.rs', 'UPDATE holdings SET name=$1'],
+    ['db/public_prices.rs', 'SELECT * FROM watch_catalog'], ['db/settings.rs', 'INSERT INTO daily_review_runs VALUES ($1)'],
     ['db/fx.rs', "UPDATE settings SET value=$1 WHERE key='secret.model'"],
-    ['db/evidence.rs', 'SELECT value FROM settings WHERE key=$1'],
-    ['db/portfolio.rs', 'DELETE FROM {table}'], ['db/memory.rs', 'CREATE TABLE unowned (id TEXT)'],
+    ['db/portfolio.rs', 'SELECT value FROM settings WHERE key=$1'],
+    ['db/portfolio.rs', 'DELETE FROM {table}'], ['db/daily_review.rs', 'CREATE TABLE unowned (id TEXT)'],
   ]) assert(sqlStorageViolations(source, sql).length, `${source}: ${sql}`);
   for (const [source, sql] of [['db/portfolio.rs', 'UPDATE holdings SET name=$1'], ['db/public_watch.rs', 'SELECT * FROM watch_catalog'],
-    ['db/schema.rs', 'CREATE TABLE analyses (id TEXT)'], ['db/sync_store.rs', 'INSERT INTO {table} VALUES ($1)'],
+    ['db/schema.rs', 'CREATE TABLE daily_review_runs (id TEXT)'], ['db/sync_store.rs', 'INSERT INTO {table} VALUES ($1)'],
     ['db/fx.rs', 'SELECT value FROM settings WHERE key=$1']]) assert.deepEqual(sqlStorageViolations(source, sql), [], `${source}: ${sql}`);
   assert(storageImportViolation('db/fx.rs', 'db::settings::ai::AiSetting'));
-  assert(storageImportViolation('db/memory.rs', 'db::portfolio'));
+  assert(storageImportViolation('db/daily_review.rs', 'db::portfolio'));
   assert(storageImportViolation('db/portfolio.rs', 'db::sync_store'));
   assert.equal(storageImportViolation('db/fx.rs', 'db::settings::user::UserSetting'), undefined);
 });
@@ -376,17 +375,18 @@ test('stored table and settings ownership catches direct SQL bypasses without mi
 test('unified account methods keep domain ownership and only the authorized AI adapter reads user sources', async () => {
   const { databaseMethodNames, databaseCalls } = await import('./check-architecture.mjs');
   const { storageMethodViolation } = await import('./storage-boundaries.mjs');
-  const source = `impl Database { pub fn save_profile(&self) { fn nested() {} self.ai_setting(); Database::save_analysis(); }
+  const source = `impl Database { pub fn save_profile(&self) { fn nested() {} self.ai_setting(); Database::save_daily_review_run(); }
     #[cfg(test)] pub fn fixture() { self.secret(); } } impl Other { fn not_account() {} }`;
   assert.deepEqual([...databaseMethodNames(source)], ['save_profile']);
-  assert.deepEqual([...databaseCalls(source)], ['ai_setting', 'save_analysis']);
-  assert.deepEqual([...databaseCalls('use crate::db::Database as Store; type Raw = Store; fn f() { let write = Raw::save_analysis; <Store>::save_profile; }')], ['save_analysis', 'save_profile']);
+  assert.deepEqual([...databaseCalls(source)], ['ai_setting', 'save_daily_review_run']);
+  assert.deepEqual([...databaseCalls('use crate::db::Database as Store; type Raw = Store; fn f() { let write = Raw::save_daily_review_run; <Store>::save_profile; }')], ['save_daily_review_run', 'save_profile']);
   for (const source of ['db/portfolio.rs', 'db/fx.rs', 'db/user_access.rs'])
-    assert(storageMethodViolation(source, 'save_analysis', 'ai'));
-  assert(storageMethodViolation('db/memory.rs', 'save_profile', 'user'));
+    assert(storageMethodViolation(source, 'save_daily_review_run', 'ai'));
+  assert(storageMethodViolation('db/daily_review.rs', 'save_profile', 'user'));
   assert(storageMethodViolation('db/ai_access.rs', 'save_profile', 'user'));
   assert.equal(storageMethodViolation('db/ai_access.rs', 'snapshot', 'user'), undefined);
-  assert.equal(storageMethodViolation('db/ai_access.rs', 'research_evidence', 'user'), undefined);
+  assert.equal(storageMethodViolation('db/ai_access.rs', 'watch_board', 'user'), undefined);
+  assert.equal(storageMethodViolation('db/ai_access.rs', 'daily_history', 'user'), undefined);
   assert(storageMethodViolation('db/portfolio.rs', 'import_sync_data', 'backup'));
   assert.equal(storageMethodViolation('db/sync_store.rs', 'import_sync_data', 'backup'), undefined);
 });
