@@ -1,7 +1,7 @@
 use crate::{error::AppResult, storage::Connection};
 
 // Bump whenever hosted tables or indexes change so existing tenants receive new SQL objects.
-pub(super) const POSTGRES_SCHEMA_VERSION: i64 = 23;
+pub(super) const POSTGRES_SCHEMA_VERSION: i64 = 24;
 
 pub(super) fn initialize(connection: &Connection) -> AppResult<()> {
     connection.execute_batch(
@@ -11,9 +11,13 @@ pub(super) fn initialize(connection: &Connection) -> AppResult<()> {
          );
          CREATE TABLE IF NOT EXISTS watch_observations (
            symbol TEXT NOT NULL REFERENCES watch_entries(symbol) ON DELETE CASCADE DEFERRABLE INITIALLY IMMEDIATE,
-           day TEXT NOT NULL, payload TEXT NOT NULL, alert INTEGER NOT NULL CHECK (alert IN (0,1)), read_at TEXT,
+           day TEXT NOT NULL, payload TEXT NOT NULL, summary_payload TEXT, alert INTEGER NOT NULL CHECK (alert IN (0,1)), read_at TEXT,
            PRIMARY KEY(symbol,day)
          );
+         ALTER TABLE watch_observations ADD COLUMN IF NOT EXISTS summary_payload TEXT;
+         UPDATE watch_observations
+            SET summary_payload = (payload::jsonb - 'trends' - 'dividendHistory')::text
+          WHERE summary_payload IS NULL;
          CREATE TABLE IF NOT EXISTS watch_dividends (
            symbol TEXT PRIMARY KEY REFERENCES watch_entries(symbol) ON DELETE CASCADE DEFERRABLE INITIALLY IMMEDIATE,
            payload TEXT NOT NULL
@@ -160,6 +164,7 @@ pub(super) fn initialize(connection: &Connection) -> AppResult<()> {
          CREATE INDEX IF NOT EXISTS idx_analyses_created_at ON analyses(created_at DESC, id DESC);
          CREATE INDEX IF NOT EXISTS idx_research_evidence_list ON research_evidence(active DESC, captured_at DESC, id ASC);
          CREATE INDEX IF NOT EXISTS idx_watch_observations_unread ON watch_observations(symbol) WHERE alert = 1 AND read_at IS NULL;
+         CREATE INDEX IF NOT EXISTS idx_watch_observations_day_symbol ON watch_observations(day, symbol);
          CREATE INDEX IF NOT EXISTS idx_holdings_created_at ON holdings(created_at);
          DROP TABLE IF EXISTS trade_settlements;",
     )?;

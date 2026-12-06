@@ -50,6 +50,20 @@ pub(crate) trait SecurityMarketProvider: Send + Sync {
     ) -> Option<crate::models::market::dividends::DividendHistory> {
         None
     }
+    /// Batch lookup of latest dated public histories without network I/O.
+    fn dividend_seeds(
+        &self,
+        symbols: &[String],
+        day: chrono::NaiveDate,
+    ) -> std::collections::BTreeMap<String, crate::models::market::dividends::DividendHistory> {
+        let mut map = std::collections::BTreeMap::new();
+        for symbol in symbols {
+            if let Some(history) = self.dividend_seed(symbol, day) {
+                map.insert(symbol.clone(), history);
+            }
+        }
+        map
+    }
     async fn dividends(
         &self,
         symbol: &str,
@@ -83,6 +97,18 @@ pub(crate) trait DividendPlanReader: Send + Sync {
         &self,
         symbol: &str,
     ) -> AppResult<crate::models::market::dividend_plans::PlanSnapshot>;
+    fn snapshots(
+        &self,
+        symbols: &[String],
+    ) -> AppResult<
+        std::collections::BTreeMap<String, crate::models::market::dividend_plans::PlanSnapshot>,
+    > {
+        let mut map = std::collections::BTreeMap::new();
+        for symbol in symbols {
+            map.insert(symbol.clone(), self.snapshot(symbol)?);
+        }
+        Ok(map)
+    }
 }
 #[async_trait]
 pub(crate) trait DividendPlanProvider: Send + Sync {

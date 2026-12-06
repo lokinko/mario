@@ -1,6 +1,7 @@
 //! PostgreSQL boundary: repositories share dynamically typed rows over a dedicated client thread.
 //! Each tenant connection pins `search_path` to one account schema.
 use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex, RwLock, Weak};
 use std::time::{Duration, Instant};
@@ -47,6 +48,7 @@ pub enum Value {
     Integer(i64),
     Real(f64),
     Text(String),
+    TextArray(Vec<String>),
 }
 
 pub trait ToSql {
@@ -70,6 +72,16 @@ impl ToSql for str {
 impl ToSql for String {
     fn to_value(&self) -> Value {
         Value::Text(self.clone())
+    }
+}
+impl ToSql for Vec<String> {
+    fn to_value(&self) -> Value {
+        Value::TextArray(self.clone())
+    }
+}
+impl ToSql for [String] {
+    fn to_value(&self) -> Value {
+        Value::TextArray(self.to_vec())
     }
 }
 impl ToSql for f64 {
@@ -219,17 +231,30 @@ fn receive<T: Send>(rx: mpsc::Receiver<T>) -> Result<T> {
     .map_err(|_| Error::Disconnected)
 }
 
+const HOT_CONNECTION_PROBE_SKIP: Duration = Duration::from_secs(10);
+
 type Reply = mpsc::Sender<Result<(usize, Vec<Row>)>>;
+enum CommandKind {
+    Execute {
+        sql: String,
+        values: Vec<Value>,
+        batch: bool,
+        preserve_statements: bool,
+        allow_reconnect: bool,
+        verify_before_write: bool,
+    },
+    CheckLocalAlive,
+    PingSync,
+}
 struct Command {
-    sql: String,
-    values: Vec<Value>,
-    batch: bool,
-    preserve_statements: bool,
+    kind: CommandKind,
     reply: Reply,
 }
 pub struct Connection {
     commands: mpsc::Sender<Command>,
     lease: Option<Lease>,
+    dirty: AtomicBool,
+    hot_untested: AtomicBool,
 }
 
 struct Lease {
@@ -246,6 +271,9 @@ struct PoolInner {
     max_idle: usize,
     idle: Mutex<Vec<IdleConnection>>,
     migrated_schemas: RwLock<HashSet<String>>,
+    probes_skipped: std::sync::atomic::AtomicUsize,
+    resets_skipped: std::sync::atomic::AtomicUsize,
+    resets_executed: std::sync::atomic::AtomicUsize,
 }
 
 /// API-owned bounded idle connections, never shared across database URLs or tenant schemas.
@@ -258,6 +286,9 @@ impl ConnectionPool {
             max_idle,
             idle: Mutex::new(Vec::new()),
             migrated_schemas: RwLock::new(HashSet::new()),
+            probes_skipped: std::sync::atomic::AtomicUsize::new(0),
+            resets_skipped: std::sync::atomic::AtomicUsize::new(0),
+            resets_executed: std::sync::atomic::AtomicUsize::new(0),
         }))
     }
 
@@ -292,11 +323,22 @@ impl ConnectionPool {
         };
         let mut reused = false;
         let mut connection = if let Some(idle) = idle {
+            let hot = idle.since.elapsed() < HOT_CONNECTION_PROBE_SKIP;
             let connection = Connection {
                 commands: idle.commands,
                 lease: None,
+                dirty: AtomicBool::new(false),
+                hot_untested: AtomicBool::new(hot),
             };
-            if connection.execute_batch("SELECT 1").is_ok() {
+            if hot {
+                if connection.check_local_alive().is_ok() {
+                    self.0.probes_skipped.fetch_add(1, Ordering::Relaxed);
+                    reused = true;
+                    connection
+                } else {
+                    Connection::postgres(&self.0.url, schema)?
+                }
+            } else if connection.ping_sync().is_ok() {
                 reused = true;
                 connection
             } else {
@@ -323,19 +365,35 @@ impl Drop for Connection {
             return;
         };
         let started = Instant::now();
-        // Reset session state in one round trip while keeping prepared statements intact.
-        // Tenant connections are never shared across schemas, so schema-bound plans remain valid.
-        let reset = self.run_inner(
-            &format!(
-                "ROLLBACK; DISCARD TEMP; SELECT pg_advisory_unlock_all(); RESET ALL; SET statement_timeout TO '30s'; SET search_path TO {}",
-                lease.schema
-            ),
-            vec![],
-            true,
-            true,
-        );
-        tracing::debug!(target: "mario::timing", stage = "db_reset", elapsed_us = started.elapsed().as_micros() as u64, success = reset.is_ok());
-        if reset.is_err() {
+        let dirty = self.dirty.load(Ordering::Acquire);
+        let ok = if dirty {
+            // Reset session state in one round trip while keeping prepared statements intact.
+            // Tenant connections are never shared across schemas, so schema-bound plans remain valid.
+            let reset = self.run_inner(
+                &format!(
+                    "ROLLBACK; DISCARD TEMP; SELECT pg_advisory_unlock_all(); RESET ALL; SET statement_timeout TO '30s'; SET search_path TO {}",
+                    lease.schema
+                ),
+                vec![],
+                true,
+                true,
+                false,
+                false,
+            );
+            pool.resets_executed.fetch_add(1, Ordering::Relaxed);
+            tracing::debug!(target: "mario::timing", stage = "db_reset", elapsed_us = started.elapsed().as_micros() as u64, dirty = true, success = reset.is_ok());
+            reset.is_ok()
+        } else {
+            // Clean read-only connections never open transactions, temp objects, locks, or SET state.
+            // Skip the 6-statement SQL reset batch and verify liveness with a 5-byte PG wire Sync.
+            let alive = self.ping_sync().is_ok();
+            if alive {
+                pool.resets_skipped.fetch_add(1, Ordering::Relaxed);
+            }
+            tracing::debug!(target: "mario::timing", stage = "db_reset", elapsed_us = started.elapsed().as_micros() as u64, dirty = false, success = alive);
+            alive
+        };
+        if !ok {
             return;
         }
         let mut idle = pool
@@ -361,6 +419,33 @@ impl Drop for Connection {
         });
     }
 }
+
+fn connect_bound(url: &str, schema: &str) -> Result<postgres::Client> {
+    let started = std::time::Instant::now();
+    let result = postgres::Client::connect(url, postgres::NoTls);
+    tracing::debug!(target: "mario::timing", stage = "db_connect", elapsed_us = started.elapsed().as_micros() as u64, success = result.is_ok());
+    let mut c = result?;
+    let started = std::time::Instant::now();
+    let result = c.batch_execute(&format!(
+        "SET statement_timeout TO '30s'; BEGIN; SELECT pg_advisory_xact_lock(hashtextextended('{schema}',0)); CREATE SCHEMA IF NOT EXISTS {schema}; COMMIT; SET search_path TO {schema};"
+    ));
+    tracing::debug!(target: "mario::timing", stage = "db_bind", elapsed_us = started.elapsed().as_micros() as u64, success = result.is_ok());
+    result?;
+    Ok(c)
+}
+
+fn check_client_local_alive(client: &mut postgres::Client) -> Result<()> {
+    use postgres::fallible_iterator::FallibleIterator;
+    if client.is_closed() {
+        return Err(Error::Disconnected);
+    }
+    let _ = client.notifications().iter().next()?;
+    if client.is_closed() {
+        return Err(Error::Disconnected);
+    }
+    Ok(())
+}
+
 impl Connection {
     pub fn postgres(url: &str, schema: &str) -> Result<Self> {
         if schema.is_empty()
@@ -377,20 +462,7 @@ impl Connection {
         let dispatcher = tracing::dispatcher::get_default(Clone::clone);
         std::thread::spawn(move || {
             tracing::dispatcher::with_default(&dispatcher, || {
-                let connected = (|| {
-                    let started = std::time::Instant::now();
-                    let result = postgres::Client::connect(&url, postgres::NoTls);
-                    tracing::debug!(target: "mario::timing", stage = "db_connect", elapsed_us = started.elapsed().as_micros() as u64, success = result.is_ok());
-                    let mut c = result?;
-                    let started = std::time::Instant::now();
-                    let result = c.batch_execute(&format!(
-                        "SET statement_timeout TO '30s'; BEGIN; SELECT pg_advisory_xact_lock(hashtextextended('{schema}',0)); CREATE SCHEMA IF NOT EXISTS {schema}; COMMIT; SET search_path TO {schema};"
-                    ));
-                    tracing::debug!(target: "mario::timing", stage = "db_bind", elapsed_us = started.elapsed().as_micros() as u64, success = result.is_ok());
-                    result?;
-                    Ok::<_, Error>(c)
-                })();
-                let mut client = match connected {
+                let mut client = match connect_bound(&url, &schema) {
                     Ok(c) => {
                         let _ = ready_tx.send(Ok(()));
                         c
@@ -402,16 +474,82 @@ impl Connection {
                 };
                 let mut statements: HashMap<String, postgres::Statement> = HashMap::new();
                 for cmd in rx {
-                    let started = std::time::Instant::now();
-                    let result = run(
-                        &mut client,
-                        &mut statements,
-                        &cmd.sql,
-                        cmd.values,
-                        cmd.batch,
-                        cmd.preserve_statements,
-                    );
-                    tracing::debug!(target: "mario::timing", stage = "sql", elapsed_us = started.elapsed().as_micros() as u64, success = result.is_ok());
+                    let result = match cmd.kind {
+                        CommandKind::CheckLocalAlive => {
+                            check_client_local_alive(&mut client).map(|()| (0, vec![]))
+                        }
+                        CommandKind::PingSync => client
+                            .check_connection()
+                            .map(|()| (0, vec![]))
+                            .map_err(Into::into),
+                        CommandKind::Execute {
+                            sql,
+                            values,
+                            batch,
+                            preserve_statements,
+                            allow_reconnect,
+                            verify_before_write,
+                        } => {
+                            let started = std::time::Instant::now();
+                            let precheck_err = if verify_before_write {
+                                if let Err(error) = client.check_connection() {
+                                    let mapped: Error = error.into();
+                                    if mapped.is_connection_broken() {
+                                        statements.clear();
+                                        match connect_bound(&url, &schema) {
+                                            Ok(fresh) => {
+                                                client = fresh;
+                                                None
+                                            }
+                                            Err(reconnect_err) => Some(reconnect_err),
+                                        }
+                                    } else {
+                                        Some(mapped)
+                                    }
+                                } else {
+                                    None
+                                }
+                            } else {
+                                None
+                            };
+                            let final_result = if let Some(err) = precheck_err {
+                                Err(err)
+                            } else {
+                                let first = run(
+                                    &mut client,
+                                    &mut statements,
+                                    &sql,
+                                    values.clone(),
+                                    batch,
+                                    preserve_statements,
+                                );
+                                match first {
+                                    Err(error)
+                                        if allow_reconnect && error.is_connection_broken() =>
+                                    {
+                                        statements.clear();
+                                        match connect_bound(&url, &schema) {
+                                            Ok(fresh) => {
+                                                client = fresh;
+                                                run(
+                                                    &mut client,
+                                                    &mut statements,
+                                                    &sql,
+                                                    values,
+                                                    batch,
+                                                    preserve_statements,
+                                                )
+                                            }
+                                            Err(reconnect_err) => Err(reconnect_err),
+                                        }
+                                    }
+                                    other => other,
+                                }
+                            };
+                            tracing::debug!(target: "mario::timing", stage = "sql", elapsed_us = started.elapsed().as_micros() as u64, success = final_result.is_ok());
+                            final_result
+                        }
+                    };
                     let _ = cmd.reply.send(result);
                 }
             })
@@ -420,10 +558,51 @@ impl Connection {
         Ok(Self {
             commands: tx,
             lease: None,
+            dirty: AtomicBool::new(false),
+            hot_untested: AtomicBool::new(false),
         })
     }
+    fn check_local_alive(&self) -> Result<()> {
+        let (reply, rx) = mpsc::channel();
+        self.commands
+            .send(Command {
+                kind: CommandKind::CheckLocalAlive,
+                reply,
+            })
+            .map_err(|_| Error::Disconnected)?;
+        receive(rx)?.map(|_| ())
+    }
+    fn ping_sync(&self) -> Result<()> {
+        let (reply, rx) = mpsc::channel();
+        self.commands
+            .send(Command {
+                kind: CommandKind::PingSync,
+                reply,
+            })
+            .map_err(|_| Error::Disconnected)?;
+        receive(rx)?.map(|_| ())
+    }
     fn run(&self, sql: &str, values: Vec<Value>, batch: bool) -> Result<(usize, Vec<Row>)> {
-        self.run_inner(sql, values, batch, false)
+        let clean_read = !batch && is_read_only_select(sql);
+        if batch || mutates_session_state(sql) {
+            self.dirty.store(true, Ordering::Release);
+        }
+        let was_hot_untested = self.hot_untested.swap(false, Ordering::AcqRel);
+        let can_retry = clean_read || is_begin_only(sql);
+        let allow_reconnect = was_hot_untested && can_retry;
+        let verify_before_write = was_hot_untested && !can_retry;
+        let result = self.run_inner(
+            sql,
+            values,
+            batch,
+            false,
+            allow_reconnect,
+            verify_before_write,
+        );
+        if result.is_err() {
+            self.dirty.store(true, Ordering::Release);
+        }
+        result
     }
     fn run_inner(
         &self,
@@ -431,14 +610,20 @@ impl Connection {
         values: Vec<Value>,
         batch: bool,
         preserve_statements: bool,
+        allow_reconnect: bool,
+        verify_before_write: bool,
     ) -> Result<(usize, Vec<Row>)> {
         let (reply, rx) = mpsc::channel();
         self.commands
             .send(Command {
-                sql: sql.into(),
-                values,
-                batch,
-                preserve_statements,
+                kind: CommandKind::Execute {
+                    sql: sql.into(),
+                    values,
+                    batch,
+                    preserve_statements,
+                    allow_reconnect,
+                    verify_before_write,
+                },
                 reply,
             })
             .map_err(|_| Error::Disconnected)?;
@@ -541,6 +726,7 @@ impl postgres::types::ToSql for PgValue {
                 _ => v.to_sql(ty, out),
             },
             Value::Real(v) => v.to_sql(ty, out),
+            Value::TextArray(v) => v.to_sql(ty, out),
         }
     }
     fn accepts(_: &postgres::types::Type) -> bool {
@@ -549,6 +735,56 @@ impl postgres::types::ToSql for PgValue {
     postgres::types::to_sql_checked!();
 }
 const MAX_PREPARED_STATEMENTS: usize = 128;
+
+fn is_begin_only(sql: &str) -> bool {
+    sql.trim()
+        .trim_end_matches(';')
+        .trim()
+        .eq_ignore_ascii_case("BEGIN")
+}
+
+fn is_read_only_select(sql: &str) -> bool {
+    let trimmed = sql.trim_start();
+    let upper = trimmed.to_ascii_uppercase();
+    let starts_select = upper.starts_with("SELECT ")
+        || upper.starts_with("SELECT\n")
+        || upper.starts_with("SELECT\t")
+        || upper.starts_with("WITH ")
+        || upper.starts_with("WITH\n")
+        || upper.starts_with("WITH\t");
+    starts_select
+        && !mutates_session_state(&upper)
+        && !upper.contains("INSERT ")
+        && !upper.contains("INSERT\n")
+        && !upper.contains("UPDATE ")
+        && !upper.contains("UPDATE\n")
+        && !upper.contains("DELETE ")
+        && !upper.contains("DELETE\n")
+        && !upper.contains("MERGE ")
+        && !upper.contains("PG_TERMINATE_BACKEND")
+        && !upper.contains("PG_CANCEL_BACKEND")
+}
+
+fn mutates_session_state(sql: &str) -> bool {
+    let upper = sql.to_ascii_uppercase();
+    upper.contains("BEGIN")
+        || upper.contains("COMMIT")
+        || upper.contains("ROLLBACK")
+        || upper.contains("SAVEPOINT")
+        || upper.contains("START TRANSACTION")
+        || upper.contains("SET ")
+        || upper.contains("RESET")
+        || upper.contains("DISCARD")
+        || upper.contains("TEMP")
+        || upper.contains("PG_ADVISORY")
+        || upper.contains("LOCK")
+        || upper.contains("LISTEN")
+        || upper.contains("PREPARE")
+        || upper.contains("DEALLOCATE")
+        || upper.contains("CREATE ")
+        || upper.contains("ALTER ")
+        || upper.contains("DROP ")
+}
 
 fn invalidates_prepared_statements(sql: &str) -> bool {
     let upper = sql.to_ascii_uppercase();
@@ -642,4 +878,75 @@ fn run(
         })
         .collect::<Result<Vec<_>>>()?;
     Ok((rows.len(), rows))
+}
+
+#[cfg(test)]
+mod read_reuse_tests {
+    use super::*;
+
+    #[test]
+    fn hot_read_only_reuse_skips_probe_and_full_reset_while_dirty_connections_reset() {
+        let url = std::env::var("MARIO_TEST_DATABASE_URL").unwrap();
+        let schema = format!("pool_reuse_{}", uuid::Uuid::new_v4().simple());
+        let pool = ConnectionPool::new(url.clone(), 2);
+
+        // First lease: pure read-only query.
+        let first = pool.acquire(&schema).unwrap();
+        let first_pid: i64 = first
+            .query_row("SELECT pg_backend_pid()", [], |r| r.get(0))
+            .unwrap();
+        drop(first);
+        assert_eq!(pool.0.resets_skipped.load(Ordering::Relaxed), 1);
+        assert_eq!(pool.0.resets_executed.load(Ordering::Relaxed), 0);
+
+        // Hot re-acquire (<10s) skips SELECT 1 probe and reuses the same backend.
+        let second = pool.acquire(&schema).unwrap();
+        let second_pid: i64 = second
+            .query_row("SELECT pg_backend_pid()", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(second_pid, first_pid);
+        assert_eq!(pool.0.probes_skipped.load(Ordering::Relaxed), 1);
+        drop(second);
+        assert_eq!(pool.0.resets_skipped.load(Ordering::Relaxed), 2);
+        assert_eq!(pool.0.resets_executed.load(Ordering::Relaxed), 0);
+
+        // Dirty lease (transaction + session mutation) must execute full reset on drop.
+        let mut dirty = pool.acquire(&schema).unwrap();
+        {
+            let tx = dirty.transaction().unwrap();
+            tx.execute_batch(
+                "CREATE TEMP TABLE temp_dirty(id INT); SET statement_timeout TO '1s';",
+            )
+            .unwrap();
+            // Drop without commit to ensure ROLLBACK + DISCARD TEMP + RESET ALL runs.
+        }
+        drop(dirty);
+        assert_eq!(pool.0.resets_executed.load(Ordering::Relaxed), 1);
+
+        // Next lease sees clean session state (no temp table, restored timeout).
+        let after_dirty = pool.acquire(&schema).unwrap();
+        let temp_exists: Option<String> = after_dirty
+            .query_row("SELECT to_regclass('temp_dirty')::text", [], |r| r.get(0))
+            .unwrap();
+        assert!(temp_exists.is_none());
+        let timeout: String = after_dirty
+            .query_row("SHOW statement_timeout", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(timeout, "30s");
+        drop(after_dirty);
+
+        // Terminating an idle hot connection still transparently recovers even for BEGIN.
+        let peer = Connection::postgres(&url, &schema).unwrap();
+        assert!(peer
+            .query_row("SELECT pg_terminate_backend($1)", [first_pid], |r| r
+                .get::<_, bool>(0))
+            .unwrap());
+        let mut recovered = pool.acquire(&schema).unwrap();
+        let tx = recovered.transaction().unwrap();
+        let new_pid: i64 = tx
+            .query_row("SELECT pg_backend_pid()", [], |r| r.get(0))
+            .unwrap();
+        tx.commit().unwrap();
+        assert_ne!(new_pid, first_pid);
+    }
 }

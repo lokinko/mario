@@ -46,6 +46,7 @@ impl Database {
                             Value::Integer(value) => SyncValue::Integer(*value),
                             Value::Real(value) => SyncValue::Real(*value),
                             Value::Text(value) => SyncValue::Text(value.clone()),
+                            Value::TextArray(_) => SyncValue::Null,
                         });
                     }
                     Ok(values)

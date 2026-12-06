@@ -96,6 +96,14 @@ impl PortfolioAccount for Database {
     ) -> AppResult<DividendIncome> {
         Database::trailing_dividends(self, histories, today)
     }
+    fn trailing_dividends_for_snapshot(
+        &self,
+        snapshot: &Snapshot,
+        histories: &BTreeMap<String, DividendHistory>,
+        today: NaiveDate,
+    ) -> AppResult<DividendIncome> {
+        Database::trailing_dividends_for_snapshot(snapshot, histories, today)
+    }
 }
 impl WatchAccount for Database {
     fn watch_board(&self, today: NaiveDate) -> AppResult<WatchBoard> {

@@ -4,10 +4,12 @@ use crate::{
     storage::{params, OptionalRow},
     AppError, AppResult,
 };
-use std::sync::Mutex;
+use std::collections::{BTreeMap, HashMap};
+use std::sync::{Mutex, RwLock};
 use std::time::{Duration, Instant};
 
 const HEALTH_CHECK_INTERVAL: Duration = Duration::from_secs(5);
+const CACHE_TTL: Duration = Duration::from_secs(30);
 
 struct PooledConn {
     connection: crate::storage::Connection,
@@ -27,6 +29,8 @@ impl std::ops::DerefMut for PooledConn {
 
 pub(crate) struct PublicDividendPlans {
     connection: Mutex<PooledConn>,
+    cache: RwLock<HashMap<String, (PlanSnapshot, Instant)>>,
+    query_count: std::sync::atomic::AtomicUsize,
     url: String,
     schema: String,
 }
@@ -45,6 +49,8 @@ impl PublicDividendPlans {
                 connection,
                 last_ok: Instant::now(),
             }),
+            cache: RwLock::new(HashMap::new()),
+            query_count: std::sync::atomic::AtomicUsize::new(0),
             url: url.into(),
             schema: schema.into(),
         })
@@ -74,6 +80,10 @@ impl PublicDividendPlans {
         )
         .unwrap()
     }
+    #[cfg(test)]
+    pub(crate) fn query_count(&self) -> usize {
+        self.query_count.load(std::sync::atomic::Ordering::Relaxed)
+    }
 }
 impl PublicDividendPlans {
     fn read_with_recovery<T>(
@@ -100,6 +110,18 @@ impl PublicDividendPlans {
     }
 
     pub fn calendar_snapshot(&self, symbol: &str) -> AppResult<PlanSnapshot> {
+        if let Some((cached, at)) = self
+            .cache
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(symbol)
+        {
+            if at.elapsed() < CACHE_TTL {
+                return Ok(cached.clone());
+            }
+        }
+        self.query_count
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let payload: Option<String> = self.read_with_recovery(|c| {
             c.query_row(
                 "SELECT payload FROM dividend_plan_snapshots WHERE symbol=$1",
@@ -108,12 +130,77 @@ impl PublicDividendPlans {
             )
             .optional()
         })?;
-        Ok(payload
+        let snapshot: PlanSnapshot = payload
             .as_deref()
             .map(serde_json::from_str)
             .transpose()?
-            .unwrap_or_default())
+            .unwrap_or_default();
+        self.cache
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(symbol.to_owned(), (snapshot.clone(), Instant::now()));
+        Ok(snapshot)
     }
+
+    pub fn calendar_snapshots(
+        &self,
+        symbols: &[String],
+    ) -> AppResult<BTreeMap<String, PlanSnapshot>> {
+        if symbols.is_empty() {
+            return Ok(BTreeMap::new());
+        }
+        let mut results = BTreeMap::new();
+        let mut missing = Vec::new();
+        {
+            let cache = self
+                .cache
+                .read()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            for symbol in symbols {
+                if results.contains_key(symbol) {
+                    continue;
+                }
+                if let Some((cached, at)) = cache.get(symbol) {
+                    if at.elapsed() < CACHE_TTL {
+                        results.insert(symbol.clone(), cached.clone());
+                        continue;
+                    }
+                }
+                missing.push(symbol.clone());
+            }
+        }
+        missing.sort();
+        missing.dedup();
+        if !missing.is_empty() {
+            self.query_count
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let rows = self.read_with_recovery(|c| {
+                c.prepare(
+                    "SELECT symbol, payload FROM dividend_plan_snapshots WHERE symbol = ANY($1)",
+                )?
+                .query_map(params![missing.as_slice()], |r| {
+                    Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+                })?
+                .collect::<Result<Vec<_>, _>>()
+            })?;
+            let mut fetched: HashMap<String, PlanSnapshot> = HashMap::with_capacity(rows.len());
+            for (symbol, payload) in rows {
+                fetched.insert(symbol, serde_json::from_str(&payload)?);
+            }
+            let now = Instant::now();
+            let mut cache = self
+                .cache
+                .write()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            for symbol in missing {
+                let snapshot = fetched.remove(&symbol).unwrap_or_default();
+                cache.insert(symbol.clone(), (snapshot.clone(), now));
+                results.insert(symbol, snapshot);
+            }
+        }
+        Ok(results)
+    }
+
     pub fn save_calendar_snapshot(&self, symbol: &str, snapshot: &PlanSnapshot) -> AppResult<()> {
         if snapshot
             .attempted_at
@@ -136,6 +223,10 @@ impl PublicDividendPlans {
               ELSE excluded.payload::jsonb END)::text
             WHERE (dividend_plan_snapshots.payload::jsonb->>'attemptedAt')::timestamptz <= (excluded.payload::jsonb->>'attemptedAt')::timestamptz",
             params![symbol, serde_json::to_string(snapshot)?])?;
+        self.cache
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(symbol);
         Ok(())
     }
 }
@@ -205,5 +296,50 @@ mod tests {
             catalogs, 0,
             "market plan storage must not initialize the user-owned catalog"
         );
+    }
+
+    #[test]
+    fn calendar_snapshots_batches_into_one_query_caches_hits_and_invalidates_on_save() {
+        let store = PublicDividendPlans::test();
+        let symbols: Vec<String> = (0..5).map(|i| format!("60000{i}.SS")).collect();
+        for symbol in &symbols[..3] {
+            let snapshot = PlanSnapshot {
+                attempted_at: Some("2026-11-07T10:00:00Z".into()),
+                fetched_at: Some("2026-11-07T10:00:01Z".into()),
+                plans: vec![crate::models::market::dividend_plans::tests::plan(
+                    symbol,
+                    crate::models::market::dividend_plans::PlanStage::Scheduled,
+                )],
+                refresh_failed: false,
+            };
+            store.save_calendar_snapshot(symbol, &snapshot).unwrap();
+        }
+        assert_eq!(store.query_count(), 0);
+        let first = store.calendar_snapshots(&symbols).unwrap();
+        assert_eq!(store.query_count(), 1);
+        assert_eq!(first.len(), 5);
+        assert_eq!(first[&symbols[0]].plans.len(), 1);
+        assert!(first[&symbols[4]].plans.is_empty());
+
+        // Second read hits the memory cache with 0 DB queries.
+        let second = store.calendar_snapshots(&symbols).unwrap();
+        assert_eq!(store.query_count(), 1);
+        assert_eq!(second.len(), 5);
+
+        // Saving one symbol invalidates only that symbol.
+        let updated = PlanSnapshot {
+            attempted_at: Some("2026-11-07T11:00:00Z".into()),
+            fetched_at: Some("2026-11-07T11:00:01Z".into()),
+            plans: vec![crate::models::market::dividend_plans::tests::plan(
+                &symbols[4],
+                crate::models::market::dividend_plans::PlanStage::Scheduled,
+            )],
+            refresh_failed: false,
+        };
+        store.save_calendar_snapshot(&symbols[4], &updated).unwrap();
+        let third = store.calendar_snapshots(&symbols).unwrap();
+        assert_eq!(store.query_count(), 2);
+        assert_eq!(third[&symbols[4]].plans.len(), 1);
+        assert_eq!(third[&symbols[4]].fetched_at, updated.fetched_at);
     }
 }
