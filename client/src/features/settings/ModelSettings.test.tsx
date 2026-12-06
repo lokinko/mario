@@ -18,6 +18,23 @@ vi.mock("../../api/settings", () => ({
   fetchAccountModels: vi.fn().mockResolvedValue({
     models: ["existing-model", "gpt-5.4"],
   }),
+  getAntigravityStatus: vi.fn().mockResolvedValue({
+    available: true,
+    defaultModel: "gemini-4-neon-high",
+    models: [
+      {
+        model: "gemini-4-neon-high",
+        displayName: "Gemini 4 Neon (High)",
+        isDefault: true,
+      },
+      {
+        model: "claude-opus-5-5-high",
+        displayName: "Claude Opus 5.5 (High)",
+        isDefault: false,
+      },
+    ],
+    error: null,
+  }),
   getAnalysisSettings: vi.fn().mockResolvedValue(null),
   saveAnalysisSettings: vi.fn(),
   saveModelConfig: vi
@@ -135,7 +152,62 @@ it("offers local ChatGPT OAuth only through the paired bridge", () => {
     "openai-responses",
     "anthropic",
     "codex-bridge",
+    "antigravity",
   ]);
+});
+
+it("switches to Antigravity native provider without API key or base URL, saves selection, and tests saved connection", async () => {
+  vi.mocked(settingsApi.testModelConnection).mockResolvedValue({
+    ok: true,
+    model: "claude-opus-5-5-high",
+    latencyMs: 320,
+  });
+  const onUpdate = vi.fn();
+  const { rerender } = render(
+    <ModelSettings model={existingModel} onUpdate={onUpdate} flash={vi.fn()} />,
+  );
+
+  fireEvent.change(screen.getByLabelText("模型接口"), {
+    target: { value: "antigravity" },
+  });
+
+  expect(screen.queryByLabelText("API Base URL")).toBeNull();
+  expect(screen.queryByLabelText("API Key")).toBeNull();
+
+  await screen.findByRole("option", { name: "Gemini 4 Neon (High) · 默认" });
+  expect((screen.getByLabelText("模型名称") as HTMLSelectElement).value).toBe(
+    "gemini-4-neon-high",
+  );
+
+  fireEvent.change(screen.getByLabelText("模型名称"), {
+    target: { value: "claude-opus-5-5-high" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "保存配置" }));
+  await waitFor(() => expect(onUpdate).toHaveBeenCalled());
+  expect(settingsApi.saveModelConfig).toHaveBeenCalledWith({
+    source: "account",
+    provider: "antigravity",
+    baseUrl: "antigravity://local",
+    model: "claude-opus-5-5-high",
+    apiKey: undefined,
+  });
+
+  rerender(
+    <ModelSettings
+      model={{
+        source: "account",
+        provider: "antigravity",
+        baseUrl: "antigravity://local",
+        model: "claude-opus-5-5-high",
+        hasApiKey: true,
+      }}
+      onUpdate={onUpdate}
+      flash={vi.fn()}
+    />,
+  );
+  expect(screen.queryByRole("button", { name: "移除密钥" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "测试已保存连接" }));
+  expect(await screen.findByText(/claude-opus-5-5-high · 320 ms/)).toBeTruthy();
 });
 
 it("locks configuration and key writes during a connection test and releases them on failure", async () => {
