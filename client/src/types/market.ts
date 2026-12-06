@@ -12,7 +12,6 @@ export interface FxRateQuote {
   methodologyUrl: string;
   disclaimer: string;
 }
-
 export interface SecurityPriceQuote {
   symbol: string;
   currency: string;

@@ -13,7 +13,6 @@ export async function checkServerVersion(): Promise<
     sync: { localUpdated: baseline !== result.revision },
   };
 }
-
 export async function probeService(baseUrl: string) {
   const unreachable = new Error(
     `无法连接 ${baseUrl}：请确认地址正确，且该服务器允许当前网页访问。`,
@@ -25,18 +24,15 @@ export async function probeService(baseUrl: string) {
   });
   if (result?.status !== "ok") throw unreachable;
 }
-
 export function exportData() {
   return httpRequest<unknown>("/data/export");
 }
-
 export function importData(data: unknown) {
   return httpRequest("/data/import", {
     method: "POST",
     body: JSON.stringify(data),
   });
 }
-
 /** Pin replacement to the account and revision captured by its rollback backup. */
 export async function prepareDataReplacement() {
   const session = currentSession();

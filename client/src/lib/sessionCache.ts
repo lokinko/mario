@@ -1,10 +1,8 @@
 import type { AccountSession } from "./accountSession";
-
 const inflight = new WeakMap<AccountSession, Map<string, Promise<unknown>>>();
+const memoryCache = new Map<string, unknown>();
 const CACHE_PREFIX = "mario.cache:";
-
 function fingerprint(value: string): string {
-  // Fast non-cryptographic hash so raw bearer tokens never appear in storage keys.
   let h1 = 0x811c9dc5;
   let h2 = 0x9e3779b9;
   for (let i = 0; i < value.length; i += 1) {
@@ -14,16 +12,12 @@ function fingerprint(value: string): string {
   }
   return `${(h1 >>> 0).toString(36)}_${(h2 >>> 0).toString(36)}`;
 }
-
-function accountPrefix(baseUrl: string, token: string): string {
-  return `${CACHE_PREFIX}${fingerprint(`${baseUrl}\0${token}`)}:`;
-}
-
-function storageKey(session: AccountSession, key: string): string | null {
-  if (!session.token) return null;
-  return `${accountPrefix(session.baseUrl, session.token)}${key}`;
-}
-
+const accountPrefix = (baseUrl: string, token: string) =>
+  `${CACHE_PREFIX}${fingerprint(`${baseUrl}\0${token}`)}:`;
+const storageKey = (session: AccountSession, key: string) =>
+  session.token
+    ? `${accountPrefix(session.baseUrl, session.token)}${key}`
+    : null;
 export function prefetchForSession<T>(
   session: AccountSession,
   key: string,
@@ -43,7 +37,6 @@ export function prefetchForSession<T>(
   map.set(key, promise);
   return promise;
 }
-
 export function consumePrefetch<T>(
   session: AccountSession,
   key: string,
@@ -57,21 +50,23 @@ export function consumePrefetch<T>(
   }
   return loader();
 }
-
 export function readSessionCache<T>(
   session: AccountSession,
   key: string,
 ): T | null {
   const fullKey = storageKey(session, key);
   if (!fullKey) return null;
+  if (memoryCache.has(fullKey)) return memoryCache.get(fullKey) as T;
   try {
     const raw = sessionStorage.getItem(fullKey);
-    return raw ? (JSON.parse(raw) as T) : null;
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as T;
+    memoryCache.set(fullKey, parsed);
+    return parsed;
   } catch {
     return null;
   }
 }
-
 export function writeSessionCache<T>(
   session: AccountSession,
   key: string,
@@ -79,19 +74,22 @@ export function writeSessionCache<T>(
 ): void {
   const fullKey = storageKey(session, key);
   if (!fullKey) return;
+  memoryCache.set(fullKey, value);
   try {
     sessionStorage.setItem(fullKey, JSON.stringify(value));
   } catch {
     /* Ignore quota or restricted storage errors. */
   }
 }
-
 export function clearSessionCacheForToken(
   baseUrl: string,
   token?: string,
 ): void {
+  const prefix = token ? accountPrefix(baseUrl, token) : CACHE_PREFIX;
+  for (const k of Array.from(memoryCache.keys())) {
+    if (k.startsWith(prefix)) memoryCache.delete(k);
+  }
   try {
-    const prefix = token ? accountPrefix(baseUrl, token) : CACHE_PREFIX;
     const toRemove: string[] = [];
     for (let i = 0; i < sessionStorage.length; i += 1) {
       const k = sessionStorage.key(i);

@@ -1,15 +1,12 @@
 //! User-owned research originals, tags and attachments.
 use super::context::EvidenceContext;
-use crate::models::research::{
-    ResearchEvidence, ResearchEvidenceInput, ResearchEvidenceStatusInput, ResearchEvidenceTagsInput,
-};
+use crate::models::research::ResearchEvidenceTagsInput;
+use crate::models::research::{ResearchAttachmentDownload, ResearchEvidence};
+use crate::models::research::{ResearchEvidenceInput, ResearchEvidenceStatusInput};
 use crate::ports::user_records::EvidenceAccount;
-use crate::AppResult;
-use axum::{
-    extract::Path,
-    routing::{get, put},
-    Json, Router,
-};
+use axum::extract::Path;
+use axum::routing::{get, put};
+use axum::{Json, Router};
 pub(super) fn router() -> Router {
     Router::new()
         .route(
@@ -31,44 +28,10 @@ pub(super) fn router() -> Router {
             put(set_research_evidence_tags),
         )
 }
-async fn research_evidence(state: EvidenceContext) -> AppResult<Json<Vec<ResearchEvidence>>> {
-    Ok(Json(state.account().research_evidence_summary()?))
-}
-
-async fn add_research_evidence(
-    state: EvidenceContext,
-    Json(input): Json<ResearchEvidenceInput>,
-) -> AppResult<Json<ResearchEvidence>> {
-    Ok(Json(state.account().add_research_evidence(&input)?))
-}
-
-async fn set_research_evidence_status(
-    state: EvidenceContext,
-    Path(id): Path<String>,
-    Json(input): Json<ResearchEvidenceStatusInput>,
-) -> AppResult<Json<ResearchEvidence>> {
-    Ok(Json(
-        state
-            .account()
-            .set_research_evidence_status(&id, input.active)?,
-    ))
-}
-
-async fn set_research_evidence_tags(
-    state: EvidenceContext,
-    Path(id): Path<String>,
-    Json(input): Json<ResearchEvidenceTagsInput>,
-) -> AppResult<Json<ResearchEvidence>> {
-    Ok(Json(
-        state.account().set_research_evidence_tags(&id, &input)?,
-    ))
-}
-
-async fn research_attachment(
-    state: EvidenceContext,
-    Path((id, attachment_id)): Path<(String, String)>,
-) -> AppResult<Json<crate::models::research::ResearchAttachmentDownload>> {
-    Ok(Json(
-        state.account().research_attachment(&id, &attachment_id)?,
-    ))
+handlers! {
+    research_evidence(s: EvidenceContext) -> Vec<ResearchEvidence> => s.account().research_evidence_summary()?;
+    add_research_evidence(s: EvidenceContext, Json(i): Json<ResearchEvidenceInput>) -> ResearchEvidence => s.account().add_research_evidence(&i)?;
+    set_research_evidence_status(s: EvidenceContext, Path(id): Path<String>, Json(i): Json<ResearchEvidenceStatusInput>) -> ResearchEvidence => s.account().set_research_evidence_status(&id, i.active)?;
+    set_research_evidence_tags(s: EvidenceContext, Path(id): Path<String>, Json(i): Json<ResearchEvidenceTagsInput>) -> ResearchEvidence => s.account().set_research_evidence_tags(&id, &i)?;
+    research_attachment(s: EvidenceContext, Path((id, aid)): Path<(String, String)>) -> ResearchAttachmentDownload => s.account().research_attachment(&id, &aid)?;
 }

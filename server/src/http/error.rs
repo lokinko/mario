@@ -1,11 +1,8 @@
 //! Framework-specific error presentation; domain errors do not depend on Axum.
 use crate::AppError;
-use axum::{
-    http::StatusCode,
-    response::{IntoResponse, Response},
-    Json,
-};
-
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
+use axum::Json;
 impl IntoResponse for AppError {
     fn into_response(self) -> Response {
         let status = match self {
@@ -23,8 +20,6 @@ impl IntoResponse for AppError {
             _ => StatusCode::INTERNAL_SERVER_ERROR,
         };
         let message = if status == StatusCode::INTERNAL_SERVER_ERROR {
-            // PostgreSQL's Display only says "db error"; Debug retains its
-            // SQLSTATE and underlying cause. Keep details in server logs only.
             tracing::error!(error=%self, cause=?self,"request failed");
             "服务暂时不可用，请联系管理员查看日志".into()
         } else {
@@ -33,7 +28,6 @@ impl IntoResponse for AppError {
         (status, Json(serde_json::json!({ "error": message }))).into_response()
     }
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;

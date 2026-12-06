@@ -1,65 +1,61 @@
-import { useEffect, useState } from "react";
 import { Plus, Trash2 } from "lucide-react";
-import {
-  previewWatchGrid,
-  type GridSizeUnit,
-  type WatchGridPlan,
-  type WatchGridProjection,
-  type WatchRow,
-} from "../../api/watch";
-import { useDrawerControls } from "../../components/Drawer";
+import { useEffect, useState, type InputHTMLAttributes } from "react";
+import * as WatchApi from "../../api/watch";
+import { Act, Sel, useDrawerControls } from "../../components/ui";
 import { formatNumber, formatPercent } from "../../lib/format";
-import {
-  cents,
-  generatePriceLevels,
-  gridDividend,
-  priceAtYield,
-  yieldText,
-  type PriceGridGenerator,
-} from "./gridDraft";
-
-const money = (amount: string | null | undefined) =>
-  amount == null ? "—" : `¥${formatNumber(amount)}`;
-const yuan = (price: string) => `¥${formatNumber(price, 2, true)}`;
-const shares = (amount: number) => `${formatNumber(amount, 0)} 股`;
-const yieldLabel = (dividend: number | null, price: string) => {
-  const value = yieldText(dividend, price);
-  return value ? `${value}%` : "—";
+import * as GD from "./gridDraft";
+const money = (v: string | null | undefined) =>
+  v == null ? "—" : `¥${formatNumber(v)}`;
+const yuan = (p: string) => `¥${formatNumber(p, 2, true)}`;
+const shares = (n: number) => `${formatNumber(n, 0)} 股`;
+const yieldLabel = (div: number | null, p: string) => {
+  const v = GD.yieldText(div, p);
+  return v ? `${v}%` : "—";
 };
-
+const unitLabel = (u: WatchApi.GridSizeUnit) =>
+  u === "amount" ? "金额（元）" : "占配置 %";
+const assumptions =
+  "按各档价格成交，规模按 100 股向下取整；上涨时最多卖出本轮已买入的股数，未卖出部分按最高卖出档估值。收益率按累计投入计算，未计持有期分红、税费和滑点，不代表价格到达的概率。";
+const DecInput = (p: InputHTMLAttributes<HTMLInputElement>) => (
+  <input type="number" inputMode="decimal" step="0.01" {...p} />
+);
 function BudgetShare({ pct }: { pct: string | null }) {
   if (pct == null) return <>—</>;
-  const value = Number(pct);
+  const v = Number(pct);
   return (
-    <span className={value > 100 ? "grid-budget over" : "grid-budget"}>
+    <span className={v > 100 ? "grid-budget over" : "grid-budget"}>
       <span className="grid-budget-bar" aria-hidden="true">
-        <i style={{ width: `${Math.min(value, 100)}%` }} />
+        <i style={{ width: `${Math.min(v, 100)}%` }} />
       </span>
       {formatNumber(pct, 1)}%
     </span>
   );
 }
-
 function GridScenarios({
   plan,
   result,
 }: {
-  plan: WatchGridPlan;
-  result: WatchGridProjection;
+  plan: WatchApi.WatchGridPlan;
+  result: WatchApi.WatchGridProjection;
 }) {
   if (!result.scenarios.length) return null;
+  const cols = [
+    "跌到",
+    "累计投入",
+    "占配置金额",
+    "持仓均价",
+    `回到基准价 ${yuan(plan.basePrice)}`,
+    ...(result.topPrice ? [`涨到 ${yuan(result.topPrice)}`] : []),
+  ];
   return (
     <div className="table-scroll">
       <table className="watch-events">
         <caption>跌到各买入档后的测算</caption>
         <thead>
           <tr>
-            <th>跌到</th>
-            <th>累计投入</th>
-            <th>占配置金额</th>
-            <th>持仓均价</th>
-            <th>回到基准价 {yuan(plan.basePrice)}</th>
-            {result.topPrice && <th>涨到 {yuan(result.topPrice)}</th>}
+            {cols.map((c) => (
+              <th key={c}>{c}</th>
+            ))}
           </tr>
         </thead>
         <tbody>
@@ -95,27 +91,23 @@ function GridScenarios({
     </div>
   );
 }
-
-const assumptions =
-  "按各档价格成交，规模按 100 股向下取整；上涨时最多卖出本轮已买入的股数，未卖出部分按最高卖出档估值。收益率按累计投入计算，未计持有期分红、税费和滑点，不代表价格到达的概率。";
-
 export function WatchGrid({
   row,
   onEdit,
 }: {
-  row: WatchRow;
+  row: WatchApi.WatchRow;
   onEdit: () => void;
 }) {
-  const plan = row.entry.gridPlan;
-  const result = row.gridProjection;
-  const dividend = gridDividend(row);
+  const plan = row.entry.gridPlan,
+    result = row.gridProjection,
+    dividend = GD.gridDividend(row);
   return (
     <section className="watch-detail-section" aria-label="股息网格">
       <div className="watch-section-title">
         <h3>股息网格</h3>
-        <button className="text-button" onClick={onEdit}>
+        <Act c="text-button" on={onEdit}>
           {plan ? "编辑网格方案" : "设置网格方案"}
-        </button>
+        </Act>
       </div>
       {plan && result && (
         <>
@@ -131,24 +123,28 @@ export function WatchGrid({
               <caption>网格档位</caption>
               <thead>
                 <tr>
-                  <th>方向</th>
-                  <th>价格</th>
-                  <th>股息率</th>
-                  <th>股数</th>
-                  <th>金额</th>
-                  <th>累计投入占配置</th>
+                  {[
+                    "方向",
+                    "价格",
+                    "股息率",
+                    "股数",
+                    "金额",
+                    "累计投入占配置",
+                  ].map((h) => (
+                    <th key={h}>{h}</th>
+                  ))}
                 </tr>
               </thead>
               <tbody>
-                {result.levels.map((level) => (
-                  <tr key={level.price}>
-                    <td>{level.side === "buy" ? "买入" : "卖出"}</td>
-                    <td>{yuan(level.price)}</td>
-                    <td>{yieldLabel(dividend, level.price)}</td>
-                    <td>{level.shares ? shares(level.shares) : "不足一手"}</td>
-                    <td>{money(level.amount)}</td>
+                {result.levels.map((l) => (
+                  <tr key={l.price}>
+                    <td>{l.side === "buy" ? "买入" : "卖出"}</td>
+                    <td>{yuan(l.price)}</td>
+                    <td>{yieldLabel(dividend, l.price)}</td>
+                    <td>{l.shares ? shares(l.shares) : "不足一手"}</td>
+                    <td>{money(l.amount)}</td>
                     <td>
-                      <BudgetShare pct={level.budgetPct} />
+                      <BudgetShare pct={l.budgetPct} />
                     </td>
                   </tr>
                 ))}
@@ -162,221 +158,182 @@ export function WatchGrid({
     </section>
   );
 }
-
 type DraftLevel = { price: string; yieldPct: string; size: string };
-const unitLabel = (unit: GridSizeUnit) =>
-  unit === "amount" ? "金额（元）" : "占配置 %";
-
-function convertSize(size: string, budget: number, to: GridSizeUnit) {
-  const value = Number(size);
-  if (!size.trim() || !(budget > 0) || !Number.isFinite(value)) return size;
-  const next =
-    to === "amount" ? (budget * value) / 100 : (value / budget) * 100;
-  return String(Number(next.toFixed(2)));
+function convertSize(size: string, budget: number, to: WatchApi.GridSizeUnit) {
+  const v = Number(size);
+  if (!size.trim() || !(budget > 0) || !Number.isFinite(v)) return size;
+  return String(
+    Number(
+      (to === "amount" ? (budget * v) / 100 : (v / budget) * 100).toFixed(2),
+    ),
+  );
 }
-
-function draftPlan(
-  budget: string,
-  basePrice: string,
-  sizeUnit: GridSizeUnit,
-  levels: DraftLevel[],
-): WatchGridPlan {
-  return {
-    budget,
-    basePrice,
-    sizeUnit,
-    levels: levels.map((l) => ({ price: l.price, size: l.size || "0" })),
-  };
-}
-
-type GridPreview = { result?: WatchGridProjection; error?: string };
-
-function useGridPreview(plan: WatchGridPlan): GridPreview {
-  const [state, setState] = useState<GridPreview & { key: string }>({
-    key: "",
-  });
-  const key = JSON.stringify(plan);
-  const ready =
-    Number(plan.budget) > 0 &&
-    cents(plan.basePrice) > 0 &&
-    plan.levels.length > 0 &&
-    plan.levels.every((l) => cents(l.price) > 0 && l.size.trim() !== "");
+function useGridPreview(plan: WatchApi.WatchGridPlan): {
+  result?: WatchApi.WatchGridProjection;
+  error?: string;
+} {
+  const [state, setState] = useState<{
+    result?: WatchApi.WatchGridProjection;
+    error?: string;
+    key: string;
+  }>({ key: "" });
+  const key = JSON.stringify(plan),
+    ready =
+      Number(plan.budget) > 0 &&
+      GD.cents(plan.basePrice) > 0 &&
+      plan.levels.length > 0 &&
+      plan.levels.every((l) => GD.cents(l.price) > 0 && l.size.trim() !== "");
   useEffect(() => {
     if (!ready) return;
-    const controller = new AbortController();
-    const timer = window.setTimeout(() => {
-      previewWatchGrid(JSON.parse(key) as WatchGridPlan, controller.signal)
-        .then((result) => setState({ key, result }))
-        .catch((e: Error) => {
-          if (!controller.signal.aborted) setState({ key, error: e.message });
-        });
-    }, 300);
-    return () => {
-      window.clearTimeout(timer);
-      controller.abort();
-    };
+    const ctrl = new AbortController(),
+      timer = window.setTimeout(() => {
+        WatchApi.previewWatchGrid(
+          JSON.parse(key) as WatchApi.WatchGridPlan,
+          ctrl.signal,
+        )
+          .then((result) => setState({ key, result }))
+          .catch(
+            (e: Error) =>
+              !ctrl.signal.aborted && setState({ key, error: e.message }),
+          );
+      }, 300);
+    return () => (window.clearTimeout(timer), ctrl.abort());
   }, [key, ready]);
   return ready && state.key === key ? state : {};
 }
-
-export function WatchGridEditor({
-  plan,
-  dividend,
-  close,
-  busy,
-  onEdited,
-  onCancel,
-  onSave,
-}: {
-  plan: WatchGridPlan | undefined;
+export function WatchGridEditor(p: {
+  plan: WatchApi.WatchGridPlan | undefined;
   dividend: number | null;
   close: number | null;
   busy: boolean;
   onEdited: () => void;
   onCancel: () => void;
-  onSave: (plan: WatchGridPlan | null) => Promise<boolean>;
+  onSave: (plan: WatchApi.WatchGridPlan | null) => Promise<boolean>;
 }) {
-  const drawer = useDrawerControls();
-  const [budget, setBudget] = useState(plan?.budget ?? "");
-  const [basePrice, setBasePrice] = useState(
-    plan?.basePrice ?? (close ? close.toFixed(2) : ""),
-  );
-  const [sizeUnit, setSizeUnit] = useState<GridSizeUnit>(
-    plan?.sizeUnit ?? "budgetPct",
-  );
-  const [levels, setLevels] = useState<DraftLevel[]>(
-    () =>
-      plan?.levels.map((l) => ({
-        price: l.price,
-        yieldPct: yieldText(dividend, l.price),
-        size: l.size === "0" ? "" : l.size,
-      })) ?? [],
-  );
-  const [generator, setGenerator] = useState<
-    Omit<PriceGridGenerator, "basePrice">
-  >({
-    stepUnit: "pct",
-    step: "5",
-    down: "4",
-    up: "2",
-    buySize: "",
-    sellSize: "",
-  });
-  const [error, setError] = useState("");
-  const [confirmGenerate, setConfirmGenerate] = useState(false);
-  const draft = draftPlan(budget, basePrice, sizeUnit, levels);
-  const preview = useGridPreview(draft);
-  const projected = (price: string) =>
-    preview.result?.levels.find((l) => cents(l.price) === cents(price));
-  const edited = () => {
-    setError("");
-    setConfirmGenerate(false);
-    onEdited();
-  };
-  const updateLevel = (index: number, change: Partial<DraftLevel>) => {
-    setLevels(levels.map((l, i) => (i === index ? { ...l, ...change } : l)));
-    edited();
-  };
-  const save = async (value: WatchGridPlan | null) => {
-    if (await onSave(value)) drawer.markClean();
-  };
-  const generate = () => {
-    try {
-      const next = generatePriceLevels({ ...generator, basePrice });
-      if (levels.length && !confirmGenerate) {
-        setConfirmGenerate(true);
-        return;
+  const drawer = useDrawerControls(),
+    [budget, setBudget] = useState(p.plan?.budget ?? ""),
+    [basePrice, setBasePrice] = useState(
+      p.plan?.basePrice ?? (p.close ? p.close.toFixed(2) : ""),
+    ),
+    [sizeUnit, setSizeUnit] = useState<WatchApi.GridSizeUnit>(
+      p.plan?.sizeUnit ?? "budgetPct",
+    ),
+    [levels, setLevels] = useState<DraftLevel[]>(
+      () =>
+        p.plan?.levels.map((l) => ({
+          price: l.price,
+          yieldPct: GD.yieldText(p.dividend, l.price),
+          size: l.size === "0" ? "" : l.size,
+        })) ?? [],
+    ),
+    [generator, setGenerator] = useState<
+      Omit<GD.PriceGridGenerator, "basePrice">
+    >({
+      stepUnit: "pct",
+      step: "5",
+      down: "4",
+      up: "2",
+      buySize: "",
+      sellSize: "",
+    }),
+    [error, setError] = useState(""),
+    [confirmGenerate, setConfirmGenerate] = useState(false);
+  const draft: WatchApi.WatchGridPlan = {
+      budget,
+      basePrice,
+      sizeUnit,
+      levels: levels.map((l) => ({ price: l.price, size: l.size || "0" })),
+    },
+    preview = useGridPreview(draft),
+    edited = () => (setError(""), setConfirmGenerate(false), p.onEdited()),
+    updateLevel = (idx: number, change: Partial<DraftLevel>) => (
+      setLevels(levels.map((l, i) => (i === idx ? { ...l, ...change } : l))),
+      edited()
+    ),
+    save = async (val: WatchApi.WatchGridPlan | null) => {
+      if (await p.onSave(val)) drawer.markClean();
+    },
+    generate = () => {
+      try {
+        const next = GD.generatePriceLevels({ ...generator, basePrice });
+        if (levels.length && !confirmGenerate) return setConfirmGenerate(true);
+        setLevels(
+          next.map((l) => ({
+            ...l,
+            yieldPct: GD.yieldText(p.dividend, l.price),
+          })),
+        );
+        edited();
+      } catch (e) {
+        setError((e as Error).message);
       }
-      setLevels(
-        next.map((l) => ({ ...l, yieldPct: yieldText(dividend, l.price) })),
-      );
-      edited();
-    } catch (e) {
-      setError((e as Error).message);
-    }
-  };
-  const base = cents(basePrice);
-  const deepest = preview.result?.scenarios.at(-1);
+    };
+  const base = GD.cents(basePrice),
+    deepest = preview.result?.scenarios.at(-1);
   return (
     <form
       className="watch-editor watch-grid-editor"
-      onSubmit={(event) => {
-        event.preventDefault();
-        const prices = levels.map((l) => cents(l.price));
+      onSubmit={(e) => {
+        e.preventDefault();
+        const prices = levels.map((l) => GD.cents(l.price));
         if (
-          prices.some((p) => !(p > 0) || p === base) ||
+          prices.some((v) => !(v > 0) || v === base) ||
           new Set(prices).size !== prices.length
-        ) {
-          setError("档位价格须互不重复且不等于基准价。");
-          return;
-        }
-        if (!levels.some((l, i) => prices[i] < base && Number(l.size) > 0)) {
-          setError("至少在基准价以下设置一档买入规模。");
-          return;
-        }
+        )
+          return setError("档位价格须互不重复且不等于基准价。");
+        if (!levels.some((l, i) => prices[i] < base && Number(l.size) > 0))
+          return setError("至少在基准价以下设置一档买入规模。");
         void save(draft);
       }}
     >
       <div className="form-grid">
         <label>
           标的配置金额（元）
-          <input
-            type="number"
-            inputMode="decimal"
+          <DecInput
             min="0.01"
             max="1000000000000"
-            step="0.01"
             required
             value={budget}
-            disabled={busy}
-            onChange={(e) => {
-              const next = e.target.value;
-              setBudget(next);
-              edited();
-            }}
+            disabled={p.busy}
+            onChange={(e) => (setBudget(e.target.value), edited())}
           />
         </label>
         <label>
           基准价（元）
-          <input
-            type="number"
-            inputMode="decimal"
+          <DecInput
             min="0.01"
-            step="0.01"
             required
             value={basePrice}
-            disabled={busy}
-            onChange={(e) => {
-              setBasePrice(e.target.value);
-              edited();
-            }}
+            disabled={p.busy}
+            onChange={(e) => (setBasePrice(e.target.value), edited())}
           />
           <small>
-            {dividend
-              ? `股息率 ${yieldLabel(dividend, basePrice)}`
+            {p.dividend
+              ? `股息率 ${yieldLabel(p.dividend, basePrice)}`
               : "暂无有效分红，只能按价格设置档位"}
           </small>
         </label>
       </div>
-      <details className="watch-grid-generator" open={!plan}>
+      <details className="watch-grid-generator" open={!p.plan}>
         <summary>批量生成</summary>
-        <fieldset disabled={busy}>
+        <fieldset disabled={p.busy}>
           <div className="form-grid">
             <label>
               档距方式
-              <select
-                value={generator.stepUnit}
-                onChange={(e) => {
+              <Sel
+                v={generator.stepUnit}
+                on={(v) => (
                   setGenerator({
                     ...generator,
-                    stepUnit: e.target.value as "pct" | "price",
-                  });
-                  edited();
-                }}
-              >
-                <option value="pct">按比例（%）</option>
-                <option value="price">按价差（元）</option>
-              </select>
+                    stepUnit: v as "pct" | "price",
+                  }),
+                  edited()
+                )}
+                opts={[
+                  ["pct", "按比例（%）"],
+                  ["price", "按价差（元）"],
+                ]}
+              />
             </label>
             {(
               [
@@ -394,23 +351,21 @@ export function WatchGridEditor({
             ).map(([key, label]) => (
               <label key={key}>
                 {label}
-                <input
-                  type="number"
-                  inputMode="decimal"
+                <DecInput
                   min="0"
                   step={key === "down" || key === "up" ? 1 : 0.01}
                   value={generator[key]}
-                  onChange={(e) => {
-                    setGenerator({ ...generator, [key]: e.target.value });
-                    edited();
-                  }}
+                  onChange={(e) => (
+                    setGenerator({ ...generator, [key]: e.target.value }),
+                    edited()
+                  )}
                 />
               </label>
             ))}
           </div>
-          <button className="secondary" type="button" onClick={generate}>
+          <Act c="secondary" on={generate}>
             {confirmGenerate ? "确认替换现有档位" : "生成网格"}
-          </button>
+          </Act>
           {confirmGenerate && (
             <p role="status">生成将替换当前档位；请再次点击确认替换。</p>
           )}
@@ -420,11 +375,15 @@ export function WatchGridEditor({
       <div className="watch-grid-toolbar">
         <label>
           规模单位
-          <select
-            value={sizeUnit}
-            disabled={busy}
-            onChange={(e) => {
-              const next = e.target.value as GridSizeUnit;
+          <Sel
+            v={sizeUnit}
+            d={p.busy}
+            opts={[
+              ["budgetPct", "占配置金额 %"],
+              ["amount", "金额（元）"],
+            ]}
+            on={(v) => {
+              const next = v as WatchApi.GridSizeUnit;
               setLevels(
                 levels.map((l) => ({
                   ...l,
@@ -434,10 +393,7 @@ export function WatchGridEditor({
               setSizeUnit(next);
               edited();
             }}
-          >
-            <option value="budgetPct">占配置金额 %</option>
-            <option value="amount">金额（元）</option>
-          </select>
+          />
         </label>
         {deepest && (
           <span role="status">
@@ -451,110 +407,104 @@ export function WatchGridEditor({
         <table className="watch-events watch-grid-inputs">
           <thead>
             <tr>
-              <th>方向</th>
-              <th>价格（元）</th>
-              <th>股息率 %</th>
-              <th>{unitLabel(sizeUnit)}</th>
-              <th>股数</th>
-              <th>金额</th>
-              <th>累计投入占配置</th>
+              {[
+                "方向",
+                "价格（元）",
+                "股息率 %",
+                unitLabel(sizeUnit),
+                "股数",
+                "金额",
+                "累计投入占配置",
+              ].map((h) => (
+                <th key={h}>{h}</th>
+              ))}
               <th>
                 <span className="sr-only">操作</span>
               </th>
             </tr>
           </thead>
           <tbody>
-            {levels.map((level, index) => {
-              const price = cents(level.price);
-              const side =
-                !(price > 0) || !(base > 0) || price === base
-                  ? "—"
-                  : price < base
-                    ? "买入"
-                    : "卖出";
-              const result = projected(level.price);
+            {levels.map((level, i) => {
+              const price = GD.cents(level.price),
+                side =
+                  !(price > 0) || !(base > 0) || price === base
+                    ? "—"
+                    : price < base
+                      ? "买入"
+                      : "卖出",
+                res = preview.result?.levels.find(
+                  (l) => GD.cents(l.price) === price,
+                );
               return (
-                <tr key={index}>
+                <tr key={i}>
                   <td>{side}</td>
                   <td>
-                    <input
-                      type="number"
-                      inputMode="decimal"
+                    <DecInput
                       min="0.01"
-                      step="0.01"
                       required
-                      aria-label={`第 ${index + 1} 档价格`}
+                      aria-label={`第 ${i + 1} 档价格`}
                       value={level.price}
-                      disabled={busy}
+                      disabled={p.busy}
                       onChange={(e) =>
-                        updateLevel(index, {
+                        updateLevel(i, {
                           price: e.target.value,
-                          yieldPct: yieldText(dividend, e.target.value),
+                          yieldPct: GD.yieldText(p.dividend, e.target.value),
                         })
                       }
                     />
                   </td>
                   <td>
-                    <input
-                      type="number"
-                      inputMode="decimal"
+                    <DecInput
                       min="0.01"
                       max="100"
-                      step="0.01"
-                      aria-label={`第 ${index + 1} 档股息率`}
+                      aria-label={`第 ${i + 1} 档股息率`}
                       value={level.yieldPct}
-                      disabled={busy || !dividend}
+                      disabled={p.busy || !p.dividend}
                       onChange={(e) =>
-                        updateLevel(index, {
+                        updateLevel(i, {
                           yieldPct: e.target.value,
                           price:
-                            priceAtYield(dividend, e.target.value) ||
+                            GD.priceAtYield(p.dividend, e.target.value) ||
                             level.price,
                         })
                       }
                     />
                   </td>
                   <td>
-                    <input
-                      type="number"
-                      inputMode="decimal"
+                    <DecInput
                       min="0"
-                      step="0.01"
-                      aria-label={`第 ${index + 1} 档规模`}
+                      aria-label={`第 ${i + 1} 档规模`}
                       value={level.size}
-                      disabled={busy}
-                      onChange={(e) =>
-                        updateLevel(index, { size: e.target.value })
-                      }
+                      disabled={p.busy}
+                      onChange={(e) => updateLevel(i, { size: e.target.value })}
                     />
                   </td>
                   <td>
-                    {!result
+                    {!res
                       ? "—"
-                      : result.shares
-                        ? shares(result.shares)
+                      : res.shares
+                        ? shares(res.shares)
                         : Number(level.size) > 0
                           ? "不足一手"
                           : "—"}
                   </td>
-                  <td>{money(result?.amount)}</td>
+                  <td>{money(res?.amount)}</td>
                   <td>
-                    <BudgetShare pct={result?.budgetPct ?? null} />
+                    <BudgetShare pct={res?.budgetPct ?? null} />
                   </td>
                   <td>
-                    <button
-                      type="button"
-                      className="icon-button danger-text"
-                      aria-label="删除"
+                    <Act
+                      c="icon-button danger-text"
+                      label="删除"
                       title="删除"
-                      disabled={busy}
-                      onClick={() => {
-                        setLevels(levels.filter((_, i) => i !== index));
-                        edited();
-                      }}
+                      d={p.busy}
+                      on={() => (
+                        setLevels(levels.filter((_, k) => k !== i)),
+                        edited()
+                      )}
                     >
                       <Trash2 size={15} />
-                    </button>
+                    </Act>
                   </td>
                 </tr>
               );
@@ -565,18 +515,17 @@ export function WatchGridEditor({
       {!levels.length && (
         <p className="watch-meta">通过批量生成或添加档位开始设置网格。</p>
       )}
-      <button
-        type="button"
-        className="secondary"
-        disabled={busy || levels.length >= 100}
-        onClick={() => {
-          setLevels([...levels, { price: "", yieldPct: "", size: "" }]);
-          edited();
-        }}
+      <Act
+        c="secondary"
+        d={p.busy || levels.length >= 100}
+        on={() => (
+          setLevels([...levels, { price: "", yieldPct: "", size: "" }]),
+          edited()
+        )}
       >
         <Plus size={16} />
         添加
-      </button>
+      </Act>
       {preview.result && (
         <>
           <GridScenarios plan={draft} result={preview.result} />
@@ -584,33 +533,29 @@ export function WatchGridEditor({
         </>
       )}
       <div className="form-actions">
-        {plan && (
-          <button
-            className="text-button danger"
-            type="button"
-            disabled={busy}
-            onClick={() => {
-              if (window.confirm("清除该公司的网格方案？")) void save(null);
-            }}
+        {p.plan && (
+          <Act
+            c="text-button danger"
+            d={p.busy}
+            on={() =>
+              window.confirm("清除该公司的网格方案？") && void save(null)
+            }
           >
             清除网格方案
-          </button>
+          </Act>
         )}
-        <button
-          className="secondary"
-          type="button"
-          disabled={busy}
-          onClick={() => {
-            if (!drawer.confirmDiscard()) return;
-            drawer.markClean();
-            onCancel();
-          }}
+        <Act
+          c="secondary"
+          d={p.busy}
+          on={() =>
+            drawer.confirmDiscard() && (drawer.markClean(), p.onCancel())
+          }
         >
           取消
-        </button>
-        <button className="primary" type="submit" disabled={busy}>
+        </Act>
+        <Act c="primary" submit d={p.busy}>
           保存
-        </button>
+        </Act>
       </div>
     </form>
   );

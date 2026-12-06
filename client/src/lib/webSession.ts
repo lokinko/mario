@@ -1,7 +1,6 @@
 import { serviceUrl } from "./service";
 import { accountSession, resetAccountSession } from "./accountSession";
 import { clearSessionCacheForToken } from "./sessionCache";
-
 export function currentSession() {
   return accountSession(webToken(), serviceUrl());
 }
@@ -37,14 +36,12 @@ export function savedWebAccounts(): WebAccount[] {
   }
   return accounts;
 }
-
 export function switchWebAccount(token: string): boolean {
   const account = savedWebAccounts().find((value) => value.token === token);
   if (!account) return false;
   setWebToken(account.token, account.expiresAt, account);
   return true;
 }
-
 export function forgetWebAccount(token: string) {
   clearSessionCacheForToken(serviceUrl(), token);
   const accounts = savedWebAccounts().filter(

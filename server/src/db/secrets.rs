@@ -1,10 +1,7 @@
 //! Account-bound encrypted credential persistence.
-use crate::{
-    secrets::{decrypt, encrypt},
-    AppError, AppResult,
-};
+use crate::secrets::{decrypt, encrypt};
+use crate::{AppError, AppResult};
 use {super::settings::ai::AiSetting, crate::db::Database};
-
 impl Database {
     fn secret_scope(&self) -> AppResult<String> {
         Ok(format!(
@@ -21,9 +18,7 @@ impl Database {
         decrypt(&encrypted, &self.secret_scope()?)
     }
     pub(super) fn encrypt_model_secret(&self, value: &str) -> AppResult<String> {
-        if value.trim().is_empty() {
-            return Err(AppError::Validation("API Key 不能为空".into()));
-        }
+        reject!(value.trim().is_empty(), "API Key 不能为空");
         encrypt(value.trim(), &self.secret_scope()?)
     }
     pub(super) fn remove_model_secret(&self) -> AppResult<()> {

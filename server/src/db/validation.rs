@@ -1,296 +1,238 @@
-use {
-    crate::{
-        models::{
-            market::quotes::SecurityPriceQuote, portfolio::HoldingInput,
-            research::ResearchEvidenceInput,
-        },
-        AppError, AppResult,
-    },
-    chrono::{Local, NaiveDate, Utc},
-};
-
-pub(super) fn validate_non_negative(values: &[f64]) -> AppResult<()> {
-    if values.iter().any(|v| !v.is_finite() || *v < 0.0) {
-        return Err(AppError::Validation(
-            "金额、比例和期限必须是有效的非负数".into(),
-        ));
-    }
+use crate::models::market::quotes::SecurityPriceQuote;
+use crate::models::portfolio::HoldingInput;
+use crate::models::research::{ResearchEvidenceInput, ResearchEvidenceTagsInput};
+use crate::{AppError, AppResult as R};
+use chrono::{Local, NaiveDate, Utc};
+fn parse_day(s: &str, msg: &str) -> R<NaiveDate> {
+    NaiveDate::parse_from_str(s.trim(), "%Y-%m-%d").map_err(|_| AppError::Validation(msg.into()))
+}
+fn shanghai_today() -> NaiveDate {
+    Utc::now()
+        .with_timezone(&chrono_tz::Asia::Shanghai)
+        .date_naive()
+}
+pub(super) fn validate_non_negative(values: &[f64]) -> R<()> {
+    reject!(
+        values.iter().any(|v| !v.is_finite() || *v < 0.0),
+        "金额、比例和期限必须是有效的非负数"
+    );
     Ok(())
 }
-
-pub(super) fn validate_currency(value: &str) -> AppResult<()> {
-    let currency = value.trim();
-    if currency.len() != 3 || !currency.bytes().all(|byte| byte.is_ascii_alphabetic()) {
-        return Err(AppError::Validation(
-            "币种必须使用三个英文字母，例如 CNY、USD 或 HKD".into(),
-        ));
-    }
+pub(super) fn validate_currency(value: &str) -> R<()> {
+    let c = value.trim();
+    reject!(
+        c.len() != 3 || !c.bytes().all(|b| b.is_ascii_alphabetic()),
+        "币种必须使用三个英文字母，例如 CNY、USD 或 HKD"
+    );
     Ok(())
 }
-
 pub(super) fn normalized_fx_provenance(
-    currency: &str,
-    base_currency: &str,
-    fx_rate_to_base: Option<f64>,
-    source: &str,
-    observed_on: &str,
-    effective_on: &str,
-) -> AppResult<(String, String)> {
-    if currency.trim().eq_ignore_ascii_case(base_currency.trim()) {
+    ccy: &str,
+    base: &str,
+    rate: Option<f64>,
+    src: &str,
+    obs_on: &str,
+    eff_on: &str,
+) -> R<(String, String)> {
+    if ccy.trim().eq_ignore_ascii_case(base.trim()) {
         return Ok((String::new(), String::new()));
     }
-    if fx_rate_to_base.is_none_or(|rate| !rate.is_finite() || rate <= 0.0 || rate > 1e9) {
-        return Err(AppError::Validation("外币折算汇率必须是有效正数".into()));
-    }
-    let source = if source.trim().is_empty() {
+    reject!(
+        rate.is_none_or(|r| !r.is_finite() || r <= 0.0 || r > 1e9),
+        "外币折算汇率必须是有效正数"
+    );
+    let src = if src.trim().is_empty() {
         "user_declared"
     } else {
-        source.trim()
+        src.trim()
     };
-    if source.chars().count() > 120 {
-        return Err(AppError::Validation("汇率来源不能超过 120 个字符".into()));
-    }
-    let effective_date = NaiveDate::parse_from_str(effective_on.trim(), "%Y-%m-%d")
-        .map_err(|_| AppError::Validation("估值日期必须使用 YYYY-MM-DD".into()))?;
-    let observed_on = if observed_on.trim().is_empty() {
-        effective_on.trim()
+    reject!(src.chars().count() > 120, "汇率来源不能超过 120 个字符");
+    let eff = parse_day(eff_on, "估值日期必须使用 YYYY-MM-DD")?;
+    let obs_str = if obs_on.trim().is_empty() {
+        eff_on.trim()
     } else {
-        observed_on.trim()
+        obs_on.trim()
     };
-    let observed_date = NaiveDate::parse_from_str(observed_on, "%Y-%m-%d")
-        .map_err(|_| AppError::Validation("汇率观察日期必须使用 YYYY-MM-DD".into()))?;
-    if observed_date > effective_date {
-        return Err(AppError::Validation(
-            "汇率观察日期不能晚于对应的估值日期".into(),
-        ));
-    }
-    if observed_date
-        > Utc::now()
-            .with_timezone(&chrono_tz::Asia::Shanghai)
-            .date_naive()
-    {
-        return Err(AppError::Validation("汇率观察日期不能晚于今天".into()));
-    }
-    Ok((source.into(), observed_on.into()))
+    let obs = parse_day(obs_str, "汇率观察日期必须使用 YYYY-MM-DD")?;
+    reject!(obs > eff, "汇率观察日期不能晚于对应的估值日期");
+    reject!(obs > shanghai_today(), "汇率观察日期不能晚于今天");
+    Ok((src.into(), obs_str.into()))
 }
-
 pub(super) fn normalized_holding_fx_provenance(
-    currency: &str,
-    base_currency: &str,
+    ccy: &str,
+    base: &str,
     rate: Option<f64>,
-    source: &str,
-    observed: &str,
-    effective: &str,
-) -> AppResult<(String, String)> {
-    if !currency.eq_ignore_ascii_case(base_currency)
+    src: &str,
+    obs: &str,
+    eff: &str,
+) -> R<(String, String)> {
+    if !ccy.eq_ignore_ascii_case(base)
         && rate.is_none()
-        && source.trim().is_empty()
-        && observed.trim().is_empty()
+        && src.trim().is_empty()
+        && obs.trim().is_empty()
     {
         return Ok((String::new(), String::new()));
     }
-    normalized_fx_provenance(
-        currency,
-        base_currency,
-        rate,
-        source,
-        observed,
-        if matches!(source, "central_daily" | "central_manual") {
-            observed
-        } else {
-            effective
-        },
-    )
+    let e = if matches!(src, "central_daily" | "central_manual") {
+        obs
+    } else {
+        eff
+    };
+    normalized_fx_provenance(ccy, base, rate, src, obs, e)
 }
-
-pub(super) fn validate_holding(input: &HoldingInput, base_currency: &str) -> AppResult<()> {
-    if input.name.trim().is_empty() || input.market_value < 0.0 || input.market_value > 1e15 {
-        return Err(AppError::Validation(
-            "资产名称和有效的非负市值为必填项".into(),
-        ));
-    }
-    validate_non_negative(&[input.market_value, input.cost_basis, input.target_pct])?;
-    validate_percentage(input.target_pct, "目标权重")?;
-    validate_currency(&input.currency)?;
-    let valuation_date = NaiveDate::parse_from_str(input.valuation_date.trim(), "%Y-%m-%d")
-        .map_err(|_| AppError::Validation("持仓估值日期必须使用 YYYY-MM-DD".into()))?;
-    if valuation_date > Local::now().date_naive() {
-        return Err(AppError::Validation("持仓估值日期不能晚于今天".into()));
-    }
-    if input.currency.eq_ignore_ascii_case(base_currency)
-        && input
-            .fx_rate_to_base
-            .is_some_and(|rate| !rate.is_finite() || rate <= 0.0)
-    {
-        return Err(AppError::Validation("汇率必须是有效正数".into()));
-    }
+pub(super) fn validate_holding(i: &HoldingInput, base: &str) -> R<()> {
+    reject!(
+        i.name.trim().is_empty() || i.market_value < 0.0 || i.market_value > 1e15,
+        "资产名称和有效的非负市值为必填项"
+    );
+    validate_non_negative(&[i.market_value, i.cost_basis, i.target_pct])?;
+    reject!(
+        !i.target_pct.is_finite() || !(0.0..=100.0).contains(&i.target_pct),
+        "目标权重必须在 0—100% 之间"
+    );
+    validate_currency(&i.currency)?;
+    reject!(
+        parse_day(&i.valuation_date, "持仓估值日期必须使用 YYYY-MM-DD")?
+            > Local::now().date_naive(),
+        "持仓估值日期不能晚于今天"
+    );
+    reject!(
+        i.currency.eq_ignore_ascii_case(base)
+            && i.fx_rate_to_base
+                .is_some_and(|r| !r.is_finite() || r <= 0.0),
+        "汇率必须是有效正数"
+    );
     normalized_holding_fx_provenance(
-        &input.currency,
-        base_currency,
-        input.fx_rate_to_base,
-        &input.fx_rate_source,
-        &input.fx_rate_observed_on,
-        &input.valuation_date,
+        &i.currency,
+        base,
+        i.fx_rate_to_base,
+        &i.fx_rate_source,
+        &i.fx_rate_observed_on,
+        &i.valuation_date,
     )?;
     Ok(())
 }
-
-pub(super) fn validate_holding_valuation_evidence(
-    quantity: f64,
-    quote: &SecurityPriceQuote,
-) -> AppResult<()> {
-    if let Some(exact) = &quote.exact_close {
-        use rust_decimal::prelude::ToPrimitive;
-        let price = rust_decimal::Decimal::from_str_exact(exact)
+pub(super) fn validate_holding_valuation_evidence(qty: f64, q: &SecurityPriceQuote) -> R<()> {
+    if let Some(exact) = &q.exact_close {
+        use rust_decimal::{prelude::ToPrimitive, Decimal};
+        let p = Decimal::from_str_exact(exact)
             .map_err(|_| AppError::Validation("行情原始价格无效".into()))?;
-        if price <= rust_decimal::Decimal::ZERO
-            || price > rust_decimal::Decimal::from(1_000_000_000_000_000_i64)
-            || !price.to_f64().is_some_and(|value| {
-                (value - quote.close).abs() <= 4.0 * f64::EPSILON * value.abs().max(1.0)
-            })
-        {
-            return Err(AppError::Validation("行情价格与精确原值不一致".into()));
-        }
+        reject!(
+            p <= Decimal::ZERO
+                || p > Decimal::from(1_000_000_000_000_000_i64)
+                || !p
+                    .to_f64()
+                    .is_some_and(|v| (v - q.close).abs() <= 4.0 * f64::EPSILON * v.abs().max(1.0)),
+            "行情价格与精确原值不一致"
+        );
     }
-    if !quantity.is_finite() || quantity <= 0.0 || quantity > 1e15 {
-        return Err(AppError::Validation("持仓数量必须是有效正数".into()));
-    }
-    if !quote.close.is_finite() || quote.close <= 0.0 || quote.close > 1e15 {
-        return Err(AppError::Validation("证券单位价格必须是有效正数".into()));
-    }
-    let requested_on = NaiveDate::parse_from_str(quote.requested_on.trim(), "%Y-%m-%d")
-        .map_err(|_| AppError::Validation("证券价格请求日期无效".into()))?;
-    let observed_on = NaiveDate::parse_from_str(quote.observed_on.trim(), "%Y-%m-%d")
-        .map_err(|_| AppError::Validation("证券价格观察日期无效".into()))?;
-    if requested_on
-        > Utc::now()
-            .with_timezone(&chrono_tz::Asia::Shanghai)
-            .date_naive()
-        || observed_on > requested_on
-        || (requested_on - observed_on).num_days() != quote.staleness_days
-        || !(0..=1830).contains(&quote.staleness_days)
-    {
-        return Err(AppError::Validation("证券价格日期或回退天数不一致".into()));
-    }
-    validate_currency(&quote.currency)?;
-    let source_url = reqwest::Url::parse(&quote.source_url)
+    reject!(
+        !qty.is_finite() || qty <= 0.0 || qty > 1e15,
+        "持仓数量必须是有效正数"
+    );
+    reject!(
+        !q.close.is_finite() || q.close <= 0.0 || q.close > 1e15,
+        "证券单位价格必须是有效正数"
+    );
+    let req = parse_day(&q.requested_on, "证券价格请求日期无效")?;
+    let obs = parse_day(&q.observed_on, "证券价格观察日期无效")?;
+    reject!(
+        req > shanghai_today()
+            || obs > req
+            || (req - obs).num_days() != q.staleness_days
+            || !(0..=1830).contains(&q.staleness_days),
+        "证券价格日期或回退天数不一致"
+    );
+    validate_currency(&q.currency)?;
+    let u = reqwest::Url::parse(&q.source_url)
         .map_err(|_| AppError::Validation("证券价格来源地址无效".into()))?;
-    let source_symbol = source_url
-        .query_pairs()
-        .find(|(key, _)| key == "symbol")
-        .map(|(_, value)| value.into_owned());
-    let twelve_is_canonical = source_url.scheme() == "https"
-        && source_url.host_str() == Some("api.twelvedata.com")
-        && source_url.path() == "/time_series"
-        && source_url.username().is_empty()
-        && source_url.password().is_none()
-        && source_symbol.as_deref() == Some(quote.symbol.as_str())
-        && !source_url
+    let canon = crate::models::market::canonical_symbol(&q.symbol).ok();
+    let https = u.scheme() == "https" && u.username().is_empty() && u.password().is_none();
+    let twelve = https
+        && u.host_str() == Some("api.twelvedata.com")
+        && u.path() == "/time_series"
+        && u.query_pairs()
+            .find(|(k, _)| k == "symbol")
+            .is_some_and(|(_, v)| v == q.symbol.as_str())
+        && !u
             .query_pairs()
-            .any(|(key, _)| key.eq_ignore_ascii_case("apikey"));
-    let yahoo_is_canonical = source_url.scheme() == "https"
+            .any(|(k, _)| k.eq_ignore_ascii_case("apikey"));
+    let yahoo = https
         && matches!(
-            source_url.host_str(),
+            u.host_str(),
             Some("query1.finance.yahoo.com" | "query2.finance.yahoo.com")
         )
-        && source_url.username().is_empty()
-        && source_url.password().is_none()
-        && crate::models::market::canonical_symbol(&quote.symbol)
-            .is_ok_and(|symbol| source_url.path() == format!("/v8/finance/chart/{symbol}"))
-        && source_url
-            .query_pairs()
-            .any(|(key, value)| key == "interval" && value == "1d");
-    let eastmoney_is_canonical =
-        crate::models::market::canonical_symbol(&quote.symbol).is_ok_and(|symbol| {
-            crate::models::market::eastmoney::security(&symbol, &quote.exchange).is_some_and(
-                |security| {
-                    security.currency == quote.currency
-                        && security.matches_url(
-                            &source_url,
-                            quote.price_basis == "forward_adjusted_daily_close",
-                        )
-                },
-            )
+        && canon
+            .as_deref()
+            .is_some_and(|s| u.path() == format!("/v8/finance/chart/{s}"))
+        && u.query_pairs().any(|(k, v)| k == "interval" && v == "1d");
+    let em = canon
+        .as_deref()
+        .and_then(|s| crate::models::market::eastmoney::security(s, &q.exchange))
+        .is_some_and(|sec| {
+            sec.currency == q.currency
+                && sec.matches_url(&u, q.price_basis == "forward_adjusted_daily_close")
         });
-    let supported = (eastmoney_is_canonical
+    let pair = (q.provider_code.as_str(), q.price_basis.as_str());
+    let supported = (em
+        && q.provider_name == "东方财富"
         && matches!(
-            quote.provider_code.as_str(),
-            "eastmoney_daily_close" | "eastmoney_forward_close"
+            pair,
+            ("eastmoney_daily_close", "unadjusted_daily_close")
+                | ("eastmoney_forward_close", "forward_adjusted_daily_close")
         )
-        && quote.provider_name == "东方财富"
-        && ((quote.provider_code == "eastmoney_daily_close"
-            && quote.price_basis == "unadjusted_daily_close")
-            || (quote.provider_code == "eastmoney_forward_close"
-                && quote.price_basis == "forward_adjusted_daily_close"))
-        && crate::models::market::canonical_symbol(&quote.symbol).is_ok_and(|symbol| {
-            quote.methodology_url == crate::models::market::eastmoney_methodology_url(&symbol)
+        && canon.as_deref().is_some_and(|s| {
+            q.methodology_url == crate::models::market::eastmoney_methodology_url(s)
         }))
-        || (twelve_is_canonical
-            && quote.provider_code == "twelve_data_raw_close"
-            && quote.provider_name == "Twelve Data"
-            && quote.price_basis == "unadjusted_daily_close"
-            && quote.methodology_url == "https://twelvedata.com/docs/market-data/time-series")
-        || (yahoo_is_canonical
+        || (twelve
+            && q.provider_code == "twelve_data_raw_close"
+            && q.provider_name == "Twelve Data"
+            && q.price_basis == "unadjusted_daily_close"
+            && q.methodology_url == "https://twelvedata.com/docs/market-data/time-series")
+        || (yahoo
+            && q.provider_name == "Yahoo Finance"
             && matches!(
-                quote.provider_code.as_str(),
-                "yahoo_daily_close" | "yahoo_forward_close"
+                pair,
+                ("yahoo_daily_close", "split_adjusted_daily_close")
+                    | ("yahoo_forward_close", "forward_adjusted_daily_close")
             )
-            && quote.provider_name == "Yahoo Finance"
-            && ((quote.provider_code == "yahoo_daily_close"
-                && quote.price_basis == "split_adjusted_daily_close")
-                || (quote.provider_code == "yahoo_forward_close"
-                    && quote.price_basis == "forward_adjusted_daily_close"))
-            && quote.methodology_url == crate::models::market::METHODOLOGY_URL);
-    if quote.symbol.trim().is_empty()
-        || quote.symbol.chars().count() > 80
-        || !supported
-        || quote.disclaimer.trim().is_empty()
-        || quote.exchange.chars().count() > 120
-        || quote.mic_code.chars().count() > 32
-        || quote.instrument_type.chars().count() > 120
-    {
-        return Err(AppError::Validation(
-            "证券价格来源或元数据不是受支持的规范形式".into(),
-        ));
-    }
+            && q.methodology_url == crate::models::market::METHODOLOGY_URL);
+    reject!(
+        q.symbol.trim().is_empty()
+            || q.symbol.chars().count() > 80
+            || !supported
+            || q.disclaimer.trim().is_empty()
+            || q.exchange.chars().count() > 120
+            || q.mic_code.chars().count() > 32
+            || q.instrument_type.chars().count() > 120,
+        "证券价格来源或元数据不是受支持的规范形式"
+    );
     Ok(())
 }
-
-fn validate_percentage(value: f64, label: &str) -> AppResult<()> {
-    if !value.is_finite() || !(0.0..=100.0).contains(&value) {
-        return Err(AppError::Validation(format!("{label}必须在 0—100% 之间")));
-    }
-    Ok(())
-}
-
-pub(super) fn validate_research_evidence(input: &ResearchEvidenceInput) -> AppResult<()> {
+pub(super) fn validate_research_evidence(input: &ResearchEvidenceInput) -> R<()> {
     crate::attachments::validate(&input.attachments)?;
-    if input.content.trim().is_empty() && input.attachments.is_empty() {
-        return Err(AppError::Validation("请填写原始资料内容".into()));
-    }
-    if input.content.chars().count() > 20_000 {
-        return Err(AppError::Validation("原始资料不能超过 20000 个字符".into()));
-    }
+    reject!(
+        input.content.trim().is_empty() && input.attachments.is_empty(),
+        "请填写原始资料内容"
+    );
+    reject!(
+        input.content.chars().count() > 20_000,
+        "原始资料不能超过 20000 个字符"
+    );
     Ok(())
 }
-
-pub(super) fn research_evidence_tags(
-    asset_name: &str,
-    category: &str,
-) -> AppResult<crate::models::research::ResearchEvidenceTagsInput> {
-    let tags = crate::models::research::ResearchEvidenceTagsInput {
-        asset_name: asset_name.trim().to_owned(),
-        category: category.trim().to_owned(),
+pub(super) fn research_evidence_tags(asset: &str, cat: &str) -> R<ResearchEvidenceTagsInput> {
+    let tags = ResearchEvidenceTagsInput {
+        asset_name: asset.trim().to_owned(),
+        category: cat.trim().to_owned(),
     };
-    if tags.asset_name.chars().count() > 80 || tags.asset_name.contains(char::is_control) {
-        return Err(AppError::Validation(
-            "关联股票需在 80 个字符以内且为单行".into(),
-        ));
-    }
-    if tags.category.chars().count() > 20 || tags.category.contains(char::is_control) {
-        return Err(AppError::Validation(
-            "信息类型需在 20 个字符以内且为单行".into(),
-        ));
-    }
+    reject!(
+        tags.asset_name.chars().count() > 80 || tags.asset_name.contains(char::is_control),
+        "关联股票需在 80 个字符以内且为单行"
+    );
+    reject!(
+        tags.category.chars().count() > 20 || tags.category.contains(char::is_control),
+        "信息类型需在 20 个字符以内且为单行"
+    );
     Ok(tags)
 }

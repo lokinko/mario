@@ -1,78 +1,46 @@
-import { httpRequest, httpStreamRequest } from "../lib/httpClient";
-import type {
-  AnalysisRequest,
-  AnalysisPreview,
-  AnalysisResult,
-  AnalysisHistoryItem,
-  StoredAnalysis,
-  AnalysisUpdate,
-} from "../types/ai";
-export async function runAnalysis(
-  request: AnalysisRequest,
-  onUpdate?: (update: AnalysisUpdate) => void,
+import { httpRequest, httpStreamRequest, sendJson } from "../lib/httpClient";
+import type * as AiTypes from "../types/ai";
+export function runAnalysis(
+  request: AiTypes.AnalysisRequest,
+  onUpdate?: (update: AiTypes.AnalysisUpdate) => void,
   signal?: AbortSignal,
-): Promise<AnalysisResult> {
-  if (onUpdate)
-    return httpStreamRequest<AnalysisResult>(
-      "/analysis/stream",
-      {
-        method: "POST",
-        body: JSON.stringify(request),
-        signal,
-      },
-      (event) => {
-        if (!event || typeof event !== "object")
-          throw new Error("流式回复格式无效");
-        const update = event as Record<string, unknown>;
-        if (
-          update.type === "draft" &&
-          typeof update.proposal === "string" &&
-          typeof update.answer === "string"
-        )
-          onUpdate({
-            type: "draft",
-            proposal: update.proposal,
-            answer: update.answer,
-          });
-        else if (update.type === "status" && typeof update.message === "string")
-          onUpdate({ type: "status", message: update.message });
-        else if (update.type === "error" && typeof update.message === "string")
-          throw new Error(update.message);
-        else if (
-          update.type === "complete" &&
-          update.result &&
-          typeof update.result === "object"
-        ) {
-          const result = update.result as AnalysisResult;
-          if (
-            typeof result.id !== "string" ||
-            typeof result.answer !== "string"
-          )
-            throw new Error("完整回复格式无效");
-          return result;
-        } else throw new Error("流式回复格式无效");
-        return undefined;
-      },
-    );
-  return httpRequest<AnalysisResult>("/analysis", {
-    method: "POST",
-    body: JSON.stringify(request),
-  });
+): Promise<AiTypes.AnalysisResult> {
+  if (!onUpdate)
+    return sendJson<AiTypes.AnalysisResult>("/analysis", "POST", request);
+  return httpStreamRequest<AiTypes.AnalysisResult>(
+    "/analysis/stream",
+    { method: "POST", body: JSON.stringify(request), signal },
+    (ev) => {
+      const u =
+        ev && typeof ev === "object" ? (ev as Record<string, unknown>) : null;
+      if (!u) throw new Error("流式回复格式无效");
+      if (
+        u.type === "draft" &&
+        typeof u.proposal === "string" &&
+        typeof u.answer === "string"
+      )
+        onUpdate({ type: "draft", proposal: u.proposal, answer: u.answer });
+      else if (u.type === "status" && typeof u.message === "string")
+        onUpdate({ type: "status", message: u.message });
+      else if (u.type === "error" && typeof u.message === "string")
+        throw new Error(u.message);
+      else if (
+        u.type === "complete" &&
+        u.result &&
+        typeof u.result === "object"
+      ) {
+        const r = u.result as AiTypes.AnalysisResult;
+        if (typeof r.id !== "string" || typeof r.answer !== "string")
+          throw new Error("完整回复格式无效");
+        return r;
+      } else throw new Error("流式回复格式无效");
+      return undefined;
+    },
+  );
 }
-
-export async function getAnalysisHistory(): Promise<AnalysisHistoryItem[]> {
-  return httpRequest<AnalysisHistoryItem[]>("/analyses");
-}
-
-export async function getAnalysis(id: string): Promise<StoredAnalysis> {
-  return httpRequest<StoredAnalysis>(`/analyses/${encodeURIComponent(id)}`);
-}
-
-export async function previewAnalysis(
-  request: AnalysisRequest,
-): Promise<AnalysisPreview> {
-  return httpRequest<AnalysisPreview>("/analysis/preview", {
-    method: "POST",
-    body: JSON.stringify(request),
-  });
-}
+export const getAnalysisHistory = () =>
+  httpRequest<AiTypes.AnalysisHistoryItem[]>("/analyses");
+export const getAnalysis = (id: string) =>
+  httpRequest<AiTypes.StoredAnalysis>(`/analyses/${encodeURIComponent(id)}`);
+export const previewAnalysis = (request: AiTypes.AnalysisRequest) =>
+  sendJson<AiTypes.AnalysisPreview>("/analysis/preview", "POST", request);

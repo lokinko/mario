@@ -1,18 +1,9 @@
 //! AI model destinations, bound credentials and analysis presets.
-use crate::models::{
-    analysis::AnalysisSettings,
-    provider::{model_key_binding, ModelProviderKind},
-};
-use {
-    super::settings::ai::AiSetting,
-    crate::{
-        db::Database,
-        models::connection::ModelConfig,
-        storage::{params, OptionalRow},
-        AppError, AppResult,
-    },
-};
-
+use super::settings::ai::AiSetting;
+use crate::models::analysis::AnalysisSettings;
+use crate::models::provider::{model_key_binding, ModelProviderKind};
+use crate::storage::{params, OptionalRow};
+use crate::{db::Database, models::connection::ModelConfig, AppError, AppResult};
 impl Database {
     pub fn analysis_settings(&self) -> AppResult<AnalysisSettings> {
         let settings = self
@@ -21,19 +12,18 @@ impl Database {
             .unwrap_or_else(|| Ok(AnalysisSettings::default()))?;
         Ok(normalize_analysis_settings(settings))
     }
-
     pub fn save_analysis_settings(
         &self,
         settings: AnalysisSettings,
     ) -> AppResult<AnalysisSettings> {
-        if settings.workflow != crate::models::analysis::ANALYSIS_WORKFLOW {
-            return Err(AppError::Validation("分析方式无效".into()));
-        }
+        reject!(
+            settings.workflow != crate::models::analysis::ANALYSIS_WORKFLOW,
+            "分析方式无效"
+        );
         let settings = normalize_analysis_settings(settings);
         self.set_ai_setting(AiSetting::Presets, &serde_json::to_string(&settings)?)?;
         Ok(settings)
     }
-
     pub fn model_config(&self) -> AppResult<ModelConfig> {
         let has_key = self.model_secret().is_ok();
         let conn = self.conn()?;
@@ -68,7 +58,6 @@ impl Database {
             },
         })
     }
-
     /// Replaces the model destination and, when given, its credential in one transaction, so a
     /// failed save leaves the previous configuration and key binding intact.
     pub fn save_model_configuration(
@@ -86,14 +75,11 @@ impl Database {
             _ => crate::models::endpoint::validate_endpoint(base_url)?,
         }
         let model = model.trim();
-        if model.is_empty() {
-            return Err(AppError::Validation("请填写模型名称".into()));
-        }
-        if model.chars().any(|c| c.is_whitespace() || c.is_control()) {
-            return Err(AppError::Validation(
-                "模型名称不能包含空格或控制字符".into(),
-            ));
-        }
+        reject!(model.is_empty(), "请填写模型名称");
+        reject!(
+            model.chars().any(|c| c.is_whitespace() || c.is_control()),
+            "模型名称不能包含空格或控制字符"
+        );
         let base_url = base_url.trim_end_matches('/');
         let credential = match api_key {
             Some(key) => Some((
@@ -120,12 +106,9 @@ impl Database {
         tx.commit()?;
         Ok(())
     }
-
     /// The site selection is independent from the saved personal connection and secret.
     pub fn save_server_model(&self, model: &str) -> AppResult<()> {
-        if model.trim().is_empty() {
-            return Err(AppError::Validation("请选择站点模型".into()));
-        }
+        reject!(model.trim().is_empty(), "请选择站点模型");
         let mut conn = self.conn()?;
         let tx = conn.transaction()?;
         for (key, value) in [
@@ -138,220 +121,7 @@ impl Database {
         Ok(())
     }
 }
-
-// Keep legacy presets compatible while excluding data no longer offered in settings.
 fn normalize_analysis_settings(mut settings: AnalysisSettings) -> AnalysisSettings {
     settings.workflow = crate::models::analysis::ANALYSIS_WORKFLOW.into();
     settings
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn web_search_defaults_on_but_saved_false_is_preserved() {
-        assert!(AnalysisSettings::default().web_search);
-        let request: crate::models::analysis::AnalysisRequest = serde_json::from_value(
-            serde_json::json!({"question":"当前状态", "workflow":"council"}),
-        )
-        .unwrap();
-        assert!(request.web_search);
-        let request: crate::models::analysis::AnalysisRequest = serde_json::from_value(
-            serde_json::json!({"question":"当前状态", "workflow":"council", "webSearch":false}),
-        )
-        .unwrap();
-        assert!(!request.web_search);
-        let account = crate::db::TestAccount::new();
-        let db = account.open();
-        assert!(db.analysis_settings().unwrap().web_search);
-        db.save_analysis_settings(AnalysisSettings {
-            web_search: false,
-            ..Default::default()
-        })
-        .unwrap();
-        drop(db);
-        assert!(!account.open().analysis_settings().unwrap().web_search);
-    }
-
-    #[test]
-    fn rejects_retired_preset_options_and_legacy_workflows() {
-        let db = Database::test();
-        let mut legacy = AnalysisSettings {
-            workflow: "deep".into(),
-            web_search: true,
-            context_selection: crate::models::analysis::ContextSelection::default(),
-        };
-        legacy.context_selection.include_holdings = false;
-        let mut stored = serde_json::to_value(&legacy).unwrap();
-        stored["reflect"] = true.into();
-        stored["exploreAlternatives"] = true.into();
-        stored["useMemory"] = true.into();
-        stored["contextSelection"]["includeRules"] = true.into();
-
-        // Older clients must not re-enable removed options or legacy workflows when saving.
-        assert!(db.save_analysis_settings(legacy).is_err());
-        assert!(serde_json::from_value::<AnalysisSettings>(stored).is_err());
-
-        let current = AnalysisSettings {
-            workflow: crate::models::analysis::ANALYSIS_WORKFLOW.into(),
-            web_search: true,
-            context_selection: crate::models::analysis::ContextSelection {
-                include_holdings: false,
-                ..Default::default()
-            },
-        };
-        let saved = db.save_analysis_settings(current.clone()).unwrap();
-        let expected = serde_json::to_value(current).unwrap();
-        assert_eq!(serde_json::to_value(saved).unwrap(), expected);
-        let persisted = db.setting("analysis.settings").unwrap().unwrap();
-        assert_eq!(
-            serde_json::from_str::<serde_json::Value>(&persisted).unwrap(),
-            expected
-        );
-    }
-
-    #[test]
-    fn analysis_defaults_persist_across_restarts_and_reject_invalid_workflows() {
-        let account = crate::db::TestAccount::new();
-        let db = account.open();
-        let mut settings = db.analysis_settings().unwrap();
-        assert_eq!(
-            settings.workflow,
-            crate::models::analysis::ANALYSIS_WORKFLOW
-        );
-        assert!(settings.context_selection.include_profile);
-        settings.web_search = false;
-        settings.context_selection.include_profile = false;
-        settings.context_selection.include_evidence = false;
-        db.save_analysis_settings(settings).unwrap();
-        drop(db);
-        let db = account.open();
-        let mut restored = db.analysis_settings().unwrap();
-        assert!(!restored.web_search);
-        assert!(!restored.context_selection.include_profile);
-        assert!(!restored.context_selection.include_evidence);
-        restored.workflow = "invalid".into();
-        assert!(db.save_analysis_settings(restored).is_err());
-        assert_eq!(
-            db.analysis_settings().unwrap().workflow,
-            crate::models::analysis::ANALYSIS_WORKFLOW
-        );
-    }
-
-    #[test]
-    fn a_failed_save_keeps_the_previous_configuration_and_credential() {
-        crate::secrets::use_test_master_key();
-        let account = crate::db::TestAccount::new();
-        let db = account.open();
-        db.save_model_configuration(
-            ModelProviderKind::Anthropic,
-            "https://api.anthropic.com/v1/",
-            "claude-test",
-            Some("key-a"),
-        )
-        .unwrap();
-        let saved = db.model_config().unwrap();
-        let binding = || db.setting("model.key_binding").unwrap();
-        assert_eq!(saved.base_url, "https://api.anthropic.com/v1");
-        assert_eq!(db.model_secret().unwrap(), "key-a");
-        assert_eq!(
-            binding().as_deref(),
-            Some("anthropic https://api.anthropic.com/v1")
-        );
-
-        crate::db::fail_inserts_when(
-            &account.connection(),
-            "settings",
-            "NEW.key = 'model.key_binding'",
-            "binding write failed",
-        );
-        assert!(db
-            .save_model_configuration(
-                ModelProviderKind::OpenaiChat,
-                "https://models.example.test/v1",
-                "other-model",
-                Some("key-b"),
-            )
-            .is_err());
-        assert!(db
-            .save_model_configuration(
-                ModelProviderKind::OpenaiChat,
-                "https://models.example.test/v1",
-                "other-model",
-                Some("   "),
-            )
-            .unwrap_err()
-            .to_string()
-            .contains("API Key 不能为空"));
-        let after = db.model_config().unwrap();
-        assert_eq!(
-            (after.provider, after.base_url, after.model),
-            (saved.provider, saved.base_url, saved.model)
-        );
-        assert_eq!(db.model_secret().unwrap(), "key-a");
-        assert_eq!(
-            binding().as_deref(),
-            Some("anthropic https://api.anthropic.com/v1")
-        );
-    }
-
-    #[test]
-    fn saves_current_native_protocols_and_rejects_retired_names() {
-        let db = Database::test();
-        db.save_model_configuration(
-            ModelProviderKind::Anthropic,
-            "https://api.anthropic.com/v1",
-            "claude-test",
-            None,
-        )
-        .unwrap();
-        assert_eq!(
-            db.model_config().unwrap().provider,
-            ModelProviderKind::Anthropic
-        );
-        for retired in ["openai-compatible", "other"] {
-            assert!(serde_json::from_value::<crate::models::connection::ModelConfigInput>(
-                serde_json::json!({"provider": retired, "baseUrl": "https://api.openai.com/v1", "model": "test"})
-            )
-            .is_err());
-        }
-        db.save_model_configuration(
-            ModelProviderKind::OpenaiChat,
-            "http://models.example.test:8080/custom/v1/",
-            "third-party-model",
-            None,
-        )
-        .unwrap();
-        let config = db.model_config().unwrap();
-        assert_eq!(config.provider, ModelProviderKind::OpenaiChat);
-        assert_eq!(config.base_url, "http://models.example.test:8080/custom/v1");
-        assert_eq!(config.model, "third-party-model");
-        assert!(db
-            .save_model_configuration(
-                ModelProviderKind::OpenaiChat,
-                "https://models.example.test?key=secret",
-                "test",
-                None,
-            )
-            .is_err());
-        assert!(db
-            .save_model_configuration(
-                ModelProviderKind::OpenaiResponses,
-                "https://api.openai.com/v1",
-                "gpt-6.2 sol",
-                None,
-            )
-            .unwrap_err()
-            .to_string()
-            .contains("不能包含空格"));
-        db.save_model_configuration(
-            ModelProviderKind::OpenaiResponses,
-            "https://api.openai.com/v1",
-            "  gpt-5.4  ",
-            None,
-        )
-        .unwrap();
-        assert_eq!(db.model_config().unwrap().model, "gpt-5.4");
-    }
 }

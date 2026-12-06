@@ -1,45 +1,38 @@
-import { useEffect, useState } from "react";
-import { Button, Input } from "antd";
 import { ArrowUpRight, Search, Share2 } from "lucide-react";
-import { EmptyState } from "../../../components/EmptyState";
-import { PageHeader } from "../../../components/PageHeader";
+import { useEffect, useState } from "react";
+import {
+  Act,
+  Button,
+  EmptyState,
+  Input,
+  PageHeader,
+} from "../../../components/ui";
 import { dividendCard } from "./card";
 import { DividendShare } from "./DividendShare";
 import { dividendPreviewHref, dividendQuestionHref } from "./route";
 import snapshot from "./snapshot.json";
 import "./dividend-preview.css";
-
 const examples = ["600900", "601088", "000333"].flatMap((code) =>
-  snapshot.stocks.filter(({ symbol }) => symbol === code),
+  snapshot.stocks.filter((s) => s.symbol === code),
 );
-
-function normalizeQuery(query: string) {
-  const trimmed = query.trim();
-  const code = trimmed.replace(/\.(ss|sh|sz|bj)$/i, "");
-  return { trimmed, code: code.toUpperCase() };
-}
-
 function findCard(query: string) {
-  const { trimmed, code } = normalizeQuery(query);
+  const trimmed = query.trim(),
+    code = trimmed.replace(/\.(ss|sh|sz|bj)$/i, "").toUpperCase();
   if (!trimmed) return undefined;
   const exact = snapshot.stocks.find(
-    ({ symbol, name }) => symbol.toUpperCase() === code || name === trimmed,
+    (s) => s.symbol.toUpperCase() === code || s.name === trimmed,
   );
   if (exact) return dividendCard(exact);
   const partial = snapshot.stocks.filter(
-    ({ symbol, name }) =>
-      name.includes(trimmed) || symbol.toUpperCase().startsWith(code),
+    (s) => s.name.includes(trimmed) || s.symbol.toUpperCase().startsWith(code),
   );
-  if (partial.length === 1) return dividendCard(partial[0]);
-  return undefined;
+  return partial.length === 1 ? dividendCard(partial[0]) : undefined;
 }
-
 export function DividendPreview() {
-  const requested = new URLSearchParams(window.location.search).get("symbol");
-  const [card, setCard] = useState(() => findCard(requested ?? "600900"));
-  const [query, setQuery] = useState(requested ?? "");
-  const [sharing, setSharing] = useState(false);
-
+  const requested = new URLSearchParams(window.location.search).get("symbol"),
+    [card, setCard] = useState(() => findCard(requested ?? "600900")),
+    [query, setQuery] = useState(requested ?? ""),
+    [sharing, setSharing] = useState(false);
   useEffect(() => {
     const title = document.title;
     document.title = "红利观察 · mario";
@@ -47,13 +40,11 @@ export function DividendPreview() {
       document.title = title;
     };
   }, []);
-
-  function lookup(term: string) {
+  const lookup = (term: string) => {
     const result = findCard(term);
     setCard(result);
     window.history.replaceState(null, "", dividendPreviewHref(result?.symbol));
-  }
-
+  };
   return (
     <div className="dividend-preview">
       <header className="workspace-bar dividend-preview-nav">
@@ -87,8 +78,8 @@ export function DividendPreview() {
         <div className="panel dividend-preview-query">
           <form
             className="dividend-preview-search"
-            onSubmit={(event) => {
-              event.preventDefault();
+            onSubmit={(e) => {
+              e.preventDefault();
               lookup(query);
             }}
           >
@@ -99,7 +90,7 @@ export function DividendPreview() {
                 type="search"
                 list="dividend-preview-stocks"
                 value={query}
-                onChange={(event) => setQuery(event.target.value)}
+                onChange={(e) => setQuery(e.target.value)}
                 placeholder="例如 600900 或 长江电力"
                 autoComplete="off"
                 maxLength={32}
@@ -128,17 +119,16 @@ export function DividendPreview() {
           >
             <span aria-hidden="true">试查</span>
             {examples.map(({ symbol, name }) => (
-              <button
-                className="text-button"
+              <Act
+                c="text-button"
                 key={symbol}
-                type="button"
-                onClick={() => {
+                on={() => {
                   setQuery(symbol);
                   lookup(symbol);
                 }}
               >
                 {name}
-              </button>
+              </Act>
             ))}
           </div>
         </div>
@@ -147,14 +137,13 @@ export function DividendPreview() {
           aria-label="分红查询结果"
           aria-live="polite"
         >
-          {!card && (
+          {!card ? (
             <div className="panel">
               <EmptyState title="样本中没有找到这家公司">
                 请核对公司全名或 A 股代码。
               </EmptyState>
             </div>
-          )}
-          {card && (
+          ) : (
             <article
               className="panel dividend-ticket"
               aria-labelledby="dividend-stock-name"

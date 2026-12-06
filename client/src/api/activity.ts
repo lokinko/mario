@@ -1,5 +1,4 @@
 import { httpRequest } from "../lib/httpClient";
-
 export type ActivityPage =
   | "watch"
   | "facts"

@@ -1,62 +1,49 @@
-import { Money } from "../../components/AmountPrivacy";
+import {
+  Act,
+  Button,
+  Callout,
+  Input,
+  Money,
+  Sel,
+  useDrawerControls,
+} from "../../components/ui";
 import { isPendingFinancialRequest } from "../../api/portfolio/financialRequest";
-import { Button, Input } from "antd";
-import { Callout } from "../../components/Callout";
 import { FinancialHistory } from "./FinancialHistory";
-import { useDrawerControls } from "../../components/Drawer";
 import { useEffect, useRef, useState } from "react";
 import { Plus, X } from "lucide-react";
-import {
-  deleteHoldingTrade,
-  saveHoldingTrade,
-  updateHoldingTrade,
-} from "../../api/portfolio";
-import type {
-  Holding,
-  HoldingTrade,
-  HoldingTradeFields,
-  HoldingTradeKind,
-  Snapshot,
-  OptionContract,
-} from "../../types/user";
+import * as PortfolioApi from "../../api/portfolio";
+import type * as UserTypes from "../../types/user";
 import { formatMoney, formatNumber, formatSigned } from "../../lib/format";
 import { localDateValue } from "../../lib/dates";
-
-const tradeNames: Record<HoldingTradeKind, string> = {
+const TRADE_NAMES: Record<UserTypes.HoldingTradeKind, string> = {
   buy: "买入",
   sell: "卖出",
   dividend: "现金分红",
   expire: "到期作废",
 };
-const pageSize = 5;
-const decimal = /^(?:0|[1-9]\d*)(?:\.\d{1,8})?$/;
-const validNumber = (s: string) => decimal.test(s) && Number(s) <= 1e15;
-// Only estimate the broker's gross amount here; all accounting is performed on the server.
-function estimate(
-  quantity: string,
-  price: string,
-  currency: string,
-  multiplier = "1",
-) {
-  if (!validNumber(quantity) || !validNumber(price)) return "";
+const PAGE_SIZE = 5,
+  validNumber = (s: string) =>
+    /^(?:0|[1-9]\d*)(?:\.\d{1,8})?$/.test(s) && Number(s) <= 1e15;
+function estimate(qty: string, price: string, currency: string, mult = "1") {
+  if (!validNumber(qty) || !validNumber(price)) return "";
   const digits =
     new Intl.NumberFormat("zh-CN", {
       style: "currency",
       currency,
     }).resolvedOptions().maximumFractionDigits ?? 2;
   const scaled = (s: string) => {
-    const [whole, fraction = ""] = s.split(".");
-    return BigInt(whole) * 100000000n + BigInt(fraction.padEnd(8, "0"));
+    const [w, f = ""] = s.split(".");
+    return BigInt(w) * 100000000n + BigInt(f.padEnd(8, "0"));
   };
-  const divisor = 10n ** BigInt(16 - digits);
-  const rounded =
-    (scaled(quantity) * scaled(price) * BigInt(Number(multiplier)) +
-      divisor / 2n) /
-    divisor;
-  const s = rounded.toString().padStart(digits + 1, "0");
+  const div = 10n ** BigInt(16 - digits),
+    s = ((scaled(qty) * scaled(price) * BigInt(Number(mult)) + div / 2n) / div)
+      .toString()
+      .padStart(digits + 1, "0");
   return digits ? s.slice(0, -digits) + "." + s.slice(-digits) : s;
 }
-type Draft = Omit<HoldingTradeFields, "sequence"> & { sequence: string };
+type Draft = Omit<UserTypes.HoldingTradeFields, "sequence"> & {
+  sequence: string;
+};
 const emptyDraft = (account = ""): Draft => ({
   kind: "buy",
   occurredOn: localDateValue(new Date()),
@@ -70,7 +57,6 @@ const emptyDraft = (account = ""): Draft => ({
   externalId: "",
   note: "",
 });
-
 export function HoldingTrades({
   snapshot,
   holding,
@@ -83,10 +69,14 @@ export function HoldingTrades({
   declaringSplit = false,
   onDeclareSplitDone,
 }: {
-  snapshot: Snapshot;
-  holding?: Holding;
-  newOption?: { contract: OptionContract; name: string; currency: string };
-  onUpdate: (snapshot: Snapshot) => void;
+  snapshot: UserTypes.Snapshot;
+  holding?: UserTypes.Holding;
+  newOption?: {
+    contract: UserTypes.OptionContract;
+    name: string;
+    currency: string;
+  };
+  onUpdate: (snapshot: UserTypes.Snapshot) => void;
   onClose?: () => void;
   onEditingChange?: (editing: boolean) => void;
   flash: (message: string) => void;
@@ -104,83 +94,90 @@ export function HoldingTrades({
         dividend: "现金分红",
         expire: "到期作废",
       }
-    : tradeNames;
+    : TRADE_NAMES;
   const trades = (snapshot.holdingTrades ?? []).filter(
-    (t) => t.holdingId === holding?.id,
+      (t) => t.holdingId === holding?.id,
+    ),
+    ordered = [...trades].sort(
+      (a, b) =>
+        b.occurredOn.localeCompare(a.occurredOn) || b.sequence - a.sequence,
+    ),
+    [page, setPage] = useState(1),
+    pageCount = Math.max(1, Math.ceil(ordered.length / PAGE_SIZE)),
+    currentPage = Math.min(page, pageCount),
+    visibleTrades = ordered.slice(
+      (currentPage - 1) * PAGE_SIZE,
+      currentPage * PAGE_SIZE,
+    ),
+    summary = holding
+      ? snapshot.holdingTradeSummaries?.[holding.id]
+      : undefined,
+    [uncertain, setUncertain] = useState(false),
+    [open, setOpen] = useState(!holding),
+    [editing, setEditing] = useState<UserTypes.HoldingTrade | null>(null),
+    [draft, setDraft] = useState<Draft>(() => ({
+      ...emptyDraft(option?.account ?? summary?.account),
+      kind: newOption?.contract.side === "short" ? "sell" : "buy",
+    })),
+    [meta, setMeta] = useState({
+      name: "",
+      symbol: "",
+      assetClass: "股票" as UserTypes.Holding["assetClass"],
+      currency:
+        holding?.currency ??
+        newOption?.currency ??
+        (["CNY", "HKD", "USD"].includes(snapshot.profile.baseCurrency)
+          ? snapshot.profile.baseCurrency
+          : "CNY"),
+    }),
+    currency = holding?.currency ?? newOption?.currency ?? meta.currency,
+    quarantined = Boolean(
+      holding && snapshot.clearedTradeHoldings?.includes(holding.id),
+    ),
+    [busy, setBusy] = useState(false),
+    [error, setError] = useState(""),
+    pendingAction = useRef<(() => Promise<UserTypes.Snapshot>) | null>(null),
+    pendingDelete = useRef(false),
+    pending = useRef(false),
+    attempt = useRef<{ key: string; id: string } | null>(null),
+    revision = useRef(
+      holding ? (snapshot.holdingRevisions?.[holding.id] ?? null) : null,
+    ),
+    drawer = useDrawerControls();
+  useEffect(
+    () => (
+      onEditingChange?.(open || uncertain || busy),
+      () => onEditingChange?.(false)
+    ),
+    [open, uncertain, busy, onEditingChange],
   );
-  const ordered = [...trades].sort(
-    (a, b) =>
-      b.occurredOn.localeCompare(a.occurredOn) || b.sequence - a.sequence,
+  useEffect(
+    () => (drawer.setBusy(busy || uncertain), () => drawer.setBusy(false)),
+    [busy, uncertain, drawer],
   );
-  const [page, setPage] = useState(1);
-  const pageCount = Math.max(1, Math.ceil(ordered.length / pageSize));
-  const currentPage = Math.min(page, pageCount);
-  const pageStart = (currentPage - 1) * pageSize;
-  const visibleTrades = ordered.slice(pageStart, pageStart + pageSize);
-  const summary = holding
-    ? snapshot.holdingTradeSummaries?.[holding.id]
-    : undefined;
-  const [uncertain, setUncertain] = useState(false);
-  const [open, setOpen] = useState(!holding);
-  const [editing, setEditing] = useState<HoldingTrade | null>(null);
-  const [draft, setDraft] = useState<Draft>(() => ({
-    ...emptyDraft(option?.account ?? summary?.account),
-    kind:
-      newOption?.contract.side === "short"
-        ? ("sell" as const)
-        : ("buy" as const),
-  }));
-  const [name, setName] = useState("");
-  const [symbol, setSymbol] = useState("");
-  const [assetClass, setAssetClass] = useState<Holding["assetClass"]>("股票");
-  const [currency, setCurrency] = useState(
-    holding?.currency ??
-      newOption?.currency ??
-      (["CNY", "HKD", "USD"].includes(snapshot.profile.baseCurrency)
-        ? snapshot.profile.baseCurrency
-        : "CNY"),
-  );
-  const quarantined = Boolean(
-    holding && snapshot.clearedTradeHoldings?.includes(holding.id),
-  );
-  const [busy, setBusy] = useState(false);
-  useEffect(() => {
-    onEditingChange?.(open || uncertain || busy);
-    return () => onEditingChange?.(false);
-  }, [open, uncertain, busy, onEditingChange]);
-  const [error, setError] = useState("");
-  const pendingAction = useRef<(() => Promise<Snapshot>) | null>(null);
-  const pendingDelete = useRef(false);
-  const drawer = useDrawerControls();
-  useEffect(() => {
-    drawer.setBusy(busy || uncertain);
-    return () => drawer.setBusy(false);
-  }, [busy, uncertain, drawer]);
-  const pending = useRef(false);
-  const attempt = useRef<{ key: string; id: string } | null>(null);
-  const revision = useRef(
-    holding ? (snapshot.holdingRevisions?.[holding.id] ?? null) : null,
-  );
-  const money = (value: string | number) => formatMoney(value, currency, 2);
-  const isDividend = draft.kind === "dividend";
-  const isExpiry = draft.kind === "expire";
-  const gross = isExpiry
-    ? "0"
-    : draft.grossAmount ||
-      estimate(
-        draft.quantity,
-        draft.price,
-        currency,
-        option?.multiplier ?? "1",
-      );
-  const expense = Number(draft.fees) + Number(draft.taxes);
-  const cash =
-    draft.kind === "buy" ? -(Number(gross) + expense) : Number(gross) - expense;
+  const money = (v: string | number) => formatMoney(v, currency, 2),
+    isDividend = draft.kind === "dividend",
+    isExpiry = draft.kind === "expire",
+    gross = isExpiry
+      ? "0"
+      : draft.grossAmount ||
+        estimate(
+          draft.quantity,
+          draft.price,
+          currency,
+          option?.multiplier ?? "1",
+        ),
+    expense = Number(draft.fees) + Number(draft.taxes),
+    cash =
+      draft.kind === "buy"
+        ? -(Number(gross) + expense)
+        : Number(gross) - expense,
+    today = localDateValue(new Date());
   const valid = Boolean(
-    (holding || newOption || name.trim()) &&
+    (holding || newOption || meta.name.trim()) &&
     draft.account.trim() &&
     draft.occurredOn &&
-    draft.occurredOn <= localDateValue(new Date()) &&
+    draft.occurredOn <= today &&
     /^[1-9]\d{0,6}$/.test(draft.sequence) &&
     Number(draft.sequence) <= 1e6 &&
     validNumber(gross) &&
@@ -197,14 +194,24 @@ export function HoldingTrades({
         draft.occurredOn <= option.expiresOn)) &&
     Number(gross) + expense <= 1e15,
   );
-  const nextSequence = (date: string) =>
+  const nextSeq = (date: string) =>
     String(
       Math.max(
         0,
         ...trades.filter((t) => t.occurredOn === date).map((t) => t.sequence),
       ) + 1,
     );
-  const begin = (kind: HoldingTradeKind, t?: HoldingTrade) => {
+  const expirePatch = () => ({
+    occurredOn: option!.expiresOn,
+    quantity: summary?.quantity ?? "",
+    price: "0",
+    grossAmount: "0",
+    sequence: nextSeq(option!.expiresOn),
+  });
+  const begin = (
+    kind: UserTypes.HoldingTradeKind,
+    t?: UserTypes.HoldingTrade,
+  ) => {
     revision.current = holding
       ? (snapshot.holdingRevisions?.[holding.id] ?? null)
       : null;
@@ -215,37 +222,40 @@ export function HoldingTrades({
         : {
             ...emptyDraft(summary?.account),
             kind,
-            sequence: nextSequence(
-              kind === "expire"
-                ? option!.expiresOn
-                : localDateValue(new Date()),
-            ),
-            ...(kind === "expire"
-              ? {
-                  occurredOn: option!.expiresOn,
-                  quantity: summary?.quantity ?? "",
-                  price: "0",
-                  grossAmount: "0",
-                }
-              : {}),
+            sequence: nextSeq(today),
+            ...(kind === "expire" ? expirePatch() : {}),
           },
     );
     attempt.current = null;
     setError("");
     setOpen(true);
   };
-  const close = () => {
-    setOpen(false);
-    setEditing(null);
-    setError("");
-    onClose?.();
-  };
-  async function save() {
-    if (!valid || pending.current || uncertain) return;
+  const close = () => (
+    setOpen(false),
+    setEditing(null),
+    setError(""),
+    onClose?.()
+  );
+  const exec = async (
+    fn: () => Promise<UserTypes.Snapshot>,
+    onOk: (s: UserTypes.Snapshot) => void,
+  ) => {
     pending.current = true;
     setBusy(true);
     setError("");
-    const fields: HoldingTradeFields = {
+    try {
+      onOk(await fn());
+    } catch (e) {
+      setUncertain(isPendingFinancialRequest(e));
+      setError(String(e));
+    } finally {
+      pending.current = false;
+      setBusy(false);
+    }
+  };
+  async function save() {
+    if (!valid || pending.current || uncertain) return;
+    const fields: UserTypes.HoldingTradeFields = {
       kind: draft.kind,
       occurredOn: draft.occurredOn,
       sequence: Number(draft.sequence),
@@ -272,27 +282,29 @@ export function HoldingTrades({
               currency,
               option: newOption.contract,
             }
-          : { name: name.trim(), symbol: symbol.trim(), assetClass, currency },
+          : {
+              name: meta.name.trim(),
+              symbol: meta.symbol.trim(),
+              assetClass: meta.assetClass,
+              currency,
+            },
     };
     const key = JSON.stringify(input);
     if (attempt.current?.key !== key)
       attempt.current = { key, id: crypto.randomUUID() };
-    try {
-      pendingDelete.current = false;
-      pendingAction.current = editing
-        ? (() => {
-            const target = editing.id;
-            const request = {
-              ...fields,
-              expectedRevision: revision.current ?? "",
-            };
-            return () => updateHoldingTrade(target, request);
-          })()
-        : (() => {
-            const request = { ...input, requestId: attempt.current!.id };
-            return () => saveHoldingTrade(request);
-          })();
-      const next = await pendingAction.current();
+    pendingDelete.current = false;
+    pendingAction.current = editing
+      ? () =>
+          PortfolioApi.updateHoldingTrade(editing.id, {
+            ...fields,
+            expectedRevision: revision.current ?? "",
+          })
+      : () =>
+          PortfolioApi.saveHoldingTrade({
+            ...input,
+            requestId: attempt.current!.id,
+          });
+    await exec(pendingAction.current, (next) => {
       drawer.markClean();
       onUpdate(next);
       setPage(1);
@@ -304,98 +316,74 @@ export function HoldingTrades({
           ? "交易已修改，持仓和收益已重新计算"
           : "真实交易已保存，持仓和收益已更新",
       );
-    } catch (e) {
-      setUncertain(isPendingFinancialRequest(e));
-      setError(String(e));
-    } finally {
-      pending.current = false;
-      setBusy(false);
-    }
+    });
   }
-  async function remove(t: HoldingTrade) {
+  async function remove(t: UserTypes.HoldingTrade) {
     if (pending.current || open || uncertain) return;
     const expectedRevision = snapshot.holdingRevisions?.[t.holdingId];
     if (
       !window.confirm(
-        `确认删除“${holding?.name}”在 ${t.occurredOn} 的第 ${t.sequence} 笔${names[t.kind]}？\n` +
-          `账户：${t.account} · 金额：${money(t.grossAmount)}\n` +
-          "删除后重算持仓和盈亏，不影响存款余额；更正历史保留。",
+        `确认删除“${holding?.name}”在 ${t.occurredOn} 的第 ${t.sequence} 笔${names[t.kind]}？\n账户：${t.account} · 金额：${money(t.grossAmount)}\n删除后重算持仓和盈亏，不影响存款余额；更正历史保留。`,
       )
     )
       return;
-    pending.current = true;
-    setBusy(true);
-    setError("");
-    try {
-      if (!expectedRevision) throw new Error("持仓版本缺失，请刷新后重试");
-      pendingDelete.current = true;
-      pendingAction.current = () =>
-        deleteHoldingTrade(t.id, { expectedRevision });
-      onUpdate(await pendingAction.current());
-      flash("交易已删除，持仓和盈亏已更新");
-    } catch (e) {
-      setUncertain(isPendingFinancialRequest(e));
-      setError(String(e));
-    } finally {
-      pending.current = false;
-      setBusy(false);
-    }
+    pendingDelete.current = true;
+    pendingAction.current = () =>
+      expectedRevision
+        ? PortfolioApi.deleteHoldingTrade(t.id, { expectedRevision })
+        : Promise.reject(new Error("持仓版本缺失，请刷新后重试"));
+    await exec(
+      pendingAction.current,
+      (next) => (onUpdate(next), flash("交易已删除，持仓和盈亏已更新")),
+    );
   }
-
   async function recheck() {
     if (busy || !pendingAction.current) return;
-    pending.current = true;
-    setBusy(true);
-    try {
-      const next = await pendingAction.current();
+    await exec(pendingAction.current, (next) => {
       onUpdate(next);
       setUncertain(false);
-      setError("");
-      if (!pendingDelete.current) {
-        drawer.markClean();
-        setDraft(emptyDraft(draft.account));
-        attempt.current = null;
-        close();
-      }
+      if (!pendingDelete.current)
+        (drawer.markClean(),
+          setDraft(emptyDraft(draft.account)),
+          (attempt.current = null),
+          close());
       flash("操作结果已确认，未重新创建交易");
-    } catch (e) {
-      setUncertain(isPendingFinancialRequest(e));
-      setError(String(e));
-    } finally {
-      pending.current = false;
-      setBusy(false);
-    }
+    });
   }
   const field = (
     key: keyof Draft,
     label: string,
-    options: { type?: string; maxLength?: number; required?: boolean } = {},
+    o: { type?: string; maxLength?: number; required?: boolean } = {},
   ) => (
     <label>
       <span>{label}</span>
       <Input
-        type={options.type ?? "text"}
+        type={o.type ?? "text"}
         inputMode={
           ["quantity", "price", "grossAmount", "fees", "taxes"].includes(key)
             ? "decimal"
             : undefined
         }
         value={draft[key]}
-        maxLength={options.maxLength ?? 32}
-        required={options.required}
-        max={key === "occurredOn" ? localDateValue(new Date()) : undefined}
+        maxLength={o.maxLength ?? 32}
+        required={o.required}
+        max={key === "occurredOn" ? today : undefined}
         onChange={(e) =>
           setDraft((d) => ({
             ...d,
             [key]: e.target.value,
             ...(key === "occurredOn" && !editing
-              ? { sequence: nextSequence(e.target.value) }
+              ? { sequence: nextSeq(e.target.value) }
               : {}),
           }))
         }
       />
     </label>
   );
+  const actOff = busy || uncertain || open,
+    grossLabel = isDividend
+      ? `税前现金分红（${currency}）`
+      : `成交金额（${currency}）`;
   return (
     <div className="holding-trades">
       {quarantined && <p>请在下方预览并修复原始记录；修复前不能新增交易。</p>}
@@ -404,23 +392,20 @@ export function HoldingTrades({
           {(option
             ? (["buy", "sell", "expire"] as const)
             : (["buy", "sell", "dividend"] as const)
-          ).map((kind) => (
-            <button
-              key={kind}
-              className="secondary"
-              disabled={
-                busy ||
-                uncertain ||
-                open ||
+          ).map((k) => (
+            <Act
+              key={k}
+              c="secondary"
+              d={
+                actOff ||
                 quarantined ||
-                (kind === "expire" &&
-                  option!.expiresOn > localDateValue(new Date()))
+                (k === "expire" && option!.expiresOn > today)
               }
-              onClick={() => begin(kind)}
+              on={() => begin(k)}
             >
-              {kind === "buy" && <Plus size={14} />}{" "}
-              {kind === "dividend" ? "记现金分红" : `记${names[kind]}`}
-            </button>
+              {k === "buy" && <Plus size={14} />}{" "}
+              {k === "dividend" ? "记现金分红" : `记${names[k]}`}
+            </Act>
           ))}
         </div>
       )}
@@ -435,9 +420,9 @@ export function HoldingTrades({
       {uncertain && (
         <p role="status">
           这笔操作的结果仍待确认，输入和请求编号已固定。
-          <button type="button" disabled={busy} onClick={() => void recheck()}>
+          <Act d={busy} on={() => void recheck()}>
             再次核对原操作
-          </button>
+          </Act>
         </p>
       )}
       {holding && (
@@ -453,10 +438,7 @@ export function HoldingTrades({
         <form
           className="portfolio-form"
           aria-label={editing ? "编辑真实交易" : "录入真实交易"}
-          onSubmit={(e) => {
-            e.preventDefault();
-            void save();
-          }}
+          onSubmit={(e) => (e.preventDefault(), void save())}
         >
           <div className="panel-title">
             <h3>
@@ -468,20 +450,16 @@ export function HoldingTrades({
                     ? `${newOption.name} · ${names[draft.kind]}`
                     : "记录第一笔真实买入"}
             </h3>
-            <button
-              type="button"
-              className="text-button"
-              aria-label="关闭交易录入"
-              disabled={busy || uncertain}
-              onClick={() => {
-                if (drawer.confirmDiscard()) {
-                  drawer.markClean();
-                  close();
-                }
-              }}
+            <Act
+              c="text-button"
+              label="关闭交易录入"
+              d={busy || uncertain}
+              on={() =>
+                drawer.confirmDiscard() && (drawer.markClean(), close())
+              }
             >
               <X size={16} />
-            </button>
+            </Act>
           </div>
           <fieldset className="holding-fields" disabled={busy || uncertain}>
             <div className="form-grid">
@@ -492,79 +470,63 @@ export function HoldingTrades({
                     <Input
                       required
                       maxLength={200}
-                      value={name}
-                      onChange={(e) => setName(e.target.value)}
+                      value={meta.name}
+                      onChange={(e) =>
+                        setMeta((m) => ({ ...m, name: e.target.value }))
+                      }
                     />
                   </label>
                   <label>
                     <span>证券代码（选填）</span>
                     <Input
                       maxLength={80}
-                      value={symbol}
-                      onChange={(e) => setSymbol(e.target.value)}
+                      value={meta.symbol}
                       placeholder="例如：2020.HK"
+                      onChange={(e) =>
+                        setMeta((m) => ({ ...m, symbol: e.target.value }))
+                      }
                     />
                   </label>
                   <label>
                     <span>资产类别</span>
-                    <select
-                      value={assetClass}
-                      onChange={(e) =>
-                        setAssetClass(e.target.value as Holding["assetClass"])
+                    <Sel
+                      v={meta.assetClass}
+                      on={(v) =>
+                        setMeta((m) => ({
+                          ...m,
+                          assetClass: v as UserTypes.Holding["assetClass"],
+                        }))
                       }
-                    >
-                      {["股票", "基金", "债券", "黄金", "其他"].map((c) => (
-                        <option key={c}>{c}</option>
-                      ))}
-                    </select>
+                      opts={["股票", "基金", "债券", "黄金", "其他"]}
+                    />
                   </label>
                   <label>
                     <span>成交币种</span>
-                    <select
-                      value={currency}
-                      onChange={(e) => setCurrency(e.target.value)}
-                    >
-                      {[...new Set([currency, "CNY", "HKD", "USD"])].map(
-                        (c) => (
-                          <option key={c}>{c}</option>
-                        ),
-                      )}
-                    </select>
+                    <Sel
+                      v={meta.currency}
+                      on={(v) => setMeta((m) => ({ ...m, currency: v }))}
+                      opts={[...new Set([meta.currency, "CNY", "HKD", "USD"])]}
+                    />
                   </label>
                 </>
               )}
               {holding && (
                 <label>
                   <span>交易类型</span>
-                  <select
-                    value={draft.kind}
-                    onChange={(e) =>
+                  <Sel
+                    v={draft.kind}
+                    opts={Object.entries(names).filter(([k]) =>
+                      option ? k !== "dividend" : k !== "expire",
+                    )}
+                    on={(v) =>
                       setDraft((d) => ({
                         ...d,
-                        kind: e.target.value as HoldingTradeKind,
+                        kind: v as UserTypes.HoldingTradeKind,
                         grossAmount: "",
-                        ...(e.target.value === "expire" && option
-                          ? {
-                              occurredOn: option.expiresOn,
-                              quantity: summary?.quantity ?? "",
-                              price: "0",
-                              grossAmount: "0",
-                              sequence: nextSequence(option.expiresOn),
-                            }
-                          : {}),
+                        ...(v === "expire" && option ? expirePatch() : {}),
                       }))
                     }
-                  >
-                    {Object.entries(names)
-                      .filter(([key]) =>
-                        option ? key !== "dividend" : key !== "expire",
-                      )
-                      .map(([key, label]) => (
-                        <option key={key} value={key}>
-                          {label}
-                        </option>
-                      ))}
-                  </select>
+                  />
                 </label>
               )}
               {field("occurredOn", isDividend ? "分红到账日期" : "成交日期", {
@@ -585,24 +547,14 @@ export function HoldingTrades({
                     field(
                       "price",
                       `${option ? "每单位权利金" : "成交单价"}（${currency}）`,
-                      {
-                        required: true,
-                      },
+                      { required: true },
                     )}
                 </>
               )}
               <label>
-                <span>
-                  {isDividend
-                    ? `税前现金分红（${currency}）`
-                    : `成交金额（${currency}）`}
-                </span>
+                <span>{grossLabel}</span>
                 <Input
-                  aria-label={
-                    isDividend
-                      ? `税前现金分红（${currency}）`
-                      : `成交金额（${currency}）`
-                  }
+                  aria-label={grossLabel}
                   inputMode="decimal"
                   disabled={isExpiry}
                   value={draft.grossAmount}
@@ -694,10 +646,9 @@ export function HoldingTrades({
             <table className="trade-table">
               <thead>
                 <tr>
-                  <th>日期</th>
-                  <th>类型 / 数量</th>
-                  <th>实际现金收支</th>
-                  <th>操作</th>
+                  {["日期", "类型 / 数量", "实际现金收支", "操作"].map((h) => (
+                    <th key={h}>{h}</th>
+                  ))}
                 </tr>
               </thead>
               <tbody>
@@ -733,22 +684,20 @@ export function HoldingTrades({
                       )}
                     </td>
                     <td className="trade-actions">
-                      <button
-                        type="button"
-                        className="text-button trade-edit"
-                        disabled={busy || uncertain || open}
-                        onClick={() => begin(t.kind, t)}
+                      <Act
+                        c="text-button trade-edit"
+                        d={actOff}
+                        on={() => begin(t.kind, t)}
                       >
                         编辑交易
-                      </button>
-                      <button
-                        type="button"
-                        className="text-button danger-text"
-                        disabled={busy || uncertain || open}
-                        onClick={() => void remove(t)}
+                      </Act>
+                      <Act
+                        c="text-button danger-text"
+                        d={actOff}
+                        on={() => void remove(t)}
                       >
                         删除交易
-                      </button>
+                      </Act>
                     </td>
                   </tr>
                 ))}
@@ -757,30 +706,26 @@ export function HoldingTrades({
           </div>
           <nav className="trade-pagination" aria-label="交易明细分页">
             <span>
-              共 {ordered.length} 条 · 最新在前 · 每页 {pageSize} 条
+              共 {ordered.length} 条 · 最新在前 · 每页 {PAGE_SIZE} 条
             </span>
             <div>
-              <button
-                type="button"
-                className="secondary"
-                disabled={currentPage === 1 || busy || uncertain || open}
-                onClick={() => setPage(currentPage - 1)}
+              <Act
+                c="secondary"
+                d={currentPage === 1 || actOff}
+                on={() => setPage(currentPage - 1)}
               >
                 上一页
-              </button>
+              </Act>
               <span aria-live="polite">
                 第 {currentPage} / {pageCount} 页
               </span>
-              <button
-                type="button"
-                className="secondary"
-                disabled={
-                  currentPage === pageCount || busy || uncertain || open
-                }
-                onClick={() => setPage(currentPage + 1)}
+              <Act
+                c="secondary"
+                d={currentPage === pageCount || actOff}
+                on={() => setPage(currentPage + 1)}
               >
                 下一页
-              </button>
+              </Act>
             </div>
           </nav>
         </>

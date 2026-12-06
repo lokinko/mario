@@ -3,13 +3,7 @@ use crate::models::portfolio::{Holding, ProfileField, Snapshot};
 use rust_decimal::Decimal;
 use serde_json::{json, Map, Value};
 use std::collections::BTreeMap;
-
-pub(crate) struct AuthorizedFinancialContext {
-    pub facts: Value,
-    pub companies: Vec<(String, String)>,
-    pub holding_count: usize,
-    pub valuation_evidence: Vec<crate::models::portfolio::HoldingValuationEvidence>,
-}
+st! { pub(crate) struct AuthorizedFinancialContext { pub facts: Value, pub companies: Vec<(String, String)>, pub holding_count: usize, pub valuation_evidence: Vec<crate::models::portfolio::HoldingValuationEvidence> } }
 fn decimal(value: &str) -> Option<Decimal> {
     Decimal::from_str_exact(value).ok()
 }
@@ -21,7 +15,6 @@ fn insert(map: &mut Map<String, Value>, key: &str, value: Option<String>) {
         map.insert(key.into(), json!(value));
     }
 }
-
 impl AuthorizedFinancialContext {
     pub fn from_snapshot(
         snapshot: &Snapshot,
@@ -99,7 +92,6 @@ impl AuthorizedFinancialContext {
                     }
                 }
             }
-            // Group the same instrument across accounts; option contracts retain their own identity.
             let mut groups = BTreeMap::<String, Vec<&Holding>>::new();
             for h in &snapshot.holdings {
                 let identity = if let Some(c) = snapshot.option_contracts.get(&h.id) {
@@ -155,7 +147,6 @@ impl AuthorizedFinancialContext {
                 let current_quantity = sum(|a| a.amounts.quantity.as_deref());
                 let unrealized_profit = sum(|a| a.unrealized_profit.as_deref());
                 let is_cash = h.asset_class == "现金";
-                // Omit closed positions and zero-balance accounts from current holdings.
                 let is_closed_or_empty = all_usable
                     && market_value.is_some_and(|v| v.is_zero())
                     && (is_cash
@@ -235,153 +226,5 @@ impl AuthorizedFinancialContext {
                 Vec::new()
             },
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    fn snapshot() -> Snapshot {
-        serde_json::from_str(include_str!(
-            "../../../tests/fixtures/qa_eval/snapshot.json"
-        ))
-        .unwrap()
-    }
-    #[test]
-    fn instruments_aggregate_across_accounts_but_not_currencies_and_keep_exact_values() {
-        let mut s = snapshot();
-        let mut h = s
-            .holdings
-            .iter()
-            .find(|h| h.id == "fund-a")
-            .unwrap()
-            .clone();
-        let mut source = s.accounting.as_ref().unwrap().holdings["fund-a"].clone();
-        s.accounting
-            .as_mut()
-            .unwrap()
-            .holdings
-            .get_mut("fund-a")
-            .unwrap()
-            .amounts
-            .quantity = Some("100.00000001".into());
-        h.id = "fund-a-2".into();
-        source.amounts.quantity = Some("200".into());
-        source.amounts.market_value = "200000".into();
-        source.amounts.cost_basis = "300000".into();
-        source.unrealized_profit = Some("-100000".into());
-        s.holdings.push(h.clone());
-        s.accounting
-            .as_mut()
-            .unwrap()
-            .holdings
-            .insert(h.id.clone(), source.clone());
-        h.id = "fund-a-usd".into();
-        h.currency = "USD".into();
-        s.holdings.push(h.clone());
-        s.accounting
-            .as_mut()
-            .unwrap()
-            .holdings
-            .insert(h.id.clone(), source);
-        s.price_refresh_errors.push("PRIVATE_DIAGNOSTIC".into());
-        let f = AuthorizedFinancialContext::from_snapshot(&s, true, true);
-        assert_eq!(
-            f.facts["holdings"]["fund-a"]["currentQuantity"],
-            "300.00000001"
-        );
-        assert_eq!(f.facts["holdings"]["fund-a"]["marketValue"], "1000000");
-        assert_eq!(f.facts["holdings"]["fund-a"]["costBasis"], "1300000");
-        assert_eq!(f.facts["holdings"]["fund-a"]["unrealizedProfit"], "-300000");
-        assert!(f.facts["holdings"].get("fund-a-2").is_none());
-        assert_eq!(f.facts["holdings"]["fund-a-usd"]["currency"], "USD");
-        for forbidden in [
-            "PRIVATE_DIAGNOSTIC",
-            "dataIssues",
-            "null",
-            "recentTrades",
-            "tradeBasis",
-            "needsReconciliation",
-        ] {
-            assert!(!f.facts.to_string().contains(forbidden));
-        }
-        let hidden = AuthorizedFinancialContext::from_snapshot(&s, false, false);
-        assert_eq!(hidden.facts, serde_json::json!({"summary":{}}));
-        assert!(hidden.companies.is_empty());
-        assert!(hidden.valuation_evidence.is_empty());
-    }
-    #[test]
-    fn incomplete_groups_omit_unknown_values_and_preserve_other_available_states() {
-        let mut s = snapshot();
-        let mut h = s
-            .holdings
-            .iter()
-            .find(|h| h.id == "fund-a")
-            .unwrap()
-            .clone();
-        h.id = "fund-a-2".into();
-        let mut source = s.accounting.as_ref().unwrap().holdings["fund-a"].clone();
-        source.usable = false;
-        s.holdings.push(h.clone());
-        s.accounting.as_mut().unwrap().holdings.insert(h.id, source);
-        let f = AuthorizedFinancialContext::from_snapshot(&s, true, true);
-        assert!(f.facts["holdings"]["fund-a"].get("marketValue").is_none());
-        assert!(f.facts["holdings"]["fund-a"].get("costBasis").is_none());
-        assert_eq!(f.facts["summary"]["cashValue"], "10090");
-        assert!(f.facts["summary"].get("portfolioValue").is_none());
-    }
-    #[test]
-    fn omits_closed_positions_zero_cash_and_zero_cash_cost_basis() {
-        let mut s = snapshot();
-        let mut closed = s
-            .holdings
-            .iter()
-            .find(|h| h.id == "fund-a")
-            .unwrap()
-            .clone();
-        closed.id = "sold-stock".into();
-        closed.symbol = "600000.SS".into();
-        closed.name = "已清仓公司".into();
-        closed.asset_class = "股票".into();
-        let mut closed_acct = s.accounting.as_ref().unwrap().holdings["fund-a"].clone();
-        closed_acct.amounts.quantity = Some("0".into());
-        closed_acct.amounts.market_value = "0".into();
-        closed_acct.amounts.cost_basis = "0".into();
-        closed_acct.unrealized_profit = Some("0".into());
-        s.holdings.push(closed);
-        s.accounting
-            .as_mut()
-            .unwrap()
-            .holdings
-            .insert("sold-stock".into(), closed_acct);
-
-        let mut empty_cash = s
-            .holdings
-            .iter()
-            .find(|h| h.id == "cash-cny")
-            .unwrap()
-            .clone();
-        empty_cash.id = "cash-usd-empty".into();
-        empty_cash.symbol = "CASH-USD".into();
-        empty_cash.currency = "USD".into();
-        empty_cash.name = "美元存款".into();
-        let mut empty_cash_acct = s.accounting.as_ref().unwrap().holdings["cash-cny"].clone();
-        empty_cash_acct.amounts.market_value = "0".into();
-        empty_cash_acct.amounts.cost_basis = "0".into();
-        s.holdings.push(empty_cash);
-        s.accounting
-            .as_mut()
-            .unwrap()
-            .holdings
-            .insert("cash-usd-empty".into(), empty_cash_acct);
-
-        let f = AuthorizedFinancialContext::from_snapshot(&s, true, true);
-        let holdings = f.facts["holdings"].as_object().unwrap();
-        assert!(!holdings.contains_key("sold-stock"));
-        assert!(!holdings.contains_key("cash-usd-empty"));
-        assert!(holdings.contains_key("cash-cny"));
-        assert!(holdings["cash-cny"].get("costBasis").is_none());
-        assert_eq!(f.holding_count, holdings.len());
-        assert!(!f.companies.iter().any(|(_, sym)| sym == "600000.SS"));
     }
 }

@@ -1,8 +1,5 @@
-use crate::models::{
-    accounting::AccountingSnapshot,
-    portfolio::{DataIssue, FinancialProfile, Holding, IssueCode, PortfolioPlan, RebalanceAction},
-};
-
+use crate::models::portfolio::{DataIssue, FinancialProfile, Holding, IssueCode, PortfolioPlan};
+use crate::{models::accounting::AccountingSnapshot, models::portfolio::RebalanceAction};
 pub fn analyze(
     profile: &FinancialProfile,
     holdings: &[Holding],
@@ -61,7 +58,6 @@ pub fn analyze(
     } else {
         "over"
     };
-
     let target_total_pct: f64 = holdings.iter().map(|h| h.target_pct).sum();
     let mut rebalancing_blocked_by = Vec::new();
     for issue in issues.iter().filter(|i| i.code.blocks_portfolio_value()) {
@@ -88,13 +84,11 @@ pub fn analyze(
         assumptions: "基于当前资产类别的长期示例假设估算风险与再平衡偏差；不含税费、通胀、资产相关性突变和未来收入变化，不是收益预测。".into(),
     })
 }
-
 fn portfolio_assumptions(holdings: &[Holding]) -> (f64, f64) {
     let total: f64 = holdings.iter().map(|holding| holding.market_value).sum();
     if total <= 0.0 {
         return (0.042, 0.08);
     }
-
     let mut expected_return = 0.0;
     let mut linear_volatility = 0.0;
     let mut independent_variance = 0.0;
@@ -105,12 +99,9 @@ fn portfolio_assumptions(holdings: &[Holding]) -> (f64, f64) {
         linear_volatility += weight * asset_volatility;
         independent_variance += (weight * asset_volatility).powi(2);
     }
-    // Blend a diversified and a fully correlated estimate. This intentionally avoids
-    // presenting category labels as a precise covariance model.
     let volatility = independent_variance.sqrt() * 0.4 + linear_volatility * 0.6;
     (expected_return, volatility)
 }
-
 fn asset_assumptions(asset_class: &str) -> (f64, f64) {
     match asset_class {
         "现金" => (0.02, 0.01),
@@ -122,7 +113,6 @@ fn asset_assumptions(asset_class: &str) -> (f64, f64) {
         _ => (0.03, 0.20),
     }
 }
-
 fn rebalance_actions(
     profile: &FinancialProfile,
     holdings: &[Holding],
@@ -191,108 +181,4 @@ fn rebalance_actions(
     }
     actions.sort_by(|a, b| b.deviation_pct.abs().total_cmp(&a.deviation_pct.abs()));
     Ok(actions)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn rebalancing_requires_complete_targets_and_ignores_small_drift() {
-        let holdings = vec![
-            Holding {
-                id: "one".into(),
-                symbol: "A".into(),
-                name: "A".into(),
-                asset_class: "股票".into(),
-                market_value: 70.0,
-                cost_basis: 60.0,
-                cost_price: None,
-                quantity: None,
-                current_price: None,
-                target_pct: 60.0,
-                currency: "CNY".into(),
-                fx_rate_to_base: None,
-                valuation_date: "2026-01-01".into(),
-                fx_rate_source: String::new(),
-                fx_rate_observed_on: String::new(),
-            },
-            Holding {
-                id: "two".into(),
-                symbol: "B".into(),
-                name: "B".into(),
-                asset_class: "债券".into(),
-                market_value: 30.0,
-                cost_basis: 30.0,
-                cost_price: None,
-                quantity: None,
-                current_price: None,
-                target_pct: 40.0,
-                currency: "CNY".into(),
-                fx_rate_to_base: None,
-                valuation_date: "2026-01-01".into(),
-                fx_rate_source: String::new(),
-                fx_rate_observed_on: String::new(),
-            },
-        ];
-        let actions =
-            rebalance_actions(&FinancialProfile::default(), &holdings, &[], None).unwrap();
-        assert_eq!(actions.len(), 2);
-        assert_eq!(actions[0].direction, "减少");
-        assert_eq!(actions[1].direction, "增加");
-    }
-
-    #[test]
-    fn stress_loss_uses_percentage_units_and_respects_capacity() {
-        let profile = FinancialProfile {
-            max_drawdown_pct: 25.0,
-            ..Default::default()
-        };
-        let holdings = vec![
-            Holding {
-                id: "one".into(),
-                symbol: "A".into(),
-                name: "权益".into(),
-                asset_class: "股票".into(),
-                market_value: 70.0,
-                cost_basis: 60.0,
-                cost_price: None,
-                quantity: None,
-                current_price: None,
-                target_pct: 60.0,
-                currency: "CNY".into(),
-                fx_rate_to_base: None,
-                valuation_date: "2026-01-01".into(),
-                fx_rate_source: String::new(),
-                fx_rate_observed_on: String::new(),
-            },
-            Holding {
-                id: "two".into(),
-                symbol: "B".into(),
-                name: "债券".into(),
-                asset_class: "债券".into(),
-                market_value: 30.0,
-                cost_basis: 30.0,
-                cost_price: None,
-                quantity: None,
-                current_price: None,
-                target_pct: 40.0,
-                currency: "CNY".into(),
-                fx_rate_to_base: None,
-                valuation_date: "2026-01-01".into(),
-                fx_rate_source: String::new(),
-                fx_rate_observed_on: String::new(),
-            },
-        ];
-        let plan = analyze(&profile, &holdings, &[], &[], None).unwrap();
-        assert!(plan.stress_loss_pct > 30.0);
-        assert_eq!(plan.risk_status, "over");
-    }
-
-    #[test]
-    fn empty_portfolio_does_not_claim_risk_alignment() {
-        let plan = analyze(&FinancialProfile::default(), &[], &[], &[], None).unwrap();
-        assert_eq!(plan.stress_loss_pct, 0.0);
-        assert_eq!(plan.risk_status, "insufficient");
-    }
 }

@@ -1,23 +1,11 @@
-import { Money } from "../../components/AmountPrivacy";
 import { useEffect, useState } from "react";
-import { StockOptions } from "./StockOptions";
-import type { Holding, Snapshot } from "../../types/user";
+import { Act, Menu, Money } from "../../components/ui";
 import { formatMoney, formatSigned } from "../../lib/format";
+import type { Holding, Snapshot } from "../../types/user";
 import { HoldingTrades } from "./HoldingTrades";
+import { StockOptions } from "./StockOptions";
 import { isClosedHolding } from "./holdingMetrics";
-import { Menu } from "../../components/Menu";
-
-export function HoldingDetail({
-  snapshot,
-  holding,
-  busy,
-  editingTrade,
-  onEditingTradeChange,
-  onEdit,
-  onDelete,
-  onUpdate,
-  flash,
-}: {
+export function HoldingDetail(p: {
   snapshot: Snapshot;
   holding: Holding;
   busy: boolean;
@@ -28,144 +16,116 @@ export function HoldingDetail({
   onUpdate: (snapshot: Snapshot) => void;
   flash: (message: string) => void;
 }) {
-  const [stockEditing, setStockEditing] = useState(false);
-  const [optionEditing, setOptionEditing] = useState(false);
-  const [declaringSplit, setDeclaringSplit] = useState(false);
-  const [addingOption, setAddingOption] = useState(false);
+  const { snapshot, holding: h, busy, editingTrade } = p;
+  const [stockEdit, setStockEdit] = useState(false),
+    [optEdit, setOptEdit] = useState(false),
+    [declaringSplit, setDeclaringSplit] = useState(false),
+    [addingOption, setAddingOption] = useState(false);
   useEffect(() => {
-    onEditingTradeChange(stockEditing || optionEditing);
-    return () => onEditingTradeChange(false);
-  }, [stockEditing, optionEditing, onEditingTradeChange]);
-  const tradeSummary = snapshot.holdingTradeSummaries?.[holding.id];
-  const usable = snapshot.accounting?.holdings[holding.id]?.usable !== false;
-  const pendingTrade = editingTrade ? "请先保存或取消当前交易" : undefined;
-  const trades = (snapshot.holdingTrades ?? []).filter(
-    (t) => t.holdingId === holding.id,
-  );
-  const isOption = Boolean(snapshot.optionContracts?.[holding.id]);
-  const canDeclareSplit =
-    !isOption &&
-    trades.length > 0 &&
-    !snapshot.clearedTradeHoldings?.includes(holding.id);
-  const hasOptions = Object.values(snapshot.optionContracts ?? {}).some(
-    (contract) => contract.underlyingId === holding.id,
-  );
-  const moreItems = [
-    ...(canDeclareSplit
-      ? [
-          {
-            label: "登记拆合股",
-            action: () => setDeclaringSplit(true),
-          },
-        ]
-      : []),
-    ...(holding.assetClass === "股票" && !hasOptions
-      ? [
-          {
-            label: "添加期权合约",
-            action: () => setAddingOption(true),
-          },
-        ]
-      : []),
-    {
-      label: "删除持仓",
-      action: onDelete,
-      danger: true,
-    },
+    p.onEditingTradeChange(stockEdit || optEdit);
+    return () => p.onEditingTradeChange(false);
+  }, [stockEdit, optEdit, p.onEditingTradeChange]);
+  const summary = snapshot.holdingTradeSummaries?.[h.id],
+    usable = snapshot.accounting?.holdings[h.id]?.usable !== false,
+    trades = (snapshot.holdingTrades ?? []).filter((t) => t.holdingId === h.id),
+    canSplit =
+      !snapshot.optionContracts?.[h.id] &&
+      trades.length > 0 &&
+      !snapshot.clearedTradeHoldings?.includes(h.id),
+    hasOpts = Object.values(snapshot.optionContracts ?? {}).some(
+      (c) => c.underlyingId === h.id,
+    );
+  const stats: [string, string][] = [
+    [
+      "当前市值",
+      !usable
+        ? "—"
+        : formatMoney(h.exactValues?.marketValue ?? h.marketValue, h.currency),
+    ],
+    [
+      "持仓总成本",
+      usable && (h.costBasis > 0 || isClosedHolding(h, Boolean(summary)))
+        ? formatMoney(h.exactValues?.costBasis ?? h.costBasis, h.currency)
+        : "—",
+    ],
+    [
+      "已结算盈亏",
+      !usable
+        ? "—"
+        : summary
+          ? formatSigned(summary.settledProfit, (v) =>
+              formatMoney(v, h.currency),
+            )
+          : "未录入交易",
+    ],
   ];
   return (
     <>
       <dl className="detail-grid holding-detail-summary">
-        <div>
-          <dt>当前市值</dt>
-          <dd>
-            <Money className="num">
-              {!usable
-                ? "—"
-                : formatMoney(
-                    holding.exactValues?.marketValue ?? holding.marketValue,
-                    holding.currency,
-                  )}
-            </Money>
-          </dd>
-        </div>
-        <div>
-          <dt>持仓总成本</dt>
-          <dd>
-            <Money className="num">
-              {usable &&
-              (holding.costBasis > 0 ||
-                isClosedHolding(holding, Boolean(tradeSummary)))
-                ? formatMoney(
-                    holding.exactValues?.costBasis ?? holding.costBasis,
-                    holding.currency,
-                  )
-                : "—"}
-            </Money>
-          </dd>
-        </div>
-        <div>
-          <dt>已结算盈亏</dt>
-          <dd>
-            <Money className="num">
-              {!usable
-                ? "—"
-                : tradeSummary
-                  ? formatSigned(tradeSummary.settledProfit, (value) =>
-                      formatMoney(value, holding.currency),
-                    )
-                  : "未录入交易"}
-            </Money>
-          </dd>
-        </div>
+        {stats.map(([k, v]) => (
+          <div key={k}>
+            <dt>{k}</dt>
+            <dd>
+              <Money className="num">{v}</Money>
+            </dd>
+          </div>
+        ))}
       </dl>
-      {holding.assetClass === "股票" && (
+      {h.assetClass === "股票" && (
         <StockOptions
-          key={holding.id}
+          key={h.id}
           snapshot={snapshot}
-          stock={holding}
-          disabled={busy || stockEditing}
+          stock={h}
+          disabled={busy || stockEdit}
           openAdd={addingOption}
           onAddClosed={() => setAddingOption(false)}
-          onEditingChange={setOptionEditing}
-          onUpdate={onUpdate}
-          flash={flash}
+          onEditingChange={setOptEdit}
+          onUpdate={p.onUpdate}
+          flash={p.flash}
         />
       )}
-      {holding.assetClass !== "现金" && (
+      {h.assetClass !== "现金" && (
         <>
           <h3>交易明细</h3>
           <fieldset
-            disabled={busy || optionEditing}
+            disabled={busy || optEdit}
             className="holding-trades-controls"
           >
             <HoldingTrades
-              key={holding.id}
+              key={h.id}
               snapshot={snapshot}
-              holding={holding}
+              holding={h}
               hideSummary
               declaringSplit={declaringSplit}
               onDeclareSplitDone={() => setDeclaringSplit(false)}
-              onEditingChange={setStockEditing}
-              onUpdate={onUpdate}
-              flash={flash}
+              onEditingChange={setStockEdit}
+              onUpdate={p.onUpdate}
+              flash={p.flash}
             />
           </fieldset>
         </>
       )}
       <div className="detail-actions holding-detail-footer">
-        <button
-          className="primary"
-          disabled={busy || editingTrade}
-          title={pendingTrade}
-          onClick={onEdit}
+        <Act
+          c="primary"
+          d={busy || editingTrade}
+          title={editingTrade ? "请先保存或取消当前交易" : undefined}
+          on={p.onEdit}
         >
           编辑资产
-        </button>
+        </Act>
         <Menu
           label="更多持仓操作"
           disabled={busy || editingTrade}
-          items={moreItems}
+          items={[
+            ...(canSplit
+              ? [{ label: "登记拆合股", action: () => setDeclaringSplit(true) }]
+              : []),
+            ...(h.assetClass === "股票" && !hasOpts
+              ? [{ label: "添加期权合约", action: () => setAddingOption(true) }]
+              : []),
+            { label: "删除持仓", action: p.onDelete, danger: true },
+          ]}
         />
       </div>
     </>

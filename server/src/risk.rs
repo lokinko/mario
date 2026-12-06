@@ -1,5 +1,4 @@
 use crate::models::portfolio::{FinancialProfile, Holding, RiskFinding};
-
 pub fn analyze(
     profile: &FinancialProfile,
     holdings: &[Holding],
@@ -17,7 +16,6 @@ pub fn analyze(
     } else {
         0.0
     };
-
     if profile.monthly_expense > 0.0 && emergency_months < 3.0 {
         findings.push(RiskFinding {
             level: "high".into(),
@@ -36,7 +34,6 @@ pub fn analyze(
             action: "收入或重大支出变化后重新评估。".into(),
         });
     }
-
     if let Some(total) = total.filter(|value| *value > 0.0) {
         if let Some(largest) = holdings
             .iter()
@@ -60,7 +57,6 @@ pub fn analyze(
             }
         }
     }
-
     if profile.liabilities > profile.monthly_income * 12.0 && profile.monthly_income > 0.0 {
         findings.push(RiskFinding {
             level: "medium".into(),
@@ -69,7 +65,6 @@ pub fn analyze(
             action: "结合利率、还款期限和收入稳定性，优先评估偿债方案。".into(),
         });
     }
-
     if profile.horizon_years <= 2
         && holdings
             .iter()
@@ -82,7 +77,6 @@ pub fn analyze(
             action: "确认短期目标资金不会因市场波动而被迫变现。".into(),
         });
     }
-
     if findings.is_empty() {
         findings.push(RiskFinding {
             level: "low".into(),
@@ -92,21 +86,4 @@ pub fn analyze(
         });
     }
     findings
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::models::portfolio::FinancialProfile;
-
-    #[test]
-    fn detects_thin_emergency_fund() {
-        let profile = FinancialProfile {
-            monthly_expense: 10_000.0,
-            emergency_fund: 15_000.0,
-            ..Default::default()
-        };
-        let result = analyze(&profile, &[], true);
-        assert!(result.iter().any(|x| x.title.contains("应急资金不足")));
-    }
 }

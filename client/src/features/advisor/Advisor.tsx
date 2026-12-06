@@ -1,47 +1,28 @@
-import { Drawer } from "../../components/Drawer";
-import { Callout } from "../../components/Callout";
-import { Badge } from "../../components/Badge";
-import { DataStamp } from "../../components/DataStamp";
-import { GenerationSteps } from "./GenerationSteps";
-import { reportSources } from "./ReportSources";
-import { PageHeader } from "../../components/PageHeader";
-import { SERVER_DATA_UPDATED } from "../../lib/syncEvents";
+import * as Icons from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import {
-  ChevronRight,
-  Globe,
-  LoaderCircle,
-  Send,
-  SlidersHorizontal,
-  Square,
-} from "lucide-react";
-import {
-  getAnalysis,
-  getAnalysisHistory,
-  previewAnalysis,
-  runAnalysis,
-} from "../../api/analysis";
-import { getAnalysisSettings, saveAnalysisSettings } from "../../api/settings";
+import * as AnalysisApi from "../../api/analysis";
 import { dreamMemory, getMemory } from "../../api/memory";
-import { MemoryPanel } from "./MemoryPanel";
-import { ContextPreview } from "./ContextPreview";
-import type {
-  AnalysisRequest,
-  AnalysisSettings,
-  AnalysisPreview,
-  AnalysisResult,
-  AnalysisHistoryItem,
-  ContextSelection,
-  ModelConfig,
-  StoredAnalysis,
-} from "../../types/ai";
-import { ModelReport } from "./ModelReport";
-import { previousTurn } from "./previousTurn";
+import { getAnalysisSettings, saveAnalysisSettings } from "../../api/settings";
+import {
+  Act,
+  Badge,
+  Callout,
+  DataStamp,
+  Drawer,
+  PageHeader,
+} from "../../components/ui";
+import { SERVER_DATA_UPDATED } from "../../lib/syncEvents";
 import { useRequestGuard } from "../../lib/useRequestGuard";
-
-type Turn = { question: string; result: AnalysisResult | StoredAnalysis };
-
-const defaultAnalysisSettings: AnalysisSettings = {
+import type * as AiTypes from "../../types/ai";
+import { ContextPreview } from "./ContextPreview";
+import { MemoryPanel } from "./MemoryPanel";
+import { ModelReport } from "./ModelReport";
+import { reportSources } from "./ReportSources";
+type Turn = {
+  question: string;
+  result: AiTypes.AnalysisResult | AiTypes.StoredAnalysis;
+};
+const DEFAULT_SETTINGS: AiTypes.AnalysisSettings = {
   workflow: "council",
   webSearch: false,
   contextSelection: {
@@ -51,31 +32,116 @@ const defaultAnalysisSettings: AnalysisSettings = {
     includeMemory: true,
   },
 };
-
-const contextToggleItems: {
-  key: keyof ContextSelection;
-  label: string;
-}[] = [
-  { key: "includeProfile", label: "财务档案" },
-  { key: "includeHoldings", label: "当前持仓" },
-  { key: "includeEvidence", label: "研究资料" },
-  { key: "includeMemory", label: "长期记忆" },
+const CONTEXT_ITEMS: { key: keyof AiTypes.ContextSelection; label: string }[] =
+  [
+    { key: "includeProfile", label: "财务档案" },
+    { key: "includeHoldings", label: "当前持仓" },
+    { key: "includeEvidence", label: "研究资料" },
+    { key: "includeMemory", label: "长期记忆" },
+  ];
+const STARTERS = [
+  "结合我当前持仓和现金，分析组合最主要的风险集中点。",
+  "帮我复盘最近一笔交易，检查当时的判断依据和潜在盲点。",
+  "结合我的研究资料，帮我梳理当前最值得优先跟踪的公司。",
 ];
-
-function buildRequest(
-  settings: AnalysisSettings,
-  model: ModelConfig,
-  question: string,
-  turns: readonly Turn[],
-): AnalysisRequest {
+const clip = (t: string, n: number) => [...t].slice(0, n).join("");
+function previousTurn(
+  turns: readonly Turn[] = [],
+): AiTypes.PreviousTurn | undefined {
+  const turn = turns.at(-1);
+  if (!turn) return undefined;
+  const frozen = turns[0].result.workflowTrace?.personalContext?.previousTurn,
+    q = turn.question.trim(),
+    prior = clip(q, 200);
+  const earlier = [
+    ...(frozen?.earlierQuestions ?? []),
+    ...(frozen ? [frozen.question] : []),
+    ...turns.slice(0, -1).map((x) => x.question),
+  ]
+    .map((x) => clip(x.trim(), 300))
+    .filter((x) => x && x !== clip(q, 300) && x !== prior);
+  const first = earlier[0],
+    earlierQuestions = first
+      ? [
+          first,
+          ...earlier
+            .filter((x, i) => x !== first && earlier.lastIndexOf(x) === i)
+            .slice(-4),
+        ]
+      : [];
+  const report = turn.result.workflowTrace?.structuredReport,
+    pending = report ? clip(report.question?.trim() ?? "", 200) : "";
   return {
-    ...settings,
-    webSearch: settings.webSearch && model.provider !== "openai-chat",
-    question,
-    previousTurn: previousTurn(turns),
+    question: prior,
+    answer: clip(report ? report.answer : turn.result.answer, 300),
+    suggestions: (report ? report.suggestions.map((s) => s.action) : [])
+      .slice(0, 3)
+      .map((a) => clip(a, 100)),
+    ...(earlierQuestions.length ? { earlierQuestions } : {}),
+    ...(pending ? { pendingQuestion: pending } : {}),
   };
 }
-
+const FAST_STEPS: [string, RegExp][] = [
+  ["准备资料", /准备|读取|资料|整理/],
+  ["场景路由", /识别|路由|精简|检索|搜索|查找/],
+  ["直接作答", /作答/],
+  ["完成", /完成/],
+];
+const MOD_STEPS: [string, RegExp][] = [
+  ["准备资料", /准备|读取|资料|整理/],
+  ["研究", /研究|检索|搜索|查找|识别|路由/],
+  ["分模块讨论", /模块/],
+  ["策略汇总", /汇总|策略总监|裁决/],
+  ["完成", /完成/],
+];
+function GenerationSteps({ stage }: { stage: string }) {
+  const steps = /精简|直接作答/.test(stage) ? FAST_STEPS : MOD_STEPS,
+    current = steps.reduce((acc, [, re], i) => (re.test(stage) ? i : acc), -1);
+  return (
+    <div role="status">
+      <ol className="generation-steps" aria-label="生成进度">
+        {steps.map(([label], i) => (
+          <li key={label} aria-current={current === i ? "step" : undefined}>
+            {i + 1} · {label}
+          </li>
+        ))}
+      </ol>
+      <small>{stage}</small>
+    </div>
+  );
+}
+const buildReq = (
+  s: AiTypes.AnalysisSettings,
+  m: AiTypes.ModelConfig,
+  q: string,
+  turns: readonly Turn[],
+): AiTypes.AnalysisRequest => ({
+  ...s,
+  webSearch: s.webSearch && m.provider !== "openai-chat",
+  question: q,
+  previousTurn: previousTurn(turns),
+});
+const ageGroup = (iso: string) => {
+  const now = new Date(),
+    d = new Date(iso),
+    start = new Date(now.getFullYear(), now.getMonth(), now.getDate()),
+    week = new Date(start);
+  week.setDate(week.getDate() - ((week.getDay() + 6) % 7));
+  return d >= start ? "今天" : d >= week ? "本周" : "更早";
+};
+const relTime = (iso: string) => {
+  const m = Math.max(
+    0,
+    Math.floor((Date.now() - new Date(iso).getTime()) / 60000),
+  );
+  return m < 1
+    ? "刚刚"
+    : m < 60
+      ? `${m} 分钟前`
+      : m < 1440
+        ? `${Math.floor(m / 60)} 小时前`
+        : `${Math.floor(m / 1440)} 天前`;
+};
 export function Advisor({
   model,
   active = true,
@@ -83,88 +149,78 @@ export function Advisor({
   pendingQuestion,
   onQuestionAccepted,
 }: {
-  model: ModelConfig;
+  model: AiTypes.ModelConfig;
   active?: boolean;
   onOpenSettings: () => void;
-  pendingQuestion?: {
-    id: number;
-    question: string;
-  };
+  pendingQuestion?: { id: number; question: string };
   onQuestionAccepted?: (id: number) => void;
 }) {
-  const historyRequest = useRequestGuard();
-  const analysisRequest = useRequestGuard();
-  const [question, setQuestion] = useState("");
-  const latestAnswerRef = useRef<HTMLElement>(null);
-  const inputRef = useRef<HTMLTextAreaElement>(null);
-  const sendingRef = useRef(false);
-  const streamRef = useRef<AbortController | null>(null);
-  const [draft, setDraft] = useState<{
-    question: string;
-    kind?: string;
-    answer: string;
-  } | null>(null);
-  const dreamRef = useRef<Promise<void> | null>(null);
-  const [dreaming, setDreaming] = useState(false);
-  const [dreamError, setDreamError] = useState("");
-  const [memoryOpen, setMemoryOpen] = useState(false);
-  const [stage, setStage] = useState("");
-  const [turns, setTurns] = useState<Turn[]>([]);
-  const [running, setRunning] = useState(false);
-  const [stopped, setStopped] = useState(false);
-  const [error, setError] = useState("");
-  const [history, setHistory] = useState<AnalysisHistoryItem[]>([]);
-  const [historyBusy, setHistoryBusy] = useState("");
-  const [historyError, setHistoryError] = useState("");
-  const [queuedQuestion, setQueuedQuestion] = useState<string | null>(null);
-  const handledQuestionId = useRef<number | null>(null);
-  const [analysisSettings, setAnalysisSettings] = useState<AnalysisSettings>(
-    defaultAnalysisSettings,
-  );
-  const [settingsSaving, setSettingsSaving] = useState(false);
-
-  const webSearchSupported = model.provider !== "openai-chat";
-
+  const historyReq = useRequestGuard(),
+    analysisReq = useRequestGuard(),
+    previewReq = useRequestGuard(),
+    [question, setQuestion] = useState(""),
+    latestRef = useRef<HTMLElement>(null),
+    inputRef = useRef<HTMLTextAreaElement>(null),
+    sendingRef = useRef(false),
+    streamRef = useRef<AbortController | null>(null),
+    dreamRef = useRef<Promise<void> | null>(null),
+    handledId = useRef<number | null>(null),
+    [draft, setDraft] = useState<{
+      question: string;
+      kind?: string;
+      answer: string;
+    } | null>(null),
+    [dreaming, setDreaming] = useState(false),
+    [dreamError, setDreamError] = useState(""),
+    [memoryOpen, setMemoryOpen] = useState(false),
+    [stage, setStage] = useState(""),
+    [turns, setTurns] = useState<Turn[]>([]),
+    [running, setRunning] = useState(false),
+    [stopped, setStopped] = useState(false),
+    [error, setError] = useState(""),
+    [history, setHistory] = useState<AiTypes.AnalysisHistoryItem[]>([]),
+    [historyBusy, setHistoryBusy] = useState(""),
+    [historyError, setHistoryError] = useState(""),
+    [historyOpen, setHistoryOpen] = useState(false),
+    [queued, setQueued] = useState<string | null>(null),
+    [settings, setSettings] =
+      useState<AiTypes.AnalysisSettings>(DEFAULT_SETTINGS),
+    [settingsSaving, setSettingsSaving] = useState(false),
+    [previewOpen, setPreviewOpen] = useState(false),
+    [preview, setPreview] = useState<AiTypes.AnalysisPreview>(),
+    [previewError, setPreviewError] = useState(""),
+    [previewBusy, setPreviewBusy] = useState(false),
+    [previewPrevCount, setPreviewPrevCount] = useState(0),
+    webSearchOk = model.provider !== "openai-chat";
   useEffect(() => () => streamRef.current?.abort(), []);
-
   useEffect(() => {
     let mounted = true;
-    const refreshSettings = () => {
+    const sync = () => {
       void getAnalysisSettings()
-        .then((next) => {
-          if (mounted) setAnalysisSettings(next);
-        })
-        .catch(() => {
-          // Keep defaults if settings fetch fails before sending.
-        });
+        .then((s) => mounted && setSettings(s))
+        .catch(() => {});
+      void AnalysisApi.getAnalysisHistory()
+        .then((items) => mounted && (setHistory(items), setHistoryError("")))
+        .catch((e) => mounted && setHistoryError(String(e)));
     };
-    refreshSettings();
-    window.addEventListener(SERVER_DATA_UPDATED, refreshSettings);
-    return () => {
-      mounted = false;
-      window.removeEventListener(SERVER_DATA_UPDATED, refreshSettings);
-    };
+    sync();
+    window.addEventListener(SERVER_DATA_UPDATED, sync);
+    return () => (
+      (mounted = false),
+      window.removeEventListener(SERVER_DATA_UPDATED, sync)
+    );
   }, []);
-
-  // One consolidation at a time; it changes the data revision, so a new
-  // analysis waits for it rather than racing it.
   const dream = () => {
     if (dreamRef.current) return dreamRef.current;
     setDreaming(true);
     setDreamError("");
-    const run = dreamMemory()
+    return (dreamRef.current = dreamMemory()
       .then(() => undefined)
-      .catch((nextError) => setDreamError(String(nextError)))
-      .finally(() => {
-        dreamRef.current = null;
-        setDreaming(false);
-      });
-    dreamRef.current = run;
-    return run;
+      .catch((e) => setDreamError(String(e)))
+      .finally(() => ((dreamRef.current = null), setDreaming(false))));
   };
-
-  const loadExplicitQuestion = (text: string) => {
-    historyRequest.invalidate();
+  const loadQuestion = (text: string) => {
+    historyReq.invalidate();
     setHistoryBusy("");
     setHistoryError("");
     setQuestion(text);
@@ -172,55 +228,30 @@ export function Advisor({
     setDraft(null);
     setStopped(false);
     setError("");
-    setQueuedQuestion(null);
+    setQueued(null);
   };
-
   useEffect(() => {
-    if (
-      !active ||
-      !pendingQuestion ||
-      handledQuestionId.current === pendingQuestion.id
-    )
+    if (!active || !pendingQuestion || handledId.current === pendingQuestion.id)
       return;
-    handledQuestionId.current = pendingQuestion.id;
-    if (running) {
-      setQueuedQuestion(pendingQuestion.question);
-      onQuestionAccepted?.(pendingQuestion.id);
-      return;
-    }
-    loadExplicitQuestion(pendingQuestion.question);
+    handledId.current = pendingQuestion.id;
+    if (running) setQueued(pendingQuestion.question);
+    else loadQuestion(pendingQuestion.question);
     onQuestionAccepted?.(pendingQuestion.id);
-  }, [active, running, pendingQuestion, onQuestionAccepted, historyRequest]);
-
-  useEffect(() => {
-    let mounted = true;
-    const refreshHistory = () =>
-      getAnalysisHistory()
-        .then((items) => {
-          if (mounted) {
-            setHistory(items);
-            setHistoryError("");
-          }
-        })
-        .catch((nextError) => {
-          if (mounted) setHistoryError(String(nextError));
-        });
-    void refreshHistory();
-    window.addEventListener(SERVER_DATA_UPDATED, refreshHistory);
-    return () => {
-      mounted = false;
-      window.removeEventListener(SERVER_DATA_UPDATED, refreshHistory);
-    };
-  }, []);
-
+  }, [active, running, pendingQuestion, onQuestionAccepted, historyReq]);
   useEffect(() => {
     if (active && (turns.length || draft))
-      latestAnswerRef.current?.scrollIntoView?.({
+      latestRef.current?.scrollIntoView?.({
         behavior: "smooth",
         block: "start",
       });
   }, [turns.length, Boolean(draft), active]);
-
+  useEffect(() => {
+    const el = inputRef.current;
+    if (el) {
+      el.style.height = "auto";
+      el.style.height = `${Math.min(192, Math.max(72, el.scrollHeight))}px`;
+    }
+  }, [question]);
   const send = async () => {
     if (
       !question.trim() ||
@@ -230,238 +261,129 @@ export function Advisor({
     )
       return;
     sendingRef.current = true;
-    const isCurrent = analysisRequest.begin();
-    const message = question.trim();
+    const ok = analysisReq.begin(),
+      message = question.trim(),
+      controller = new AbortController();
     setRunning(true);
     setStopped(false);
     setError("");
     setDraft({ question: message, answer: "" });
-    const controller = new AbortController();
     streamRef.current = controller;
     try {
       if (dreamRef.current) {
         setStage("正在整理长期记忆…");
         await dreamRef.current;
-        if (!isCurrent()) return;
+        if (!ok()) return;
       }
       setStage("正在准备资料…");
-      // Read the account's saved defaults for every turn, including after a
-      // settings change on this device or another device.
-      const settings = await getAnalysisSettings();
-      if (!isCurrent()) return;
-      setAnalysisSettings(settings);
-      const request = buildRequest(settings, model, message, turns);
-      // Keep the server's immutable context check without an extra UI step.
-      const preview = await previewAnalysis(request);
-      if (!isCurrent()) return;
-      const result = await runAnalysis(
-        {
-          ...request,
-          previewRevision: preview.contextRevision,
-        },
-        (update) => {
-          if (!isCurrent()) return;
-          if (update.type === "draft")
-            setDraft({
-              question: message,
-              kind: update.proposal,
-              answer: update.answer,
-            });
-          else setStage(update.message);
+      const fresh = await getAnalysisSettings();
+      if (!ok()) return;
+      setSettings(fresh);
+      const req = buildReq(fresh, model, message, turns),
+        pv = await AnalysisApi.previewAnalysis(req);
+      if (!ok()) return;
+      const result = await AnalysisApi.runAnalysis(
+        { ...req, previewRevision: pv.contextRevision },
+        (u) => {
+          if (!ok()) return;
+          if (u.type === "draft")
+            setDraft({ question: message, kind: u.proposal, answer: u.answer });
+          else setStage(u.message);
         },
         controller.signal,
       );
-      if (!isCurrent()) return;
-      setTurns((current) => [...current, { question: message, result }]);
+      if (!ok()) return;
+      setTurns((c) => [...c, { question: message, result }]);
       setQuestion("");
       setDraft(null);
-      void getAnalysisHistory()
-        .then((items) => {
-          if (isCurrent()) {
-            setHistory(items);
-            setHistoryError("");
-          }
-        })
-        .catch((nextError) => {
-          if (isCurrent()) setHistoryError(String(nextError));
-        });
+      void AnalysisApi.getAnalysisHistory()
+        .then((items) => ok() && (setHistory(items), setHistoryError("")))
+        .catch((e) => ok() && setHistoryError(String(e)));
       void getMemory()
-        .then((overview) => {
-          if (overview.dreamDue) void dream();
-        })
-        .catch((nextError) => setDreamError(String(nextError)));
-    } catch (nextError) {
-      if (isCurrent()) setError(String(nextError));
+        .then((m) => m.dreamDue && void dream())
+        .catch((e) => setDreamError(String(e)));
+    } catch (e) {
+      if (ok()) setError(String(e));
     } finally {
-      // A stopped request may settle after another send has already started.
       if (streamRef.current === controller) {
         sendingRef.current = false;
         streamRef.current = null;
-        if (isCurrent()) setRunning(false);
+        if (ok()) setRunning(false);
       }
     }
   };
-
   const stop = () => {
-    const controller = streamRef.current;
-    if (!controller) return;
-    analysisRequest.invalidate();
+    const c = streamRef.current;
+    if (!c) return;
+    analysisReq.invalidate();
     streamRef.current = null;
     sendingRef.current = false;
-    controller.abort();
+    c.abort();
     setRunning(false);
     setStopped(true);
     setError("");
   };
-
-  const openStoredAnalysis = async (id: string) => {
-    if (sendingRef.current) return false;
-    const isCurrent = historyRequest.begin();
+  const openHistory = async (id: string) => {
+    if (sendingRef.current) return;
+    const ok = historyReq.begin();
     setHistoryBusy(id);
     setHistoryError("");
     try {
-      const item = await getAnalysis(id);
-      if (!isCurrent()) return false;
+      const item = await AnalysisApi.getAnalysis(id);
+      if (!ok()) return;
       setTurns([{ question: item.question, result: item }]);
       setDraft(null);
       setStopped(false);
       setError("");
-    } catch (nextError) {
-      if (isCurrent()) setHistoryError(String(nextError));
-      return false;
+    } catch (e) {
+      if (ok()) setHistoryError(String(e));
     } finally {
-      if (isCurrent()) setHistoryBusy("");
+      if (ok()) setHistoryBusy("");
     }
-    return isCurrent();
   };
-
-  const newConversation = () => {
-    if (sendingRef.current) return;
-    historyRequest.invalidate();
-    setHistoryBusy("");
-    setTurns([]);
-    setDraft(null);
-    setStopped(false);
-    setQuestion("");
-    setError("");
-    inputRef.current?.focus();
-  };
-
-  const [previewOpen, setPreviewOpen] = useState(false);
-  const [preview, setPreview] = useState<AnalysisPreview>();
-  const [previewError, setPreviewError] = useState("");
-  const [previewBusy, setPreviewBusy] = useState(false);
-  const [previewQuestionCount, setPreviewQuestionCount] = useState(0);
-  const previewRequest = useRequestGuard();
-
-  const loadPreviewFor = async (settings: AnalysisSettings) => {
-    const current = previewRequest.begin();
+  const loadPreviewFor = async (s: AiTypes.AnalysisSettings) => {
+    const ok = previewReq.begin();
     setPreviewBusy(true);
     setPreviewError("");
     try {
-      const request = buildRequest(
-        settings,
+      const req = buildReq(
+        s,
         model,
         question.trim() || "查看将使用的资料",
         turns,
       );
-      setPreviewQuestionCount(
-        request.previousTurn
-          ? 1 + (request.previousTurn.earlierQuestions?.length ?? 0)
+      setPreviewPrevCount(
+        req.previousTurn
+          ? 1 + (req.previousTurn.earlierQuestions?.length ?? 0)
           : 0,
       );
-      const next = await previewAnalysis(request);
-      if (current()) setPreview(next);
-    } catch (nextError) {
-      if (current()) setPreviewError(String(nextError));
+      const next = await AnalysisApi.previewAnalysis(req);
+      if (ok()) setPreview(next);
+    } catch (e) {
+      if (ok()) setPreviewError(String(e));
     } finally {
-      if (current()) setPreviewBusy(false);
+      if (ok()) setPreviewBusy(false);
     }
   };
-
-  const inspectContext = async () => {
-    setPreviewOpen(true);
-    setPreview(undefined);
-    const current = previewRequest.begin();
-    setPreviewBusy(true);
-    setPreviewError("");
-    try {
-      const settings = await getAnalysisSettings();
-      if (!current()) return;
-      setAnalysisSettings(settings);
-      await loadPreviewFor(settings);
-    } catch (nextError) {
-      if (current()) {
-        setPreviewError(String(nextError));
-        setPreviewBusy(false);
-      }
-    }
-  };
-
-  const updateAnalysisSettings = async (optimistic: AnalysisSettings) => {
+  const updateSettings = async (optimistic: AiTypes.AnalysisSettings) => {
     if (settingsSaving || running) return;
-    const previous = analysisSettings;
-    setAnalysisSettings(optimistic);
+    const prev = settings;
+    setSettings(optimistic);
     setSettingsSaving(true);
     setPreviewError("");
     try {
       const saved = await saveAnalysisSettings(optimistic);
-      setAnalysisSettings(saved);
-      if (previewOpen) {
-        await loadPreviewFor(saved);
-      }
-    } catch (nextError) {
-      setAnalysisSettings(previous);
-      if (previewOpen) setPreviewError(String(nextError));
-      else setError(String(nextError));
+      setSettings(saved);
+      if (previewOpen) await loadPreviewFor(saved);
+    } catch (e) {
+      setSettings(prev);
+      (previewOpen ? setPreviewError : setError)(String(e));
     } finally {
       setSettingsSaving(false);
     }
   };
-
-  const toggleWebSearch = (value: boolean) =>
-    updateAnalysisSettings({ ...analysisSettings, webSearch: value });
-
-  const toggleContextItem = (key: keyof ContextSelection, value: boolean) =>
-    updateAnalysisSettings({
-      ...analysisSettings,
-      contextSelection: {
-        ...analysisSettings.contextSelection,
-        [key]: value,
-      },
-    });
-
-  useEffect(() => {
-    const input = inputRef.current;
-    if (input) {
-      input.style.height = "auto";
-      input.style.height = `${Math.min(192, Math.max(72, input.scrollHeight))}px`;
-    }
-  }, [question]);
-  const ageGroup = (date: string) => {
-    const now = new Date(),
-      day = new Date(date);
-    const start = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-    const week = new Date(start);
-    week.setDate(week.getDate() - ((week.getDay() + 6) % 7));
-    return day >= start ? "今天" : day >= week ? "本周" : "更早";
-  };
-  const relativeTime = (date: string) => {
-    const minutes = Math.max(
-      0,
-      Math.floor((Date.now() - new Date(date).getTime()) / 60000),
-    );
-    return minutes < 1
-      ? "刚刚"
-      : minutes < 60
-        ? `${minutes} 分钟前`
-        : minutes < 1440
-          ? `${Math.floor(minutes / 60)} 小时前`
-          : `${Math.floor(minutes / 1440)} 天前`;
-  };
-  const [historyOpen, setHistoryOpen] = useState(false);
-  const includedCount = contextToggleItems.filter(
-    (item) => analysisSettings.contextSelection[item.key],
+  const includedCount = CONTEXT_ITEMS.filter(
+    (i) => settings.contextSelection[i.key],
   ).length;
   return (
     <div className="page conversation-page">
@@ -469,137 +391,120 @@ export function Advisor({
         title="问答"
         action={
           <>
-            <button
-              className="secondary history-toggle"
+            <Act
+              c="secondary history-toggle"
               aria-expanded={historyOpen}
-              onClick={() => setHistoryOpen((v) => !v)}
+              on={() => setHistoryOpen((v) => !v)}
             >
               {historyOpen ? "收起历史" : "历史对话"}
-            </button>
-            <button className="secondary" onClick={() => setMemoryOpen(true)}>
-              {dreaming && <LoaderCircle size={14} className="spin" />}
+            </Act>
+            <Act c="secondary" on={() => setMemoryOpen(true)}>
+              {dreaming && <Icons.LoaderCircle size={14} className="spin" />}
               长期记忆
-            </button>
-            <button
-              className="secondary"
-              onClick={newConversation}
-              disabled={running}
+            </Act>
+            <Act
+              c="secondary"
+              d={running}
+              on={() =>
+                !sendingRef.current &&
+                (loadQuestion(""), inputRef.current?.focus())
+              }
             >
               新对话
-            </button>
+            </Act>
           </>
         }
       />
       <div className="chat-workspace">
         <section
-          className={"chat-history" + (historyOpen ? " is-open" : "")}
+          className={`chat-history${historyOpen ? " is-open" : ""}`}
           aria-label="历史对话"
         >
           <h2>历史对话</h2>
-          {history.length === 0 && !historyError && (
+          {!history.length && !historyError && (
             <p className="empty">暂无历史对话</p>
           )}
           <div className="chat-history-list">
-            {history.map((item, index) => (
+            {history.map((item, i) => (
               <div key={item.id} className="chat-history-item">
-                {(index === 0 ||
-                  ageGroup(history[index - 1].createdAt) !==
+                {(i === 0 ||
+                  ageGroup(history[i - 1].createdAt) !==
                     ageGroup(item.createdAt)) && (
                   <h3>{ageGroup(item.createdAt)}</h3>
                 )}
-                {
-                  <button
-                    key={item.id}
-                    className={
-                      turns.some((turn) => turn.result.id === item.id)
-                        ? "active"
-                        : ""
-                    }
-                    onClick={() => {
-                      setHistoryOpen(false);
-                      void openStoredAnalysis(item.id);
-                    }}
-                    disabled={running || Boolean(historyBusy)}
+                <Act
+                  c={turns.some((t) => t.result.id === item.id) ? "active" : ""}
+                  d={running || Boolean(historyBusy)}
+                  on={() => (setHistoryOpen(false), void openHistory(item.id))}
+                >
+                  <strong>{item.question}</strong>
+                  <time
+                    dateTime={item.createdAt}
+                    title={new Date(item.createdAt).toLocaleString("zh-CN")}
                   >
-                    <strong>{item.question}</strong>
-                    <time
-                      dateTime={item.createdAt}
-                      title={new Date(item.createdAt).toLocaleString("zh-CN")}
-                    >
-                      {relativeTime(item.createdAt)}
-                    </time>
-                    {historyBusy === item.id ? (
-                      <LoaderCircle size={14} className="spin" />
-                    ) : (
-                      <ChevronRight size={14} />
-                    )}
-                  </button>
-                }
+                    {relTime(item.createdAt)}
+                  </time>
+                  {historyBusy === item.id ? (
+                    <Icons.LoaderCircle size={14} className="spin" />
+                  ) : (
+                    <Icons.ChevronRight size={14} />
+                  )}
+                </Act>
               </div>
             ))}
           </div>
         </section>
         <div className="chat-main">
-          {turns.length === 0 && !draft && !running && (
+          {!turns.length && !draft && !running && (
             <section className="conversation-welcome" aria-label="开始问答">
               <div className="conversation-starters">
-                {[
-                  "结合我当前持仓和现金，分析组合最主要的风险集中点。",
-                  "帮我复盘最近一笔交易，检查当时的判断依据和潜在盲点。",
-                  "结合我的研究资料，帮我梳理当前最值得优先跟踪的公司。",
-                ].map((prompt) => (
-                  <button
-                    key={prompt}
-                    aria-label={prompt}
-                    type="button"
-                    disabled={Boolean(historyBusy)}
-                    onClick={() => {
-                      setQuestion(prompt);
-                      inputRef.current?.focus();
-                    }}
+                {STARTERS.map((p) => (
+                  <Act
+                    key={p}
+                    label={p}
+                    d={Boolean(historyBusy)}
+                    on={() => (setQuestion(p), inputRef.current?.focus())}
                   >
-                    {prompt}
-                  </button>
+                    {p}
+                  </Act>
                 ))}
               </div>
             </section>
           )}
           <div className="conversation-turns" aria-label="当前对话">
-            {turns.map((turn, index) => (
-              <article
-                className="conversation-turn"
-                key={turn.result.id}
-                ref={index === turns.length - 1 ? latestAnswerRef : undefined}
-              >
-                <div className="user-question">
-                  <span>你</span>
-                  <p>{turn.question}</p>
-                </div>
-                <div className="assistant-answer">
-                  <div className="answer-author">
-                    mario ·{" "}
-                    <DataStamp
-                      date={new Date(turn.result.createdAt).toLocaleString(
-                        "zh-CN",
-                      )}
-                    />
-                    {(() => {
-                      const count = reportSources(turn.result.workflowTrace)
-                        .sources.length;
-                      return count > 0 ? (
-                        <span> · 引用 {count} 条来源</span>
-                      ) : null;
-                    })()}
+            {turns.map((turn, i) => {
+              const srcCount = reportSources(turn.result.workflowTrace).sources
+                .length;
+              return (
+                <article
+                  className="conversation-turn"
+                  key={turn.result.id}
+                  ref={i === turns.length - 1 ? latestRef : undefined}
+                >
+                  <div className="user-question">
+                    <span>你</span>
+                    <p>{turn.question}</p>
                   </div>
-                  <ModelReport
-                    answer={turn.result.answer}
-                    trace={turn.result.workflowTrace}
-                  />
-                </div>
-              </article>
-            ))}
+                  <div className="assistant-answer">
+                    <div className="answer-author">
+                      mario ·{" "}
+                      <DataStamp
+                        date={new Date(turn.result.createdAt).toLocaleString(
+                          "zh-CN",
+                        )}
+                      />
+                      {srcCount > 0 && <span> · 引用 {srcCount} 条来源</span>}
+                    </div>
+                    <ModelReport
+                      answer={turn.result.answer}
+                      trace={turn.result.workflowTrace}
+                    />
+                  </div>
+                </article>
+              );
+            })}
             {draft && (
-              <article className="conversation-turn" ref={latestAnswerRef}>
+              <article className="conversation-turn" ref={latestRef}>
                 <div className="user-question">
                   <span>你</span>
                   <p>{draft.question}</p>
@@ -648,30 +553,26 @@ export function Advisor({
             <Callout
               tone="info"
               action={
-                <button className="text-button" onClick={onOpenSettings}>
+                <Act c="text-button" on={onOpenSettings}>
                   前往设置
-                </button>
+                </Act>
               }
             >
               连接模型后即可开始问答。
             </Callout>
           )}
-          {queuedQuestion && (
+          {queued && (
             <Callout
               tone="info"
-              onClose={() => setQueuedQuestion(null)}
+              onClose={() => setQueued(null)}
               action={
-                <button
-                  type="button"
-                  className="text-button"
-                  disabled={running}
-                  onClick={() => {
-                    loadExplicitQuestion(queuedQuestion);
-                    inputRef.current?.focus();
-                  }}
+                <Act
+                  c="text-button"
+                  d={running}
+                  on={() => (loadQuestion(queued), inputRef.current?.focus())}
                 >
                   {running ? "等待当前生成完成…" : "载入新问题"}
-                </button>
+                </Act>
               }
             >
               已暂存来自其他页面的研究问题。
@@ -681,10 +582,7 @@ export function Advisor({
           {historyError && <Callout tone="danger">{historyError}</Callout>}
           <form
             className="panel conversation-composer"
-            onSubmit={(event) => {
-              event.preventDefault();
-              void send();
-            }}
+            onSubmit={(e) => (e.preventDefault(), void send())}
           >
             <label className="question-box">
               <span className="sr-only">输入问题</span>
@@ -693,55 +591,65 @@ export function Advisor({
                 ref={inputRef}
                 value={question}
                 placeholder={turns.length ? "继续追问…" : "输入你的问题…"}
-                onChange={(event) => setQuestion(event.target.value)}
-                onKeyDown={(event) => {
-                  if (
-                    event.key === "Enter" &&
-                    (event.metaKey || event.ctrlKey) &&
-                    !event.nativeEvent.isComposing
-                  ) {
-                    event.preventDefault();
-                    void send();
-                  }
-                }}
+                onChange={(e) => setQuestion(e.target.value)}
+                onKeyDown={(e) =>
+                  e.key === "Enter" &&
+                  (e.metaKey || e.ctrlKey) &&
+                  !e.nativeEvent.isComposing &&
+                  (e.preventDefault(), void send())
+                }
               />
             </label>
             <div className="composer-footer">
               <div className="composer-controls" data-presentation="true">
-                <button
-                  type="button"
+                <Act
                   role="switch"
-                  aria-checked={
-                    webSearchSupported && analysisSettings.webSearch
-                  }
-                  className={`composer-chip ${webSearchSupported && analysisSettings.webSearch ? "active" : ""}`}
-                  disabled={
-                    !webSearchSupported ||
+                  aria-checked={webSearchOk && settings.webSearch}
+                  c={`composer-chip ${webSearchOk && settings.webSearch ? "active" : ""}`}
+                  d={
+                    !webSearchOk ||
                     running ||
                     Boolean(historyBusy) ||
                     settingsSaving
                   }
                   title={
-                    webSearchSupported
+                    webSearchOk
                       ? "允许模型联网核查最新公开信息"
                       : "当前模型接口不支持联网搜索"
                   }
-                  onClick={() =>
-                    void toggleWebSearch(!analysisSettings.webSearch)
+                  on={() =>
+                    void updateSettings({
+                      ...settings,
+                      webSearch: !settings.webSearch,
+                    })
                   }
                 >
-                  <Globe size={14} aria-hidden="true" />
+                  <Icons.Globe size={14} aria-hidden="true" />
                   联网搜索
-                </button>
-                <button
-                  type="button"
-                  className="composer-chip"
-                  disabled={running || Boolean(historyBusy)}
-                  onClick={() => void inspectContext()}
+                </Act>
+                <Act
+                  c="composer-chip"
+                  d={running || Boolean(historyBusy)}
+                  on={async () => {
+                    setPreviewOpen(true);
+                    setPreview(undefined);
+                    const ok = previewReq.begin();
+                    setPreviewBusy(true);
+                    setPreviewError("");
+                    try {
+                      const s = await getAnalysisSettings();
+                      if (!ok()) return;
+                      setSettings(s);
+                      await loadPreviewFor(s);
+                    } catch (e) {
+                      if (ok())
+                        (setPreviewError(String(e)), setPreviewBusy(false));
+                    }
+                  }}
                 >
-                  <SlidersHorizontal size={14} aria-hidden="true" />
-                  上下文资料（{includedCount}/{contextToggleItems.length}）
-                </button>
+                  <Icons.SlidersHorizontal size={14} aria-hidden="true" />
+                  上下文资料（{includedCount}/{CONTEXT_ITEMS.length}）
+                </Act>
               </div>
               <span className="composer-status" role="status">
                 {running
@@ -751,25 +659,21 @@ export function Advisor({
                     : "Ctrl / ⌘ + Enter 发送"}
               </span>
               {running ? (
-                <button
-                  type="button"
-                  className="secondary danger-text"
-                  onClick={stop}
-                >
-                  <Square size={17} />
+                <Act c="secondary danger-text" on={stop}>
+                  <Icons.Square size={17} />
                   停止生成
-                </button>
+                </Act>
               ) : (
-                <button
-                  type="submit"
-                  className="primary"
-                  disabled={
+                <Act
+                  c="primary"
+                  submit
+                  d={
                     Boolean(historyBusy) || !question.trim() || !model.hasApiKey
                   }
                 >
-                  <Send size={17} />
+                  <Icons.Send size={17} />
                   发送
-                </button>
+                </Act>
               )}
             </div>
           </form>
@@ -781,11 +685,10 @@ export function Advisor({
             dreaming={dreaming}
             dreamError={dreamError}
             onDream={() => void dream()}
-            onOpenAnalysis={(id) => {
-              if (sendingRef.current) return;
-              setMemoryOpen(false);
-              void openStoredAnalysis(id);
-            }}
+            onOpenAnalysis={(id) =>
+              !sendingRef.current &&
+              (setMemoryOpen(false), void openHistory(id))
+            }
           />
         </Drawer>
       )}
@@ -794,24 +697,27 @@ export function Advisor({
           title="上下文资料与发送预览"
           size="wide"
           busy={previewBusy || settingsSaving}
-          onClose={() => {
-            previewRequest.invalidate();
-            setPreviewOpen(false);
-          }}
+          onClose={() => (previewReq.invalidate(), setPreviewOpen(false))}
         >
           <section
             className="context-scope-bar"
             aria-label="发送给模型的资料范围"
             data-presentation="true"
           >
-            {contextToggleItems.map((item) => (
+            {CONTEXT_ITEMS.map((item) => (
               <label key={item.key} className="context-scope-toggle">
                 <input
                   type="checkbox"
-                  checked={analysisSettings.contextSelection[item.key]}
+                  checked={settings.contextSelection[item.key]}
                   disabled={settingsSaving || running}
-                  onChange={(event) =>
-                    void toggleContextItem(item.key, event.target.checked)
+                  onChange={(e) =>
+                    void updateSettings({
+                      ...settings,
+                      contextSelection: {
+                        ...settings.contextSelection,
+                        [item.key]: e.target.checked,
+                      },
+                    })
                   }
                 />
                 <span>{item.label}</span>
@@ -819,15 +725,18 @@ export function Advisor({
             ))}
             <label
               className="context-scope-toggle"
-              title={
-                webSearchSupported ? undefined : "当前模型接口不支持联网搜索"
-              }
+              title={webSearchOk ? undefined : "当前模型接口不支持联网搜索"}
             >
               <input
                 type="checkbox"
-                checked={webSearchSupported && analysisSettings.webSearch}
-                disabled={!webSearchSupported || settingsSaving || running}
-                onChange={(event) => void toggleWebSearch(event.target.checked)}
+                checked={webSearchOk && settings.webSearch}
+                disabled={!webSearchOk || settingsSaving || running}
+                onChange={(e) =>
+                  void updateSettings({
+                    ...settings,
+                    webSearch: e.target.checked,
+                  })
+                }
               />
               <span>联网搜索</span>
             </label>
@@ -837,7 +746,7 @@ export function Advisor({
           {preview && (
             <ContextPreview
               preview={preview}
-              previousQuestionCount={previewQuestionCount}
+              previousQuestionCount={previewPrevCount}
             />
           )}
         </Drawer>

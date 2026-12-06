@@ -1,10 +1,7 @@
 //! User-authored investment methodology.
 use super::context::MethodologyContext;
-use crate::ports::user_records::MethodologyAccount;
-use crate::{
-    models::methodology::{InvestmentMethodology, InvestmentMethodologyInput},
-    AppResult,
-};
+use crate::models::methodology::{InvestmentMethodology, InvestmentMethodologyInput};
+use crate::{ports::user_records::MethodologyAccount, AppResult};
 use axum::{routing::get, Json, Router};
 pub(super) fn router() -> Router {
     Router::new().route(
@@ -17,7 +14,6 @@ async fn investment_methodology(
 ) -> AppResult<Json<InvestmentMethodology>> {
     Ok(Json(state.account().investment_methodology()?))
 }
-
 async fn save_investment_methodology(
     state: MethodologyContext,
     Json(input): Json<InvestmentMethodologyInput>,

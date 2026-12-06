@@ -1085,9 +1085,11 @@ suite.add("backup-corruption-rollback-and-static-caching", async () => {
   if (existsSync(join(webDir, "assets"))) {
     const files = readdirSync(join(webDir, "assets"));
     const reactChunk = files.find((f) => /^react-vendor-.*\.js$/.test(f));
-    const antdChunk = files.find((f) => /^antd-core-.*\.js$/.test(f));
+    const iconsChunk = files.find((f) => /^icons-vendor-.*\.js$/.test(f));
+    const antdChunk = files.find((f) => /^antd-.*\.js$/.test(f));
     suite.check(Boolean(reactChunk), "client/dist/assets must contain split react-vendor chunk");
-    suite.check(Boolean(antdChunk), "client/dist/assets must contain split antd-core chunk");
+    suite.check(Boolean(iconsChunk), "client/dist/assets must contain split icons-vendor chunk");
+    suite.check(!antdChunk, "client/dist/assets must not reintroduce antd chunks");
 
     const entryRes = await fetch(`${server.origin}/`);
     assert.equal(entryRes.status, 200);

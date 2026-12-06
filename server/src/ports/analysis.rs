@@ -1,16 +1,10 @@
 //! Execution port consumes frozen data and has no storage or HTTP dependency.
-use crate::{
-    context::BuiltContext,
-    models::{
-        analysis::{AnalysisRequest, AnalysisResult},
-        connection::ModelConfig,
-        daily_review::{AiReviewOutcome, DailyReviewPromptInput},
-        memory::{DreamInput, DreamOutcome},
-    },
-    AppError, AppResult,
-};
+use crate::models::analysis::{AnalysisRequest, AnalysisResult};
+use crate::models::connection::ModelConfig;
+use crate::models::daily_review::{AiReviewOutcome, DailyReviewPromptInput};
+use crate::models::memory::{DreamInput, DreamOutcome};
+use crate::{context::BuiltContext, AppError, AppResult};
 use async_trait::async_trait;
-
 #[async_trait]
 pub(crate) trait AnalysisExecutor: Send + Sync {
     async fn execute(
@@ -49,5 +43,4 @@ pub(crate) trait AnalysisExecutor: Send + Sync {
         Err(AppError::Validation("当前执行器不支持每日自动复盘".into()))
     }
 }
-
 pub(crate) type EventSender = tokio::sync::mpsc::Sender<crate::models::inference::AnalysisEvent>;

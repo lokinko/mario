@@ -1,6 +1,5 @@
 import { useEffect, useRef } from "react";
 import { recordActivity, type ActivityPage } from "../api/activity";
-
 /** Observe foreground use; background sync and idle tabs never generate samples. */
 export function useActivityTracking(page: ActivityPage) {
   const lastInteraction = useRef(Date.now());

@@ -1,11 +1,6 @@
 //! User reference-price CSV projection over a public archive. No account storage or source I/O.
-use crate::{
-    models::{
-        market::{dividend_archive::DividendArchive, dividends::trailing_dividends},
-        watch::MIN_YIELD_PCT,
-    },
-    AppError, AppResult,
-};
+use crate::models::market::{dividend_archive::DividendArchive, dividends::trailing_dividends};
+use crate::{models::watch::MIN_YIELD_PCT, AppError, AppResult};
 use rust_decimal::Decimal;
 pub(crate) fn render(archive: &DividendArchive) -> AppResult<Vec<u8>> {
     let mut bytes = vec![0xef, 0xbb, 0xbf];

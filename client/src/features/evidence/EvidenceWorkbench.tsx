@@ -1,34 +1,33 @@
-import { Badge } from "../../components/Badge";
-import { Callout } from "../../components/Callout";
-import { Drawer } from "../../components/Drawer";
-import { PageHeader } from "../../components/PageHeader";
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
-import { Input } from "antd";
 import { FileText, Paperclip, Save, Search, Sparkles, X } from "lucide-react";
-import {
-  getResearchEvidence,
-  getResearchAttachment,
-  saveResearchEvidence,
-  setResearchEvidenceStatus,
-  setResearchEvidenceTags,
-} from "../../api/evidence";
+import * as EvidenceApi from "../../api/evidence";
 import { getWatchBoard } from "../../api/watch";
-import type {
-  ResearchEvidence,
-  ResearchEvidenceTags,
-  Snapshot,
-} from "../../types/user";
-import { LoadState } from "../../components/LoadState";
-import { saveAttachmentDownload } from "../../lib/download";
+import {
+  Act,
+  Badge,
+  Callout,
+  Drawer,
+  Input,
+  LoadState,
+  PageHeader,
+  Sel,
+} from "../../components/ui";
 import { localDateValue } from "../../lib/dates";
-import { useRequestGuard } from "../../lib/useRequestGuard";
+import { saveAttachmentDownload } from "../../lib/download";
 import {
   encodeResearchFiles,
   formatFileSize,
   validateResearchFiles,
 } from "../../lib/researchFiles";
-
-export function evidenceText(item: ResearchEvidence): string {
+import { useRequestGuard } from "../../lib/useRequestGuard";
+import type * as UserTypes from "../../types/user";
+export interface EvidenceStock {
+  name: string;
+  symbol: string;
+}
+const NO_TAGS: UserTypes.ResearchEvidenceTags = { assetName: "", category: "" };
+const stockTag = (s: EvidenceStock) => `${s.name} ${s.symbol}`;
+export function evidenceText(item: UserTypes.ResearchEvidence): string {
   if (item.evidenceType === "user_source_text") return item.claim;
   return [
     item.assetName && `主题：${item.assetName}`,
@@ -45,83 +44,46 @@ export function evidenceText(item: ResearchEvidence): string {
     .filter(Boolean)
     .join("\n\n");
 }
-
-function evidenceName(item: ResearchEvidence) {
-  return (
-    item.title ||
-    item.claim
-      ?.split("\n")
-      .find((line) => line.trim())
-      ?.trim()
-      .slice(0, 72) ||
-    item.attachments?.[0]?.name ||
-    "参考资料"
-  );
-}
-
-export interface EvidenceStock {
-  name: string;
-  symbol: string;
-}
-
-const noTags: ResearchEvidenceTags = { assetName: "", category: "" };
-
-function stockTag(stock: EvidenceStock) {
-  return `${stock.name} ${stock.symbol}`;
-}
-
-function mergeStocks(
-  holdings: Snapshot["holdings"] | undefined,
-  watchStocks: EvidenceStock[],
-): EvidenceStock[] {
-  const seen = new Map<string, EvidenceStock>();
-  for (const holding of holdings ?? []) {
-    if (!holding.symbol) continue;
-    const key = holding.symbol.trim().toUpperCase();
-    if (!seen.has(key)) {
-      seen.set(key, { name: holding.name, symbol: holding.symbol });
-    }
-  }
-  for (const stock of watchStocks) {
-    const key = stock.symbol.trim().toUpperCase();
-    if (!seen.has(key)) seen.set(key, stock);
-  }
-  return Array.from(seen.values());
-}
-
+const evidenceName = (item: UserTypes.ResearchEvidence) =>
+  item.title ||
+  item.claim
+    ?.split("\n")
+    .find((l) => l.trim())
+    ?.trim()
+    .slice(0, 72) ||
+  item.attachments?.[0]?.name ||
+  "参考资料";
 function TagFields({
   value,
   stocks,
   disabled,
   onChange,
 }: {
-  value: ResearchEvidenceTags;
+  value: UserTypes.ResearchEvidenceTags;
   stocks: EvidenceStock[];
   disabled: boolean;
-  onChange: (value: ResearchEvidenceTags) => void;
+  onChange: (value: UserTypes.ResearchEvidenceTags) => void;
 }) {
-  const known = stocks.some((stock) => stockTag(stock) === value.assetName);
+  const known = stocks.some((s) => stockTag(s) === value.assetName);
   return (
     <div className="evidence-tag-fields">
       <label>
         <span>关联股票</span>
-        <select
-          value={value.assetName}
-          disabled={disabled}
-          onChange={(event) =>
-            onChange({ ...value, assetName: event.target.value })
-          }
+        <Sel
+          v={value.assetName}
+          d={disabled}
+          on={(v) => onChange({ ...value, assetName: v })}
         >
           <option value="">不关联</option>
           {!known && value.assetName && (
             <option value={value.assetName}>{value.assetName}</option>
           )}
-          {stocks.map((stock) => (
-            <option key={stock.symbol} value={stockTag(stock)}>
-              {stock.name}（{stock.symbol}）
+          {stocks.map((s) => (
+            <option key={s.symbol} value={stockTag(s)}>
+              {s.name}（{s.symbol}）
             </option>
           ))}
-        </select>
+        </Sel>
       </label>
       <label>
         <span>信息类型</span>
@@ -131,258 +93,181 @@ function TagFields({
           maxLength={20}
           disabled={disabled}
           placeholder="如 公告、研报、新闻"
-          onChange={(event) =>
-            onChange({ ...value, category: event.target.value })
-          }
+          onChange={(e) => onChange({ ...value, category: e.target.value })}
         />
       </label>
     </div>
   );
 }
-
 export function EvidenceWorkbench({
   snapshot,
   stocks: explicitStocks,
   onAsk,
   flash,
 }: {
-  snapshot?: Snapshot;
+  snapshot?: UserTypes.Snapshot;
   stocks?: EvidenceStock[];
   onAsk: (question: string) => void;
   flash: (s: string) => void;
 }) {
-  const [watchStocks, setWatchStocks] = useState<EvidenceStock[]>([]);
-  const [creating, setCreating] = useState(false);
-  const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [newTags, setNewTags] = useState(noTags);
-  const [tagDraft, setTagDraft] = useState(noTags);
-  const [content, setContent] = useState("");
-  const [files, setFiles] = useState<File[]>([]);
-  const fileInput = useRef<HTMLInputElement>(null);
-  const [downloading, setDownloading] = useState<string | null>(null);
-  const [fileError, setFileError] = useState("");
-  const [items, setItems] = useState<ResearchEvidence[]>([]);
-  const [search, setSearch] = useState("");
-  const [stockFilter, setStockFilter] = useState("");
-  const [categoryFilter, setCategoryFilter] = useState("");
-  const [statusFilter, setStatusFilter] = useState<
-    "all" | "active" | "archived"
-  >("all");
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState("");
-  const [loading, setLoading] = useState(true);
-  const loadRequest = useRequestGuard();
-
+  const [watchStocks, setWatchStocks] = useState<EvidenceStock[]>([]),
+    [creating, setCreating] = useState(false),
+    [selectedId, setSelectedId] = useState<string | null>(null),
+    [newTags, setNewTags] = useState(NO_TAGS),
+    [tagDraft, setTagDraft] = useState(NO_TAGS),
+    [content, setContent] = useState(""),
+    [files, setFiles] = useState<File[]>([]),
+    fileInput = useRef<HTMLInputElement>(null),
+    [downloading, setDownloading] = useState<string | null>(null),
+    [fileError, setFileError] = useState(""),
+    [items, setItems] = useState<UserTypes.ResearchEvidence[]>([]),
+    [search, setSearch] = useState(""),
+    [stockFilter, setStockFilter] = useState(""),
+    [categoryFilter, setCategoryFilter] = useState(""),
+    [statusFilter, setStatusFilter] = useState<"all" | "active" | "archived">(
+      "all",
+    ),
+    [saving, setSaving] = useState(false),
+    [error, setError] = useState(""),
+    [loading, setLoading] = useState(true),
+    loadRequest = useRequestGuard();
   useEffect(() => {
     if (explicitStocks) return;
     let cancelled = false;
     void getWatchBoard()
-      .then((board) => {
-        if (cancelled) return;
-        setWatchStocks(
-          board.rows.map((row) => ({
-            name: row.entry.name,
-            symbol: row.entry.symbol,
-          })),
-        );
-      })
-      .catch(() => {
-        // Optional enrichment for stock tag options; holdings remain available.
-      });
+      .then(
+        (b) =>
+          !cancelled &&
+          setWatchStocks(
+            b.rows.map((r) => ({ name: r.entry.name, symbol: r.entry.symbol })),
+          ),
+      )
+      .catch(() => {});
     return () => {
       cancelled = true;
     };
   }, [explicitStocks]);
-
-  const stocks = useMemo(
-    () => explicitStocks ?? mergeStocks(snapshot?.holdings, watchStocks),
-    [explicitStocks, snapshot?.holdings, watchStocks],
-  );
-
+  const stocks = useMemo(() => {
+    if (explicitStocks) return explicitStocks;
+    const seen = new Map<string, EvidenceStock>();
+    for (const s of [
+      ...(snapshot?.holdings ?? [])
+        .filter((h) => h.symbol)
+        .map((h) => ({ name: h.name, symbol: h.symbol })),
+      ...watchStocks,
+    ]) {
+      const k = s.symbol.trim().toUpperCase();
+      if (!seen.has(k)) seen.set(k, s);
+    }
+    return Array.from(seen.values());
+  }, [explicitStocks, snapshot?.holdings, watchStocks]);
   const refresh = async () => {
-    const isCurrent = loadRequest.begin();
+    const ok = loadRequest.begin();
     setLoading(true);
     try {
-      const nextItems = await getResearchEvidence();
-      if (!isCurrent()) return;
-      setItems(nextItems);
+      const next = await EvidenceApi.getResearchEvidence();
+      if (!ok()) return;
+      setItems(next);
       setError("");
-    } catch (nextError) {
-      if (isCurrent()) setError(String(nextError));
+    } catch (e) {
+      if (ok()) setError(String(e));
     } finally {
-      if (isCurrent()) setLoading(false);
+      if (ok()) setLoading(false);
     }
   };
-
   useEffect(() => {
     void refresh();
   }, []);
-
   const deferredSearch = useDeferredValue(search);
   const sorted = useMemo(
     () => [...items].sort((a, b) => b.capturedAt.localeCompare(a.capturedAt)),
     [items],
   );
-  const selected = items.find((item) => item.id === selectedId);
+  const selected = items.find((i) => i.id === selectedId);
   const categories = useMemo(
-    () => [
-      ...new Set(items.map((item) => item.category ?? "").filter(Boolean)),
-    ],
+    () => [...new Set(items.map((i) => i.category ?? "").filter(Boolean))],
     [items],
   );
   const taggedStocks = useMemo(
-    () => [...new Set(items.map((item) => item.assetName).filter(Boolean))],
+    () => [...new Set(items.map((i) => i.assetName).filter(Boolean))],
     [items],
   );
   const stockName = (assetName: string) =>
-    stocks.find((stock) => stockTag(stock) === assetName)?.name ?? assetName;
+    stocks.find((s) => stockTag(s) === assetName)?.name ?? assetName;
   const keyword = deferredSearch.trim().toLocaleLowerCase();
   const filtered = useMemo(
     () =>
       sorted.filter((item) => {
-        if (statusFilter === "active" && !item.active) return false;
-        if (statusFilter === "archived" && item.active) return false;
-        if (stockFilter && item.assetName !== stockFilter) return false;
-        if (categoryFilter && (item.category ?? "") !== categoryFilter)
+        if (
+          (statusFilter === "active" && !item.active) ||
+          (statusFilter === "archived" && item.active)
+        )
+          return false;
+        if (
+          (stockFilter && item.assetName !== stockFilter) ||
+          (categoryFilter && (item.category ?? "") !== categoryFilter)
+        )
           return false;
         if (!keyword) return true;
-        const haystack = [
+        return [
           evidenceName(item),
           evidenceText(item),
           item.assetName,
           item.category ?? "",
-          ...(item.attachments?.map((file) => file.name) ?? []),
+          ...(item.attachments?.map((f) => f.name) ?? []),
         ]
           .join(" ")
-          .toLocaleLowerCase();
-        return haystack.includes(keyword);
+          .toLocaleLowerCase()
+          .includes(keyword);
       }),
     [sorted, statusFilter, stockFilter, categoryFilter, keyword],
   );
   const hasFilters = Boolean(
     search.trim() || stockFilter || categoryFilter || statusFilter !== "all",
   );
-  const resetFilters = () => {
-    setSearch("");
-    setStockFilter("");
-    setCategoryFilter("");
-    setStatusFilter("all");
-  };
+  const resetFilters = () => (
+    setSearch(""),
+    setStockFilter(""),
+    setCategoryFilter(""),
+    setStatusFilter("all")
+  );
   const tagsChanged =
     !!selected &&
     (tagDraft.assetName !== selected.assetName ||
       tagDraft.category.trim() !== (selected.category ?? ""));
-
-  const open = (item: ResearchEvidence) => {
-    setSelectedId(item.id);
-    setTagDraft({ assetName: item.assetName, category: item.category ?? "" });
-  };
-
-  const persist = async () => {
-    if (saving || (!content.trim() && !files.length)) return;
-    setSaving(true);
-    setError("");
-    try {
-      const attachments = await encodeResearchFiles(files);
-      await saveResearchEvidence({
-        content,
-        ...newTags,
-        ...(attachments.length ? { attachments } : {}),
-      });
-      setCreating(false);
-      setNewTags(noTags);
-      setContent("");
-      setFiles([]);
-      setFileError("");
-      flash("参考资料已保存");
-      await refresh();
-    } catch (nextError) {
-      setError(String(nextError));
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const addFiles = (selectedFiles: File[]) => {
-    const next = [...files, ...selectedFiles];
-    const message = validateResearchFiles(next);
-    setFileError(message);
-    if (!message) setFiles(next);
-  };
-
-  const download = async (evidenceId: string, attachmentId: string) => {
-    if (downloading) return;
-    setDownloading(attachmentId);
-    setError("");
-    try {
-      const file = await getResearchAttachment(evidenceId, attachmentId);
-      await saveAttachmentDownload(file);
-    } catch (nextError) {
-      setError(String(nextError));
-    } finally {
-      setDownloading(null);
-    }
-  };
-
-  const toggleStatus = async (item: ResearchEvidence) => {
+  const runSave = async (fn: () => Promise<void>) => {
     if (saving) return;
     setSaving(true);
     setError("");
     try {
-      await setResearchEvidenceStatus(item.id, !item.active);
-      await refresh();
-      setSelectedId(null);
-      flash(item.active ? "资料已归档" : "资料已恢复");
-    } catch (nextError) {
-      setError(String(nextError));
+      await fn();
+    } catch (e) {
+      setError(String(e));
     } finally {
       setSaving(false);
     }
   };
-
-  const saveTags = async (item: ResearchEvidence) => {
-    if (saving) return;
-    setSaving(true);
-    setError("");
-    try {
-      const updated = await setResearchEvidenceTags(item.id, tagDraft);
-      setItems((current) =>
-        current.map((entry) => (entry.id === updated.id ? updated : entry)),
-      );
-      setTagDraft({
-        assetName: updated.assetName,
-        category: updated.category ?? "",
-      });
-      flash("标签已更新");
-    } catch (nextError) {
-      setError(String(nextError));
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const askAboutItem = (item: ResearchEvidence) => {
-    const title = evidenceName(item);
-    const subject = item.assetName ? `（关联标的：${item.assetName}）` : "";
-    setSelectedId(null);
-    onAsk(
-      `请围绕我保存的研究资料「${title}」${subject}展开分析：梳理其中的关键事实、局限和待核实事项，并评估它对当前持仓或观察判断的影响。请直接引用实际提供的资料内容，不要补造来源信息。`,
-    );
-  };
-
+  const closeCreate = () => (
+    setCreating(false),
+    setNewTags(NO_TAGS),
+    setContent(""),
+    setFiles([]),
+    setFileError(""),
+    setError("")
+  );
   return (
     <div className="page narrow">
       <PageHeader
         title="研究资料"
         action={
-          <button className="primary" onClick={() => setCreating(true)}>
+          <Act c="primary" on={() => setCreating(true)}>
             新增资料
-          </button>
+          </Act>
         }
       />
       <datalist id="evidence-categories">
-        {categories.map((category) => (
-          <option key={category} value={category} />
+        {categories.map((c) => (
+          <option key={c} value={c} />
         ))}
       </datalist>
       {creating && (
@@ -390,21 +275,25 @@ export function EvidenceWorkbench({
           title="新增资料"
           busy={saving}
           dirty={files.length > 0}
-          onClose={() => {
-            setCreating(false);
-            setNewTags(noTags);
-            setContent("");
-            setFiles([]);
-            setFileError("");
-            setError("");
-          }}
+          onClose={closeCreate}
         >
           {error && <Callout tone="danger">{error}</Callout>}
           <section className="evidence-form">
             <form
-              onSubmit={(event) => {
-                event.preventDefault();
-                void persist();
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (!content.trim() && !files.length) return;
+                void runSave(async () => {
+                  const attachments = await encodeResearchFiles(files);
+                  await EvidenceApi.saveResearchEvidence({
+                    content,
+                    ...newTags,
+                    ...(attachments.length ? { attachments } : {}),
+                  });
+                  closeCreate();
+                  flash("参考资料已保存");
+                  await refresh();
+                });
               }}
             >
               <label className="evidence-content-field">
@@ -415,7 +304,7 @@ export function EvidenceWorkbench({
                   disabled={saving}
                   maxLength={20000}
                   value={content}
-                  onChange={(event) => setContent(event.target.value)}
+                  onChange={(e) => setContent(e.target.value)}
                   placeholder="粘贴或输入资料内容"
                 />
               </label>
@@ -432,54 +321,55 @@ export function EvidenceWorkbench({
                 hidden
                 aria-label="选择附件"
                 disabled={saving}
-                onChange={(event) => {
-                  addFiles(Array.from(event.target.files ?? []));
-                  event.target.value = "";
+                onChange={(e) => {
+                  const next = [...files, ...Array.from(e.target.files ?? [])],
+                    msg = validateResearchFiles(next);
+                  setFileError(msg);
+                  if (!msg) setFiles(next);
+                  e.target.value = "";
                 }}
               />
               {files.length > 0 && (
                 <ul className="research-attachments" aria-label="待保存的附件">
-                  {files.map((file, index) => (
-                    <li key={`${file.name}-${index}`}>
+                  {files.map((f, i) => (
+                    <li key={`${f.name}-${i}`}>
                       <span>
-                        {file.name} <small>{formatFileSize(file.size)}</small>
+                        {f.name} <small>{formatFileSize(f.size)}</small>
                       </span>
-                      <button
-                        type="button"
-                        className="text-button"
-                        disabled={saving}
-                        aria-label={`移除附件 ${file.name}`}
-                        onClick={() => {
-                          setFiles(files.filter((_, i) => i !== index));
-                          setFileError("");
-                        }}
+                      <Act
+                        c="text-button"
+                        d={saving}
+                        label={`移除附件 ${f.name}`}
+                        on={() => (
+                          setFiles(files.filter((_, j) => j !== i)),
+                          setFileError("")
+                        )}
                       >
                         <X size={16} />
-                      </button>
+                      </Act>
                     </li>
                   ))}
                 </ul>
               )}
               {fileError && <Callout tone="danger">{fileError}</Callout>}
               <div className="form-actions">
-                <button
-                  type="button"
-                  className="secondary"
-                  disabled={saving}
-                  onClick={() => fileInput.current?.click()}
+                <Act
+                  c="secondary"
+                  d={saving}
+                  on={() => fileInput.current?.click()}
                 >
                   <Paperclip size={16} />
                   添加文件
-                </button>
+                </Act>
                 <small>最多 5 个文件，总计 5 MB</small>
-                <button
-                  className="primary"
-                  type="submit"
-                  disabled={saving || (!content.trim() && !files.length)}
+                <Act
+                  c="primary"
+                  submit
+                  d={saving || (!content.trim() && !files.length)}
                 >
                   <Save size={16} />
                   {saving ? "保存中…" : "保存资料"}
-                </button>
+                </Act>
               </div>
             </form>
           </section>
@@ -499,58 +389,45 @@ export function EvidenceWorkbench({
               aria-label="搜索参考资料"
               placeholder="搜索标题、正文、标的或附件"
               value={search}
-              onChange={(event) => setSearch(event.target.value)}
+              onChange={(e) => setSearch(e.target.value)}
             />
           </div>
           {taggedStocks.length > 0 && (
-            <select
-              aria-label="按关联股票筛选"
-              value={stockFilter}
-              onChange={(event) => setStockFilter(event.target.value)}
-            >
-              <option value="">全部关联股票</option>
-              {taggedStocks.map((asset) => (
-                <option key={asset} value={asset}>
-                  {stockName(asset)}
-                </option>
-              ))}
-            </select>
+            <Sel
+              label="按关联股票筛选"
+              v={stockFilter}
+              on={setStockFilter}
+              opts={[
+                ["", "全部关联股票"],
+                ...taggedStocks.map((a) => [a, stockName(a)] as const),
+              ]}
+            />
           )}
           {categories.length > 0 && (
-            <select
-              aria-label="按信息类型筛选"
-              value={categoryFilter}
-              onChange={(event) => setCategoryFilter(event.target.value)}
-            >
-              <option value="">全部信息类型</option>
-              {categories.map((category) => (
-                <option key={category} value={category}>
-                  {category}
-                </option>
-              ))}
-            </select>
+            <Sel
+              label="按信息类型筛选"
+              v={categoryFilter}
+              on={setCategoryFilter}
+              opts={[
+                ["", "全部信息类型"],
+                ...categories.map((c) => [c, c] as const),
+              ]}
+            />
           )}
-          <select
-            aria-label="按归档状态筛选"
-            value={statusFilter}
-            onChange={(event) =>
-              setStatusFilter(
-                event.target.value as "all" | "active" | "archived",
-              )
-            }
-          >
-            <option value="all">全部状态</option>
-            <option value="active">仅有效资料</option>
-            <option value="archived">仅已归档</option>
-          </select>
+          <Sel
+            label="按归档状态筛选"
+            v={statusFilter}
+            on={(v) => setStatusFilter(v as "all" | "active" | "archived")}
+            opts={[
+              ["all", "全部状态"],
+              ["active", "仅有效资料"],
+              ["archived", "仅已归档"],
+            ]}
+          />
           {hasFilters && (
-            <button
-              type="button"
-              className="text-button"
-              onClick={resetFilters}
-            >
+            <Act c="text-button" on={resetFilters}>
               清除筛选
-            </button>
+            </Act>
           )}
         </div>
       )}
@@ -566,13 +443,9 @@ export function EvidenceWorkbench({
         {!loading && !error && items.length > 0 && filtered.length === 0 && (
           <div className="empty">
             <p>没有符合当前筛选条件的资料。</p>
-            <button
-              type="button"
-              className="text-button"
-              onClick={resetFilters}
-            >
+            <Act c="text-button" on={resetFilters}>
               清除筛选
-            </button>
+            </Act>
           </div>
         )}
         <ul className="evidence-files">
@@ -580,10 +453,15 @@ export function EvidenceWorkbench({
             const name = evidenceName(item);
             return (
               <li key={item.id} className={item.active ? "" : "inactive"}>
-                <button
-                  type="button"
-                  aria-label={name}
-                  onClick={() => open(item)}
+                <Act
+                  label={name}
+                  on={() => (
+                    setSelectedId(item.id),
+                    setTagDraft({
+                      assetName: item.assetName,
+                      category: item.category ?? "",
+                    })
+                  )}
                 >
                   <FileText size={16} aria-hidden />
                   <span className="evidence-file-name">{name}</span>
@@ -602,7 +480,7 @@ export function EvidenceWorkbench({
                   <time dateTime={item.capturedAt}>
                     {localDateValue(new Date(item.capturedAt))}
                   </time>
-                </button>
+                </Act>
               </li>
             );
           })}
@@ -626,13 +504,28 @@ export function EvidenceWorkbench({
                   disabled={saving}
                   onChange={setTagDraft}
                 />
-                <button
-                  className="secondary"
-                  disabled={saving || !tagsChanged}
-                  onClick={() => void saveTags(selected)}
+                <Act
+                  c="secondary"
+                  d={saving || !tagsChanged}
+                  on={() =>
+                    void runSave(async () => {
+                      const updated = await EvidenceApi.setResearchEvidenceTags(
+                        selected.id,
+                        tagDraft,
+                      );
+                      setItems((cur) =>
+                        cur.map((e) => (e.id === updated.id ? updated : e)),
+                      );
+                      setTagDraft({
+                        assetName: updated.assetName,
+                        category: updated.category ?? "",
+                      });
+                      flash("标签已更新");
+                    })
+                  }
                 >
                   保存标签
-                </button>
+                </Act>
               </div>
             )}
             {evidenceText(selected) && (
@@ -640,20 +533,35 @@ export function EvidenceWorkbench({
             )}
             {!!selected.attachments?.length && (
               <ul className="research-attachments" aria-label="已保存的附件">
-                {selected.attachments.map((file) => (
-                  <li key={file.id}>
+                {selected.attachments.map((f) => (
+                  <li key={f.id}>
                     <div>
-                      <button
-                        type="button"
-                        className="text-button"
-                        disabled={!!downloading}
-                        onClick={() => void download(selected.id, file.id)}
+                      <Act
+                        c="text-button"
+                        d={!!downloading}
+                        on={async () => {
+                          if (downloading) return;
+                          setDownloading(f.id);
+                          setError("");
+                          try {
+                            await saveAttachmentDownload(
+                              await EvidenceApi.getResearchAttachment(
+                                selected.id,
+                                f.id,
+                              ),
+                            );
+                          } catch (e) {
+                            setError(String(e));
+                          } finally {
+                            setDownloading(null);
+                          }
+                        }}
                       >
                         <Paperclip size={14} />
-                        {downloading === file.id ? "下载中…" : file.name}
-                      </button>
+                        {downloading === f.id ? "下载中…" : f.name}
+                      </Act>
                       <small>
-                        {formatFileSize(file.byteSize)} · {file.extractionNote}
+                        {formatFileSize(f.byteSize)} · {f.extractionNote}
                       </small>
                     </div>
                   </li>
@@ -661,21 +569,39 @@ export function EvidenceWorkbench({
               </ul>
             )}
             <div className="form-actions">
-              <button
-                className="primary"
-                disabled={saving}
-                onClick={() => askAboutItem(selected)}
+              <Act
+                c="primary"
+                d={saving}
+                on={() => {
+                  const subject = selected.assetName
+                    ? `（关联标的：${selected.assetName}）`
+                    : "";
+                  setSelectedId(null);
+                  onAsk(
+                    `请围绕我保存的研究资料「${evidenceName(selected)}」${subject}展开分析：梳理其中的关键事实、局限和待核实事项，并评估它对当前持仓或观察判断的影响。请直接引用实际提供的资料内容，不要补造来源信息。`,
+                  );
+                }}
               >
                 <Sparkles size={15} />
                 基于此资料提问
-              </button>
-              <button
-                className="secondary"
-                disabled={saving}
-                onClick={() => void toggleStatus(selected)}
+              </Act>
+              <Act
+                c="secondary"
+                d={saving}
+                on={() =>
+                  void runSave(async () => {
+                    await EvidenceApi.setResearchEvidenceStatus(
+                      selected.id,
+                      !selected.active,
+                    );
+                    await refresh();
+                    setSelectedId(null);
+                    flash(selected.active ? "资料已归档" : "资料已恢复");
+                  })
+                }
               >
                 {selected.active ? "归档" : "恢复"}
-              </button>
+              </Act>
             </div>
           </Drawer>
         )}

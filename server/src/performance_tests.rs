@@ -1,14 +1,10 @@
 //! Isolated, explicit measurements; never use a deployed database or timing assertions.
 use crate::db::{Database, TestAccount};
 use std::time::Instant;
-
 #[test]
 fn timing_events_keep_sql_parameters_and_connection_credentials_out_of_logs() {
     const CHILD: &str = "MARIO_TIMING_CAPTURE_CHILD";
     if std::env::var_os(CHILD).is_none() {
-        // Production installs a global subscriber before opening connections. Exercise
-        // that lifecycle in a child so parallel tests cannot seed disabled callsites
-        // or have their own SQL included in this test's privacy assertions.
         let output = std::process::Command::new(std::env::current_exe().unwrap())
             .args([
                 "--exact",
@@ -71,7 +67,6 @@ fn timing_events_keep_sql_parameters_and_connection_credentials_out_of_logs() {
     assert!(!output.contains("SELECT $1"));
     assert!(!output.contains(&std::env::var("MARIO_TEST_DATABASE_URL").unwrap()));
 }
-
 fn read(db: &Database, phases: &mut Vec<(u64, u64, u64)>) {
     let started = Instant::now();
     let _lock = db.lock_account().unwrap();
@@ -84,12 +79,10 @@ fn read(db: &Database, phases: &mut Vec<(u64, u64, u64)>) {
     assert!(!bytes.is_empty());
     phases.push((lock_us, snapshot_us, started.elapsed().as_micros() as u64));
 }
-
 fn percentiles(mut samples: Vec<u64>) -> serde_json::Value {
     samples.sort_unstable();
     serde_json::json!({ "p50Us": samples[samples.len() / 2], "p95Us": samples[(samples.len() * 95 / 100).min(samples.len()-1)] })
 }
-
 #[test]
 #[ignore = "explicit disposable-database measurement: npm run measure:storage"]
 fn storage_roundtrip_measurement() {

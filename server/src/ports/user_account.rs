@@ -1,85 +1,62 @@
 //! User-owned account capabilities. No AI state, credentials, SQL or arbitrary settings.
 use super::account::AccountSession;
-use crate::{
-    models::{
-        accounting::DividendIncome,
-        daily::{DailyHistory, EnsureInput, HistoryQuery},
-        fx::{FxBook, FxOverrideInput},
-        market::{
-            dividends::DividendHistory,
-            quotes::{FxRateQuote, SecurityPriceQuote},
-        },
-        portfolio::{HoldingInput, Snapshot},
-        watch::{Observation, WatchBoard, WatchEntry},
-    },
-    AppResult,
-};
+use crate::models::accounting::DividendIncome;
+use crate::models::market::{dividends::DividendHistory as Div, quotes as mq};
+use crate::models::{daily as dm, fx as fm, portfolio as pm, watch as wm};
+use crate::AppResult as R;
 use chrono::NaiveDate;
 use std::collections::BTreeMap;
-
+type S = pm::Snapshot;
 pub(crate) trait PortfolioState: AccountSession {
-    fn snapshot(&self) -> AppResult<Snapshot>;
-    fn base_currency(&self) -> AppResult<String> {
+    fn snapshot(&self) -> R<S>;
+    fn base_currency(&self) -> R<String> {
         Ok(self.snapshot()?.profile.base_currency)
     }
-    fn revision(&self) -> AppResult<String>;
-    fn require_revision(&self, expected: &str) -> AppResult<()>;
+    fn revision(&self) -> R<String>;
+    fn require_revision(&self, expected: &str) -> R<()>;
 }
-
 pub(crate) trait FxAccount: PortfolioState {
-    fn fx_book(&self, base: &str) -> AppResult<FxBook>;
-    fn cached_fx_quote(
-        &self,
-        from: &str,
-        to: &str,
-        on_date: &str,
-    ) -> AppResult<Option<FxRateQuote>>;
-    fn save_fx_book(&self, book: &FxBook) -> AppResult<()>;
+    fn fx_book(&self, base: &str) -> R<fm::FxBook>;
+    fn cached_fx_quote(&self, f: &str, t: &str, d: &str) -> R<Option<mq::FxRateQuote>>;
+    fn save_fx_book(&self, book: &fm::FxBook) -> R<()>;
 }
-
 pub(crate) trait ValuationAccount: PortfolioState {
-    fn register_corporate_actions(&self, id: &str, quote: &SecurityPriceQuote) -> AppResult<bool>;
+    fn register_corporate_actions(&self, id: &str, q: &mq::SecurityPriceQuote) -> R<bool>;
     fn check_or_register_corporate_actions(
         &self,
-        _snapshot: &Snapshot,
+        _s: &S,
         id: &str,
-        quote: &SecurityPriceQuote,
-    ) -> AppResult<bool> {
-        self.register_corporate_actions(id, quote)
+        q: &mq::SecurityPriceQuote,
+    ) -> R<bool> {
+        self.register_corporate_actions(id, q)
     }
     fn apply_verified_holding_valuation(
         &self,
         id: &str,
-        quantity: f64,
-        quote: &SecurityPriceQuote,
-    ) -> AppResult<Snapshot>;
+        qty: f64,
+        q: &mq::SecurityPriceQuote,
+    ) -> R<S>;
 }
-
 pub(crate) trait PortfolioAccount: FxAccount + ValuationAccount {
-    fn set_fx_override(&self, input: &FxOverrideInput) -> AppResult<FxBook>;
-    fn add_holding(&self, input: &HoldingInput) -> AppResult<Snapshot>;
-    fn update_holding(&self, id: &str, input: &HoldingInput) -> AppResult<Snapshot>;
-    fn ensure_daily(&self, input: &EnsureInput) -> AppResult<DailyHistory>;
-    fn daily_history(&self, query: &HistoryQuery) -> AppResult<DailyHistory>;
-    fn trailing_dividends(
-        &self,
-        histories: &BTreeMap<String, DividendHistory>,
-        today: NaiveDate,
-    ) -> AppResult<DividendIncome>;
+    fn set_fx_override(&self, i: &fm::FxOverrideInput) -> R<fm::FxBook>;
+    fn add_holding(&self, i: &pm::HoldingInput) -> R<S>;
+    fn update_holding(&self, id: &str, i: &pm::HoldingInput) -> R<S>;
+    fn ensure_daily(&self, i: &dm::EnsureInput) -> R<dm::DailyHistory>;
+    fn daily_history(&self, q: &dm::HistoryQuery) -> R<dm::DailyHistory>;
+    fn trailing_dividends(&self, hs: &BTreeMap<String, Div>, d: NaiveDate) -> R<DividendIncome>;
 }
-
 pub(crate) trait WatchAccount: AccountSession {
-    fn watch_board(&self, today: NaiveDate) -> AppResult<WatchBoard>;
-    fn watch_dividends(&self, symbol: &str) -> AppResult<Option<DividendHistory>>;
-    fn watch_dividends_all(&self) -> AppResult<BTreeMap<String, DividendHistory>> {
+    fn watch_board(&self, d: NaiveDate) -> R<wm::WatchBoard>;
+    fn watch_dividends(&self, s: &str) -> R<Option<Div>>;
+    fn watch_dividends_all(&self) -> R<BTreeMap<String, Div>> {
         Ok(BTreeMap::new())
     }
     fn save_watch_observation(
         &self,
-        expected: &WatchEntry,
-        result: Option<&Observation>,
-        checked_at: &str,
-        checked_for: NaiveDate,
-        dividends: Option<&DividendHistory>,
-    ) -> AppResult<()>;
+        e: &wm::WatchEntry,
+        r: Option<&wm::Observation>,
+        at: &str,
+        d: NaiveDate,
+        div: Option<&Div>,
+    ) -> R<()>;
 }

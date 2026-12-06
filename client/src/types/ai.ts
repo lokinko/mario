@@ -1,12 +1,6 @@
-import type {
-  HoldingValuationEvidence,
-  ResearchAttachment,
-  ResearchEvidence,
-} from "./user";
-
+import type * as U from "./user";
 export type ModelProviderKind =
   "openai-responses" | "openai-chat" | "anthropic" | "codex-bridge";
-
 export interface ModelConfig {
   provider: ModelProviderKind;
   baseUrl: string;
@@ -15,13 +9,11 @@ export interface ModelConfig {
   source?: "account" | "server";
   serverModel?: string;
 }
-
 export interface ModelConnectionTest {
   ok: boolean;
   model: string;
   latencyMs: number;
 }
-
 export interface PreviousTurn {
   question: string;
   answer: string;
@@ -29,7 +21,10 @@ export interface PreviousTurn {
   earlierQuestions?: string[];
   pendingQuestion?: string;
 }
-
+export type ContextSelection = Record<
+  "includeProfile" | "includeHoldings" | "includeEvidence" | "includeMemory",
+  boolean
+>;
 export interface AnalysisRequest {
   webSearch?: boolean;
   previousTurn?: PreviousTurn;
@@ -38,63 +33,52 @@ export interface AnalysisRequest {
   contextSelection: ContextSelection;
   previewRevision?: string;
 }
-
-export interface ContextSelection {
-  includeProfile: boolean;
-  includeHoldings: boolean;
-  includeEvidence: boolean;
-  includeMemory: boolean;
-}
-
 export interface AnalysisSettings {
   workflow: "council";
   webSearch: boolean;
   contextSelection: ContextSelection;
 }
-
-export interface ContextGroup {
-  key: string;
-  label: string;
-  included: boolean;
-  recordCount: number;
-  sensitivity: string;
-  description: string;
-}
-
-export interface AnalysisPreview {
+export type ContextGroup = Record<
+  "key" | "label" | "sensitivity" | "description",
+  string
+> & { included: boolean; recordCount: number };
+export type AnalysisPreview = Record<
+  "model" | "contextRevision" | "systemPolicy" | "generatedAt",
+  string
+> & {
   provider: ModelProviderKind;
-  model: string;
   workflow: "council";
   groups: ContextGroup[];
-  evidenceCandidates: ResearchEvidence[];
+  evidenceCandidates: U.ResearchEvidence[];
   payload: Record<string, unknown>;
   renderedContext?: string;
   payloadBytes: number;
-  contextRevision: string;
-  systemPolicy: string;
   localOnly: string[];
-  generatedAt: string;
-}
-
-export interface AnalysisTransparency {
-  provider: string;
-  model: string;
-  contextGroups: string[];
-  payloadBytes: number;
-  contextRevision: string;
-  evidenceItemsUsed: number;
-  citationsRequired: boolean;
-  modelCalls: number;
-  totalLatencyMs: number;
-  inputTokens?: number | null;
-  outputTokens?: number | null;
-  structuredOutputValidated: boolean;
-  outputRepairs: number;
-  memoryNotesUsed?: number;
-  externalDataUsed: boolean;
-  apiKeySent: boolean;
-}
-
+};
+export type AnalysisTransparency = Record<
+  "provider" | "model" | "contextRevision",
+  string
+> &
+  Record<
+    | "payloadBytes"
+    | "evidenceItemsUsed"
+    | "modelCalls"
+    | "totalLatencyMs"
+    | "outputRepairs",
+    number
+  > &
+  Record<
+    | "citationsRequired"
+    | "structuredOutputValidated"
+    | "externalDataUsed"
+    | "apiKeySent",
+    boolean
+  > & {
+    contextGroups: string[];
+    inputTokens?: number | null;
+    outputTokens?: number | null;
+    memoryNotesUsed?: number;
+  };
 export interface AnalysisResult {
   id: string;
   answer: string;
@@ -104,17 +88,13 @@ export interface AnalysisResult {
   createdAt: string;
   disclaimer: string;
 }
-
-/** Unvalidated live text emitted while synthesizing or answering directly. */
 export type AnalysisUpdate =
   | { type: "draft"; proposal: string; answer: string }
   | { type: "status"; message: string };
-
 export type AnalysisEvent =
   | AnalysisUpdate
   | { type: "complete"; result: AnalysisResult }
   | { type: "error"; message: string };
-
 export interface AnalysisHistoryItem {
   id: string;
   question: string;
@@ -123,7 +103,6 @@ export interface AnalysisHistoryItem {
   workflowVersion?: string;
   verdict?: string;
 }
-
 export interface StoredAnalysis {
   id: string;
   question: string;
@@ -132,25 +111,14 @@ export interface StoredAnalysis {
   transparency?: AnalysisTransparency;
   workflowTrace?: AnalysisWorkflowTrace;
 }
-
-export interface WebLead {
-  title: string;
-  url: string;
-  summary: string;
-}
-
+export type WebLead = Record<"title" | "url" | "summary", string>;
 export type ExecutionMode = "council" | "fast";
-
-export interface RouteTrace {
-  domain: string;
-  domainLabel: string;
+export type RouteTrace = Record<"domain" | "domainLabel" | "reason", string> & {
   executionMode: ExecutionMode;
-  reason: string;
   companies?: string[];
-}
-
+};
 export interface AnalysisWorkflowTrace {
-  valuationEvidence?: HoldingValuationEvidence[];
+  valuationEvidence?: U.HoldingValuationEvidence[];
   webSearch?: {
     status: "completed" | "incomplete" | "failed" | string;
     searchCalls: number;
@@ -174,7 +142,6 @@ export interface AnalysisWorkflowTrace {
   modules?: ModuleTrace[];
   synthesis?: SynthesisTrace | null;
 }
-
 export interface ResearchTrace {
   brief?: {
     findings: AnalysisClaim[];
@@ -189,7 +156,6 @@ export interface ResearchTrace {
   validation?: OutputValidationTrace | null;
   failure?: string | null;
 }
-
 export interface ModuleAnalysis {
   stance: string;
   summary: string;
@@ -198,7 +164,6 @@ export interface ModuleAnalysis {
   dataGaps?: string[];
   facts?: AnalysisClaim[];
 }
-
 export interface ModuleTrace {
   id: string;
   module: string;
@@ -207,39 +172,27 @@ export interface ModuleTrace {
   validation?: OutputValidationTrace | null;
   failure?: string | null;
 }
-
 export interface SynthesisTrace {
   status: "completed" | "degraded" | string;
   modulesUsed: number;
   modulesTotal: number;
   validation?: OutputValidationTrace | null;
 }
-
 export type MemoryKind = "preference" | "viewpoint" | "context";
-
 export type MemoryOrigin = "userStated" | "modelInferred";
-
-export interface MemoryNote {
-  id: string;
+export type MemoryNote = Record<
+  "id" | "statement" | "rationale" | "quote" | "createdAt" | "updatedAt",
+  string
+> & {
   kind: MemoryKind;
   origin: MemoryOrigin;
-  statement: string;
-  rationale: string;
   sourceAnalysisIds: string[];
-  quote: string;
   active: boolean;
-  createdAt: string;
-  updatedAt: string;
-}
-
-export interface DreamSummary {
-  analyses: number;
-  added: number;
-  updated: number;
-  archived: number;
-  rejected: string[];
-}
-
+};
+export type DreamSummary = Record<
+  "analyses" | "added" | "updated" | "archived",
+  number
+> & { rejected: string[] };
 export interface MemoryOverview {
   items: MemoryNote[];
   dream: {
@@ -251,52 +204,45 @@ export interface MemoryOverview {
   dreamDue: boolean;
   enabled: boolean;
 }
-
 export interface StructuredAnalysis {
   answer: string;
   suggestions: AnalysisSuggestion[];
   facts: AnalysisClaim[];
   question: string | null;
 }
-
 export interface AnalysisSuggestion {
   action: string;
   why: string;
   factIndices: number[];
   unlessWhen: string;
 }
-
 export interface AnalysisClaim {
   statement: string;
   basis: "user_data" | "research_evidence";
   evidenceIds: string[];
   sourceRefs?: string[];
 }
-
 export interface OutputValidationTrace {
   status: "valid" | "repaired" | "failed";
   attempts: number;
   errors: string[];
-  /** The first output a repair replaced, kept for audit. */
   rejectedOutput?: string | null;
 }
-
-export interface AnalysisEvidenceReference {
-  attachments?: ResearchAttachment[];
-  assetName?: string;
-  evidenceType?: string;
-  claim?: string;
-  notes?: string;
-  stance?: string;
-  capturedAt?: string;
-  id: string;
-  title: string;
-  publisher: string;
-  sourceUrl: string;
-  sourceTier: string;
-  asOfDate: string;
-}
-
+export type AnalysisEvidenceReference = Record<
+  "id" | "title" | "publisher" | "sourceUrl" | "sourceTier" | "asOfDate",
+  string
+> &
+  Partial<
+    Record<
+      | "assetName"
+      | "evidenceType"
+      | "claim"
+      | "notes"
+      | "stance"
+      | "capturedAt",
+      string
+    >
+  > & { attachments?: U.ResearchAttachment[] };
 export interface ModelCallTrace {
   stage: string;
   label: string;
@@ -304,21 +250,17 @@ export interface ModelCallTrace {
   inputTokens?: number | null;
   outputTokens?: number | null;
 }
-
 export type DailyReviewScope = "holdingsAndWatch" | "holdingsOnly";
-
 export interface DailyReviewSettings {
   enabled: boolean;
   scheduleTime: string;
   scope: DailyReviewScope;
   webSearch: boolean;
 }
-
 export type DailyReviewTrigger = "scheduled" | "manual";
 export type DailyReviewRunStatus = "completed" | "degraded" | "failed";
 export type DailyReviewAiStatus =
   "completed" | "skippedNoModel" | "failed" | "empty";
-
 export type DailyReviewItemKind =
   | "portfolioSummary"
   | "holdingMove"
@@ -327,47 +269,41 @@ export type DailyReviewItemKind =
   | "watchSignal"
   | "aiInsight"
   | "externalClue";
-
 export type DailyReviewItemOrigin =
   "deterministicFact" | "officialFiling" | "aiReview" | "webClue";
-
 export type DailyReviewImportance = "high" | "medium" | "normal";
 export type MetricTone = "positive" | "negative" | "neutral";
-
 export interface DailyReviewMetric {
   label: string;
   value: string;
   tone: MetricTone;
   sensitive: boolean;
 }
-
-export interface DailyReviewSource {
-  label: string;
-  url: string;
-  publisher: string;
-  publishedOn: string;
-}
-
-export interface DailyReviewFeedItem {
-  id: string;
-  runId: string;
-  reviewDay: string;
+export type DailyReviewSource = Record<
+  "label" | "url" | "publisher" | "publishedOn",
+  string
+>;
+export type DailyReviewFeedItem = Record<
+  | "id"
+  | "runId"
+  | "reviewDay"
+  | "title"
+  | "summary"
+  | "body"
+  | "askPrompt"
+  | "createdAt",
+  string
+> & {
   kind: DailyReviewItemKind;
   origin: DailyReviewItemOrigin;
   importance: DailyReviewImportance;
-  title: string;
-  summary: string;
-  body: string;
   symbol?: string | null;
   assetName?: string | null;
   metrics: DailyReviewMetric[];
   sources: DailyReviewSource[];
   tags: string[];
-  askPrompt: string;
   readAt?: string | null;
-  createdAt: string;
-}
-
+};
 export interface DailyReviewRun {
   id: string;
   reviewDay: string;
@@ -380,7 +316,6 @@ export interface DailyReviewRun {
   announcementCount: number;
   createdAt: string;
 }
-
 export interface DailyReviewFeedQuery {
   day?: string;
   kind?: DailyReviewItemKind | "";
@@ -389,7 +324,6 @@ export interface DailyReviewFeedQuery {
   before?: string;
   limit?: number;
 }
-
 export interface DailyReviewFeedResponse {
   settings: DailyReviewSettings;
   timezone: string;
@@ -400,12 +334,10 @@ export interface DailyReviewFeedResponse {
   hasMore: boolean;
   nextBefore?: string | null;
 }
-
 export interface DailyReviewRunResult {
   run: DailyReviewRun;
   feed: DailyReviewFeedResponse;
 }
-
 export interface DailyReviewReadResult {
   ok: boolean;
   unreadCount: number;

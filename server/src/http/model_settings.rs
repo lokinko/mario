@@ -1,20 +1,11 @@
 //! AI model connections and analysis presets.
 use super::context::ModelSettingsContext;
-use crate::application::model_settings;
-use crate::models::{
-    analysis::AnalysisSettings,
-    connection::{
-        AccountModelCatalog, AccountModelCatalogInput, ModelConfig, ModelConfigInput,
-        ModelConnectionTest,
-    },
-};
-use crate::ports::ai_records::AnalysisPresets;
-use crate::AppResult;
-use axum::{
-    routing::{get, post},
-    Json, Router,
-};
-
+use crate::models::analysis::AnalysisSettings;
+use crate::models::connection::{AccountModelCatalog, AccountModelCatalogInput, ModelConfig};
+use crate::models::connection::{ModelConfigInput, ModelConnectionTest, ServerModelCatalog};
+use crate::{application::model_settings, ports::ai_records::AnalysisPresets};
+use axum::routing::{get, post};
+use axum::{Json, Router};
 pub(super) fn router() -> Router {
     Router::new()
         .route(
@@ -32,65 +23,13 @@ pub(super) fn router() -> Router {
             get(analysis_settings).put(save_analysis_settings),
         )
 }
-
-async fn model_config(state: ModelSettingsContext) -> AppResult<Json<ModelConfig>> {
-    Ok(Json(model_settings::configuration(
-        state.account(),
-        state.services().server.as_ref(),
-    )?))
-}
-
-async fn save_model_config(
-    state: ModelSettingsContext,
-    Json(input): Json<ModelConfigInput>,
-) -> AppResult<Json<ModelConfig>> {
-    Ok(Json(
-        model_settings::save(state.account(), input, state.services()).await?,
-    ))
-}
-
-async fn server_models(
-    state: ModelSettingsContext,
-) -> AppResult<Json<crate::models::connection::ServerModelCatalog>> {
-    Ok(Json(
-        model_settings::server_models(state.account(), state.services()).await?,
-    ))
-}
-
-async fn account_models(
-    state: ModelSettingsContext,
-    Json(input): Json<AccountModelCatalogInput>,
-) -> AppResult<Json<AccountModelCatalog>> {
-    Ok(Json(
-        model_settings::account_models(state.account(), input, state.services()).await?,
-    ))
-}
-
-async fn test_model_config(state: ModelSettingsContext) -> AppResult<Json<ModelConnectionTest>> {
-    Ok(Json(
-        model_settings::test_connection(
-            state.account(),
-            state.services().connector.as_ref(),
-            state.services().server.as_ref(),
-        )
-        .await?,
-    ))
-}
-
-async fn delete_model_key(state: ModelSettingsContext) -> AppResult<Json<ModelConfig>> {
-    Ok(Json(model_settings::delete_key(
-        state.account(),
-        state.services().server.as_ref(),
-    )?))
-}
-
-async fn analysis_settings(state: ModelSettingsContext) -> AppResult<Json<AnalysisSettings>> {
-    Ok(Json(state.presets().analysis_settings()?))
-}
-
-async fn save_analysis_settings(
-    state: ModelSettingsContext,
-    Json(settings): Json<AnalysisSettings>,
-) -> AppResult<Json<AnalysisSettings>> {
-    Ok(Json(state.presets().save_analysis_settings(settings)?))
+handlers! {
+    model_config(s: ModelSettingsContext) -> ModelConfig => model_settings::configuration(s.account(), s.services().server.as_ref())?;
+    save_model_config(s: ModelSettingsContext, Json(i): Json<ModelConfigInput>) -> ModelConfig => model_settings::save(s.account(), i, s.services()).await?;
+    server_models(s: ModelSettingsContext) -> ServerModelCatalog => model_settings::server_models(s.account(), s.services()).await?;
+    account_models(s: ModelSettingsContext, Json(i): Json<AccountModelCatalogInput>) -> AccountModelCatalog => model_settings::account_models(s.account(), i, s.services()).await?;
+    test_model_config(s: ModelSettingsContext) -> ModelConnectionTest => model_settings::test_connection(s.account(), s.services().connector.as_ref(), s.services().server.as_ref()).await?;
+    delete_model_key(s: ModelSettingsContext) -> ModelConfig => model_settings::delete_key(s.account(), s.services().server.as_ref())?;
+    analysis_settings(s: ModelSettingsContext) -> AnalysisSettings => s.presets().analysis_settings()?;
+    save_analysis_settings(s: ModelSettingsContext, Json(v): Json<AnalysisSettings>) -> AnalysisSettings => s.presets().save_analysis_settings(v)?;
 }

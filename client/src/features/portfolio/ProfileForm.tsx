@@ -1,61 +1,57 @@
-import { Button } from "antd";
-import { Callout } from "../../components/Callout";
 import { Save } from "lucide-react";
 import { saveProfile } from "../../api/portfolio";
-import type {
-  FinancialProfile,
-  ProfileField,
-  Snapshot,
-} from "../../types/user";
-import { NumberField } from "../../components/NumberField";
-import { profileFieldProvided, profileFields } from "./forms";
-
+import { Button, Callout, NumberField, Sel } from "../../components/ui";
+import type * as U from "../../types/user";
+const FIELDS: U.ProfileField[] = [
+  "monthlyIncome",
+  "monthlyExpense",
+  "emergencyFund",
+  "liabilities",
+  "horizonYears",
+  "maxDrawdownPct",
+];
 type ProfileAmount =
   "monthlyIncome" | "monthlyExpense" | "emergencyFund" | "liabilities";
-
-function validProfile(profile: FinancialProfile) {
-  return (
-    [
-      profile.monthlyIncome,
-      profile.monthlyExpense,
-      profile.liabilities,
-      profile.emergencyFund,
-    ].every((value) => Number.isFinite(value) && value >= 0 && value <= 1e15) &&
-    Number.isInteger(profile.horizonYears) &&
-    profile.horizonYears >= 0 &&
-    profile.horizonYears <= 80 &&
-    Number.isFinite(profile.maxDrawdownPct) &&
-    profile.maxDrawdownPct >= 0 &&
-    profile.maxDrawdownPct <= 100
-  );
-}
-
-export function ProfileForm({
-  profile,
-  savedBaseCurrency,
-  onChange: setProfile,
-  busy,
-  run,
-  onUpdate,
-  onSaved,
-  flash,
-}: {
-  profile: FinancialProfile;
+const provided = (p: U.FinancialProfile, k: U.ProfileField) =>
+  p.providedFields
+    ? p.providedFields.includes(k)
+    : p[k] > 0 &&
+      !(k === "horizonYears" && p[k] === 5) &&
+      !(k === "maxDrawdownPct" && p[k] === 15);
+const validProfile = (p: U.FinancialProfile) =>
+  [p.monthlyIncome, p.monthlyExpense, p.liabilities, p.emergencyFund].every(
+    (v) => Number.isFinite(v) && v >= 0 && v <= 1e15,
+  ) &&
+  Number.isInteger(p.horizonYears) &&
+  p.horizonYears >= 0 &&
+  p.horizonYears <= 80 &&
+  Number.isFinite(p.maxDrawdownPct) &&
+  p.maxDrawdownPct >= 0 &&
+  p.maxDrawdownPct <= 100;
+export function ProfileForm(p: {
+  profile: U.FinancialProfile;
   savedBaseCurrency: string;
-  onChange: (profile: FinancialProfile) => void;
+  onChange: (p: U.FinancialProfile) => void;
   busy: boolean;
   run: (task: () => Promise<void>) => Promise<void>;
-  onUpdate: (snapshot: Snapshot) => void;
+  onUpdate: (s: U.Snapshot) => void;
   onSaved?: () => void;
-  flash: (message: string) => void;
+  flash: (msg: string) => void;
 }) {
+  const {
+    profile,
+    savedBaseCurrency,
+    onChange: setProfile,
+    busy,
+    run,
+    onUpdate,
+    onSaved,
+    flash,
+  } = p;
   const valid = validProfile(profile);
-
-  const providedFields = (key: ProfileField, value: string) =>
-    profileFields.filter((field) =>
-      field === key ? value !== "" : profileFieldProvided(profile, field),
-    );
-  const setAmount = (key: ProfileAmount, value: string) => {
+  const nextProvided = (key: U.ProfileField, val: string) =>
+    FIELDS.filter((f) => (f === key ? val !== "" : provided(profile, f)));
+  const setAmount = (key: ProfileAmount, val: string) => {
     const exact = profile.exactAmounts ?? {
       monthlyIncome: String(profile.monthlyIncome),
       monthlyExpense: String(profile.monthlyExpense),
@@ -64,23 +60,11 @@ export function ProfileForm({
     };
     setProfile({
       ...profile,
-      [key]: Number(value),
-      providedFields: providedFields(key, value),
-      exactAmounts: { ...exact, [key]: value || "0" },
+      [key]: Number(val),
+      providedFields: nextProvided(key, val),
+      exactAmounts: { ...exact, [key]: val || "0" },
     });
   };
-  const amountField = (key: ProfileAmount, label: string) => (
-    <NumberField
-      label={label}
-      value={
-        profileFieldProvided(profile, key)
-          ? (profile.exactAmounts?.[key] ?? profile[key])
-          : ""
-      }
-      onChange={(value) => setAmount(key, value)}
-      prefix={profile.baseCurrency}
-    />
-  );
   const save = () => {
     if (busy || !valid) return;
     if (
@@ -93,9 +77,7 @@ export function ProfileForm({
     void run(async () => {
       const snapshot = await saveProfile({
         ...profile,
-        providedFields: profileFields.filter((key) =>
-          profileFieldProvided(profile, key),
-        ),
+        providedFields: FIELDS.filter((k) => provided(profile, k)),
       });
       setProfile(snapshot.profile);
       onUpdate(snapshot);
@@ -103,17 +85,15 @@ export function ProfileForm({
       flash("收支已保存");
     });
   };
-
   const summaryBits = [
     `记账币种 ${profile.baseCurrency}`,
-    profileFieldProvided(profile, "horizonYears")
+    provided(profile, "horizonYears")
       ? `期限 ${profile.horizonYears} 年`
       : null,
-    profileFieldProvided(profile, "maxDrawdownPct")
+    provided(profile, "maxDrawdownPct")
       ? `最大回撤 ${profile.maxDrawdownPct}%`
       : null,
   ].filter(Boolean);
-
   return (
     <section
       className="panel form-panel profile-panel"
@@ -133,18 +113,13 @@ export function ProfileForm({
           <div className="profile-currency-row">
             <label>
               <span>记账币种</span>
-              <select
-                aria-label="记账币种"
-                value={profile.baseCurrency}
-                disabled={busy}
-                onChange={(event) =>
-                  setProfile({ ...profile, baseCurrency: event.target.value })
-                }
-              >
-                {["CNY", "USD", "HKD", "EUR", "JPY", "GBP"].map((value) => (
-                  <option key={value}>{value}</option>
-                ))}
-              </select>
+              <Sel
+                label="记账币种"
+                v={profile.baseCurrency}
+                d={busy}
+                on={(v) => setProfile({ ...profile, baseCurrency: v })}
+                opts={["CNY", "USD", "HKD", "EUR", "JPY", "GBP"]}
+              />
             </label>
           </div>
           {!valid && (
@@ -155,49 +130,50 @@ export function ProfileForm({
           )}
           <form
             className="portfolio-form"
-            onSubmit={(event) => {
-              event.preventDefault();
-              save();
-            }}
+            onSubmit={(e) => (e.preventDefault(), save())}
           >
             <fieldset className="holding-fields" disabled={busy}>
               <div className="form-grid">
-                {amountField("monthlyIncome", "月收入")}
-                {amountField("monthlyExpense", "月支出")}
-                {amountField("liabilities", "负债")}
-                {amountField("emergencyFund", "备用金")}
-                <NumberField
-                  label="投资期限"
-                  value={
-                    profileFieldProvided(profile, "horizonYears")
-                      ? profile.horizonYears
-                      : ""
-                  }
-                  suffix="年"
-                  onChange={(value) =>
-                    setProfile({
-                      ...profile,
-                      horizonYears: value === "" ? 5 : Number(value),
-                      providedFields: providedFields("horizonYears", value),
-                    })
-                  }
-                />
-                <NumberField
-                  label="可承受最大回撤"
-                  value={
-                    profileFieldProvided(profile, "maxDrawdownPct")
-                      ? profile.maxDrawdownPct
-                      : ""
-                  }
-                  suffix="%"
-                  onChange={(value) =>
-                    setProfile({
-                      ...profile,
-                      maxDrawdownPct: value === "" ? 15 : Number(value),
-                      providedFields: providedFields("maxDrawdownPct", value),
-                    })
-                  }
-                />
+                {(
+                  [
+                    ["monthlyIncome", "月收入"],
+                    ["monthlyExpense", "月支出"],
+                    ["liabilities", "负债"],
+                    ["emergencyFund", "备用金"],
+                  ] as const
+                ).map(([k, l]) => (
+                  <NumberField
+                    key={k}
+                    label={l}
+                    value={
+                      provided(profile, k)
+                        ? (profile.exactAmounts?.[k] ?? profile[k])
+                        : ""
+                    }
+                    onChange={(v) => setAmount(k, v)}
+                    prefix={profile.baseCurrency}
+                  />
+                ))}
+                {(
+                  [
+                    ["horizonYears", "投资期限", "年", 5],
+                    ["maxDrawdownPct", "可承受最大回撤", "%", 15],
+                  ] as const
+                ).map(([k, l, suf, def]) => (
+                  <NumberField
+                    key={k}
+                    label={l}
+                    suffix={suf}
+                    value={provided(profile, k) ? profile[k] : ""}
+                    onChange={(v) =>
+                      setProfile({
+                        ...profile,
+                        [k]: v === "" ? def : Number(v),
+                        providedFields: nextProvided(k, v),
+                      })
+                    }
+                  />
+                ))}
               </div>
               <div className="form-actions">
                 <Button

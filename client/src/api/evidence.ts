@@ -1,47 +1,30 @@
-import { httpRequest } from "../lib/httpClient";
-import type {
-  ResearchEvidence,
-  ResearchEvidenceInput,
-  ResearchEvidenceTags,
-} from "../types/user";
-export async function getResearchEvidence(): Promise<ResearchEvidence[]> {
-  return httpRequest<ResearchEvidence[]>("/research-evidence");
-}
-
-export async function saveResearchEvidence(
-  evidence: ResearchEvidenceInput,
-): Promise<ResearchEvidence> {
-  return httpRequest<ResearchEvidence>("/research-evidence", {
-    method: "POST",
-    body: JSON.stringify(evidence),
-  });
-}
-
-export async function getResearchAttachment(
-  evidenceId: string,
-  attachmentId: string,
-): Promise<{ name: string; dataBase64: string }> {
-  return httpRequest(
-    `/research-evidence/${encodeURIComponent(evidenceId)}/attachments/${encodeURIComponent(attachmentId)}`,
+import { httpRequest, sendJson } from "../lib/httpClient";
+import type * as UserTypes from "../types/user";
+const enc = encodeURIComponent;
+export const getResearchEvidence = () =>
+  httpRequest<UserTypes.ResearchEvidence[]>("/research-evidence");
+export const saveResearchEvidence = (
+  evidence: UserTypes.ResearchEvidenceInput,
+) =>
+  sendJson<UserTypes.ResearchEvidence>("/research-evidence", "POST", evidence);
+export const getResearchAttachment = (eId: string, aId: string) =>
+  httpRequest<{ name: string; dataBase64: string }>(
+    `/research-evidence/${enc(eId)}/attachments/${enc(aId)}`,
   );
-}
-
-export async function setResearchEvidenceStatus(
+export const setResearchEvidenceStatus = (id: string, active: boolean) =>
+  sendJson<UserTypes.ResearchEvidence>(
+    `/research-evidence/${enc(id)}/status`,
+    "PUT",
+    {
+      active,
+    },
+  );
+export const setResearchEvidenceTags = (
   id: string,
-  active: boolean,
-): Promise<ResearchEvidence> {
-  return httpRequest<ResearchEvidence>(
-    `/research-evidence/${encodeURIComponent(id)}/status`,
-    { method: "PUT", body: JSON.stringify({ active }) },
+  tags: UserTypes.ResearchEvidenceTags,
+) =>
+  sendJson<UserTypes.ResearchEvidence>(
+    `/research-evidence/${enc(id)}/tags`,
+    "PUT",
+    tags,
   );
-}
-
-export async function setResearchEvidenceTags(
-  id: string,
-  tags: ResearchEvidenceTags,
-): Promise<ResearchEvidence> {
-  return httpRequest<ResearchEvidence>(
-    `/research-evidence/${encodeURIComponent(id)}/tags`,
-    { method: "PUT", body: JSON.stringify(tags) },
-  );
-}

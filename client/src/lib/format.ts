@@ -1,6 +1,4 @@
 const decimalPattern = /^-?\d+(?:\.\d+)?$/;
-
-// Round decimal source strings without passing through binary floating point.
 function decimalDisplay(value: string, digits: number, fixed = false) {
   const negative = value.startsWith("-");
   const [whole, fraction = ""] = value.replace(/^-/, "").split(".");
@@ -22,7 +20,6 @@ function decimalDisplay(value: string, digits: number, fixed = false) {
     text: integer + (decimals ? "." + decimals : ""),
   };
 }
-
 export function formatNumber(
   value: number | string,
   fractionDigits = 2,
@@ -43,7 +40,6 @@ export function formatNumber(
     .format(rounded === 0 ? 0 : rounded)
     .replace(/-/g, "−");
 }
-
 export function currencyDigits(currency = "CNY") {
   try {
     return (
@@ -56,11 +52,9 @@ export function currencyDigits(currency = "CNY") {
     return 2;
   }
 }
-
 export function formatAmount(value: number | string, currency = "CNY") {
   return formatNumber(value, currencyDigits(currency), true);
 }
-
 export function formatMoney(
   value: number | string,
   currency = "CNY",
@@ -90,7 +84,6 @@ export function formatMoney(
     return `${currency} ${formatted}`;
   }
 }
-
 export function formatSigned(
   value: number | string,
   formatter: (value: number | string) => string = (value) =>
@@ -100,7 +93,6 @@ export function formatSigned(
   const zero = !/[1-9]/.test(formatted.replace(/[^0-9]/g, ""));
   return !zero && !String(value).startsWith("-") ? "+" + formatted : formatted;
 }
-
 export function formatPercent(value: number | string) {
   return formatSigned(value) + "%";
 }

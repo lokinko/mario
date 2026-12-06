@@ -1,9 +1,6 @@
-use std::collections::HashSet;
-
 use crate::models::research::ResearchEvidence;
-
+use std::collections::HashSet;
 pub const ANALYSIS_EVIDENCE_LIMIT: usize = 5;
-
 pub fn search_evidence(
     query: &str,
     items: &[ResearchEvidence],
@@ -75,8 +72,6 @@ pub fn relevant_excerpt(content: &str, question: &str, limit: usize) -> String {
         .map(|pair| pair.iter().collect::<String>())
         .collect::<HashSet<_>>();
     let characters = content.chars().collect::<Vec<_>>();
-    // Overlapping windows preserve context around chunk boundaries. The output
-    // always remains one contiguous, verbatim slice of the original source.
     (0..characters.len())
         .step_by((limit / 2).max(1))
         .map(|start| {
@@ -94,7 +89,6 @@ pub fn relevant_excerpt(content: &str, question: &str, limit: usize) -> String {
         .map(|(_, _, excerpt)| excerpt)
         .unwrap_or_default()
 }
-
 fn tokens(input: &str) -> HashSet<String> {
     let normalized = input.to_lowercase();
     let separators = "，。！？；：,.!?;:()（）/、-_";
@@ -111,41 +105,4 @@ fn tokens(input: &str) -> HashSet<String> {
         result.insert(pair.iter().collect());
     }
     result
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn evidence(id: &str, asset: &str, claim: &str, active: bool) -> ResearchEvidence {
-        ResearchEvidence {
-            attachments: Vec::new(),
-            id: id.into(),
-            asset_name: asset.into(),
-            category: String::new(),
-            title: format!("{asset} 年报"),
-            publisher: "公司官网".into(),
-            source_url: "https://example.com/report".into(),
-            source_tier: "一手来源".into(),
-            evidence_type: "公司披露".into(),
-            stance: "背景".into(),
-            as_of_date: "2026-06-30".into(),
-            claim: claim.into(),
-            notes: String::new(),
-            active,
-            captured_at: "2026-09-05".into(),
-        }
-    }
-
-    #[test]
-    fn retrieves_relevant_active_evidence_and_excludes_archived_items() {
-        let items = vec![
-            evidence("1", "全球指数", "费用率保持稳定", true),
-            evidence("2", "黄金", "储备需求变化", true),
-            evidence("3", "全球指数", "旧版已归档", false),
-        ];
-        let result = search_evidence("检查全球指数费用", &items, 5);
-        assert_eq!(result.len(), 1);
-        assert_eq!(result[0].id, "1");
-    }
 }

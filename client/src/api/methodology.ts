@@ -1,14 +1,6 @@
-import { httpRequest } from "../lib/httpClient";
+import { httpRequest, sendJson } from "../lib/httpClient";
 import type { InvestmentMethodology } from "../types/user";
-export function getInvestmentMethodology(): Promise<InvestmentMethodology> {
-  return httpRequest<InvestmentMethodology>("/investment-methodology");
-}
-
-export function saveInvestmentMethodology(
-  prompt: string,
-): Promise<InvestmentMethodology> {
-  return httpRequest<InvestmentMethodology>("/investment-methodology", {
-    method: "PUT",
-    body: JSON.stringify({ prompt }),
-  });
-}
+export const getInvestmentMethodology = () =>
+  httpRequest<InvestmentMethodology>("/investment-methodology");
+export const saveInvestmentMethodology = (prompt: string) =>
+  sendJson<InvestmentMethodology>("/investment-methodology", "PUT", { prompt });

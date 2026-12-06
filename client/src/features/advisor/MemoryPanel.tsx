@@ -1,18 +1,14 @@
-import { useCallback, useEffect, useState } from "react";
 import { LoaderCircle } from "lucide-react";
-import { Badge } from "../../components/Badge";
-import { Callout } from "../../components/Callout";
-import { DataStamp } from "../../components/DataStamp";
+import { useCallback, useEffect, useState } from "react";
 import { deleteMemory, getMemory, setMemoryStatus } from "../../api/memory";
+import { Act, Badge, Callout, DataStamp } from "../../components/ui";
 import type { MemoryKind, MemoryNote, MemoryOverview } from "../../types/ai";
-
 const kinds: [MemoryKind, string][] = [
   ["preference", "偏好"],
   ["viewpoint", "观点"],
   ["context", "背景"],
 ];
-
-function Note({
+const Note = ({
   note,
   busy,
   onToggle,
@@ -24,55 +20,36 @@ function Note({
   onToggle: () => void;
   onDelete: () => void;
   onOpenAnalysis: (id: string) => void;
-}) {
-  return (
-    <li className={note.active ? "" : "muted"}>
-      <p>
-        {note.statement}{" "}
-        <Badge tone={note.origin === "userStated" ? "info" : "warning"}>
-          {note.origin === "userStated" ? "你的原话" : "模型归纳"}
-        </Badge>
-        {!note.active && <Badge>已归档</Badge>}
-      </p>
-      <p className="muted">理由：{note.rationale}</p>
-      {note.quote && <blockquote>{note.quote}</blockquote>}
-      <p className="muted">
-        来源：
-        {note.sourceAnalysisIds.map((id, index) => (
-          <button
-            key={id}
-            type="button"
-            className="text-button"
-            onClick={() => onOpenAnalysis(id)}
-          >
-            对话 {index + 1}
-          </button>
-        ))}
-        · <DataStamp date={new Date(note.updatedAt).toLocaleString("zh-CN")} />
-      </p>
-      <div className="form-actions">
-        <button
-          type="button"
-          className="text-button"
-          disabled={busy}
-          onClick={onToggle}
-        >
-          {note.active ? "归档" : "恢复"}
-        </button>
-        <button
-          type="button"
-          className="text-button danger-text"
-          disabled={busy}
-          onClick={onDelete}
-        >
-          删除
-        </button>
-      </div>
-    </li>
-  );
-}
-
-/** Lets the user inspect, archive and delete what the model remembers. */
+}) => (
+  <li className={note.active ? "" : "muted"}>
+    <p>
+      {note.statement}{" "}
+      <Badge tone={note.origin === "userStated" ? "info" : "warning"}>
+        {note.origin === "userStated" ? "你的原话" : "模型归纳"}
+      </Badge>
+      {!note.active && <Badge>已归档</Badge>}
+    </p>
+    <p className="muted">理由：{note.rationale}</p>
+    {note.quote && <blockquote>{note.quote}</blockquote>}
+    <p className="muted">
+      来源：
+      {note.sourceAnalysisIds.map((id, i) => (
+        <Act key={id} c="text-button" on={() => onOpenAnalysis(id)}>
+          对话 {i + 1}
+        </Act>
+      ))}
+      · <DataStamp date={new Date(note.updatedAt).toLocaleString("zh-CN")} />
+    </p>
+    <div className="form-actions">
+      <Act c="text-button" d={busy} on={onToggle}>
+        {note.active ? "归档" : "恢复"}
+      </Act>
+      <Act c="text-button danger-text" d={busy} on={onDelete}>
+        删除
+      </Act>
+    </div>
+  </li>
+);
 export function MemoryPanel({
   dreaming,
   dreamError,
@@ -84,32 +61,30 @@ export function MemoryPanel({
   onDream: () => void;
   onOpenAnalysis: (id: string) => void;
 }) {
-  const [overview, setOverview] = useState<MemoryOverview>();
-  const [busy, setBusy] = useState("");
-  const [error, setError] = useState("");
+  const [overview, setOverview] = useState<MemoryOverview>(),
+    [busy, setBusy] = useState(""),
+    [error, setError] = useState("");
   const load = useCallback(() => {
     setError("");
     return getMemory()
       .then(setOverview)
-      .catch((nextError) => setError(String(nextError)));
+      .catch((e) => setError(String(e)));
   }, []);
   useEffect(() => {
     if (!dreaming) void load();
   }, [dreaming, load]);
-
   const change = async (id: string, action: () => Promise<unknown>) => {
     setBusy(id);
     setError("");
     try {
       await action();
       await load();
-    } catch (nextError) {
-      setError(String(nextError));
+    } catch (e) {
+      setError(String(e));
     } finally {
       setBusy("");
     }
   };
-
   const last = overview?.dream.lastResult;
   return (
     <div className="memory-panel">
@@ -122,15 +97,14 @@ export function MemoryPanel({
               ? `${overview.pendingAnalyses} 次对话尚未整理`
               : "所有对话均已整理"}
           </span>
-          <button
-            type="button"
-            className="secondary"
-            disabled={dreaming || !overview.pendingAnalyses}
-            onClick={onDream}
+          <Act
+            c="secondary"
+            d={dreaming || !overview.pendingAnalyses}
+            on={onDream}
           >
             {dreaming && <LoaderCircle size={16} className="spin" />}
             {dreaming ? "整理中…" : "立即整理"}
-          </button>
+          </Act>
         </div>
       )}
       {dreamError && <Callout tone="danger">{dreamError}</Callout>}
@@ -149,16 +123,15 @@ export function MemoryPanel({
         <details>
           <summary>被拒绝的整理建议</summary>
           <ul>
-            {last.rejected.map((reason, index) => (
-              <li key={index}>{reason}</li>
+            {last.rejected.map((r, i) => (
+              <li key={i}>{r}</li>
             ))}
           </ul>
         </details>
       )}
       {overview?.items.length === 0 && <p className="empty">暂无长期记忆</p>}
       {kinds.map(([kind, label]) => {
-        const items =
-          overview?.items.filter((item) => item.kind === kind) ?? [];
+        const items = overview?.items.filter((it) => it.kind === kind) ?? [];
         return items.length ? (
           <section key={kind} aria-label={label}>
             <h3>{label}</h3>

@@ -8,26 +8,21 @@ export class AccountSession {
   private syncCount = 0;
   private writes = 0;
   private queue: Promise<unknown> = Promise.resolve();
-
   constructor(
     readonly token: string | undefined,
     readonly baseUrl: string,
   ) {}
-
   get signal() {
     return this.controller.signal;
   }
-
   assertActive() {
     if (this.signal.aborted)
       throw new Error("账号已切换，请在当前账号中重新操作。");
   }
-
   acceptRevision(value?: string) {
     this.assertActive();
     this.revision = value;
   }
-
   beginSync() {
     this.assertActive();
     this.syncCount++;
@@ -41,7 +36,6 @@ export class AccountSession {
       this.endSync();
     };
   }
-
   endSync() {
     this.syncCount = Math.max(0, this.syncCount - 1);
     if (this.syncCount) return;
@@ -49,12 +43,10 @@ export class AccountSession {
     this.running = undefined;
     this.finish = undefined;
   }
-
   blockStaleWrites(value: boolean) {
     this.assertActive();
     this.remoteUpdatePending = value;
   }
-
   async beforeDataWrite() {
     this.assertActive();
     while (this.running) {
@@ -66,7 +58,6 @@ export class AccountSession {
         "其他设备已更新资料。请先点击‘查看最新资料’，核对后再保存；你的输入仍保留在页面中。",
       );
   }
-
   markDataWrite() {
     this.assertActive();
     this.writes++;
@@ -77,11 +68,9 @@ export class AccountSession {
       this.writes--;
     };
   }
-
   hasDataWrites() {
     return this.writes > 0;
   }
-
   /** Callers select which edits need ordering; queued work never survives its session. */
   enqueue<T>(work: () => Promise<T>): Promise<T> {
     const result = this.queue
@@ -93,7 +82,6 @@ export class AccountSession {
     this.queue = result;
     return result;
   }
-
   dispose() {
     this.controller.abort(new Error("账号已切换，请在当前账号中重新操作。"));
     this.revision = undefined;
@@ -101,9 +89,7 @@ export class AccountSession {
     this.endSync();
   }
 }
-
 let active: AccountSession | undefined;
-
 export function accountSession(token: string | undefined, baseUrl: string) {
   if (!active || active.token !== token || active.baseUrl !== baseUrl) {
     resetAccountSession();
@@ -111,7 +97,6 @@ export function accountSession(token: string | undefined, baseUrl: string) {
   }
   return active;
 }
-
 /** Also invalidate A → B → A requests, even when the token eventually matches. */
 export function resetAccountSession() {
   active?.dispose();

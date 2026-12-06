@@ -1,12 +1,8 @@
 //! Persistence adapters for owned record capabilities; transactions remain in their repositories.
 use crate::db::Database;
-use crate::{
-    models::analysis::{AnalysisHistoryItem, AnalysisSettings, StoredAnalysis},
-    AppResult,
-};
-
+use crate::models::analysis::{AnalysisHistoryItem, AnalysisSettings, StoredAnalysis};
 use crate::ports::ai_records::{AnalysisArchive, AnalysisPresets};
-
+use crate::AppResult;
 impl AnalysisArchive for Database {
     fn analysis_history(&self) -> AppResult<Vec<AnalysisHistoryItem>> {
         Database::analysis_history(self)
@@ -15,7 +11,6 @@ impl AnalysisArchive for Database {
         Database::analysis(self, id)
     }
 }
-
 impl AnalysisPresets for Database {
     fn analysis_settings(&self) -> AppResult<AnalysisSettings> {
         Database::analysis_settings(self)

@@ -1,31 +1,18 @@
 use super::{bearer, HostedState};
-use crate::{
-    accounts::activity::{Page, UsageDashboard},
-    AppError, AppResult,
-};
-use axum::{
-    extract::{Query, State},
-    http::HeaderMap,
-    Json,
-};
+use crate::accounts::activity::{Page, UsageDashboard};
+use crate::{AppError, AppResult};
+use axum::extract::{Query, State};
+use axum::http::HeaderMap;
+use axum::Json;
 use serde::Deserialize;
 use std::sync::Arc;
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(super) struct ActivityInput {
-    page: Page,
-}
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(super) struct DashboardQuery {
-    #[serde(default = "default_days")]
-    days: i64,
+st! {
+    #[derive(Deserialize)] #[serde(deny_unknown_fields)] pub(super) struct ActivityInput { page: Page }
+    #[derive(Deserialize)] #[serde(deny_unknown_fields)] pub(super) struct DashboardQuery { #[serde(default = "default_days")] days: i64 }
 }
 fn default_days() -> i64 {
     30
 }
-
 pub(super) async fn record(
     State(host): State<Arc<HostedState>>,
     headers: HeaderMap,
@@ -42,13 +29,7 @@ pub(super) async fn record(
         .map_err(|_| AppError::Busy("活跃度记录暂时不可用".into()))??;
     Ok(Json(serde_json::json!({"ok":true})))
 }
-#[derive(serde::Serialize)]
-#[serde(rename_all = "camelCase")]
-pub(super) struct Dashboard {
-    #[serde(flatten)]
-    usage: UsageDashboard,
-    market_prices: crate::models::market::monitor::PriceCollectionDashboard,
-}
+st! { #[derive(serde::Serialize)] #[serde(rename_all = "camelCase")] pub(super) struct Dashboard { #[serde(flatten)] usage: UsageDashboard, market_prices: crate::models::market::monitor::PriceCollectionDashboard } }
 pub(super) async fn dashboard(
     State(host): State<Arc<HostedState>>,
     headers: HeaderMap,
@@ -63,7 +44,6 @@ pub(super) async fn dashboard(
     let prices = host.public_prices.clone();
     Ok(Json(
         tokio::task::spawn_blocking(move || {
-            // Account authority checks the current database role before public operational data is read.
             let usage = accounts.usage_dashboard(&user, query.days)?;
             let market_prices = prices.collection_dashboard(query.days)?;
             Ok::<_, AppError>(Dashboard {

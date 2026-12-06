@@ -1,5 +1,4 @@
 import type { WatchGridPlan, WatchRow } from "../../api/watch";
-
 export interface PriceGridGenerator {
   basePrice: string;
   stepUnit: "pct" | "price";
@@ -9,18 +8,15 @@ export interface PriceGridGenerator {
   buySize: string;
   sellSize: string;
 }
-
 const priceInput = /^\d+(\.\d{1,2})?$/;
 export const cents = (text: string) =>
   priceInput.test(text.trim()) ? Math.round(Number(text) * 100) : NaN;
 export const priceText = (value: number) => (value / 100).toFixed(2);
-
 /** The TTM dividend is usable only when the server published dividend reference prices. */
 export const gridDividend = (row: WatchRow) =>
   row.dividendPrices.length && row.latest?.dividendPerShare
     ? Number(row.latest.dividendPerShare)
     : null;
-
 /** Display aid only: the yield implied by the current TTM dividend per share. */
 export function yieldAtPrice(dividend: number | null, price: string) {
   const value = cents(price);
@@ -35,8 +31,6 @@ export function priceAtYield(dividend: number | null, yieldPct: string) {
   if (!dividend || !yieldPct.trim() || !(value > 0) || value > 100) return "";
   return priceText(Math.round((dividend / value) * 10_000));
 }
-
-// This creates editable price levels only. Shares, money and returns stay on the server.
 export function generatePriceLevels(g: PriceGridGenerator) {
   const base = cents(g.basePrice);
   const step = Number(g.step);

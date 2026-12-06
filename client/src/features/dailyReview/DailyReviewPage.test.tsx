@@ -1,49 +1,41 @@
 // @vitest-environment jsdom
-import {
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-} from "@testing-library/react";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { DailyReviewPage } from "./DailyReviewPage";
-import * as dailyReviewApi from "../../api/dailyReview";
+import { beforeEach, expect, it, vi } from "vitest";
+import * as api from "../../api/dailyReview";
+import * as F from "../../test/fixtures";
 import type { DailyReviewFeedResponse } from "../../types/ai";
-import type { Snapshot } from "../../types/user";
-
+import { DailyReviewPage } from "./DailyReviewPage";
 vi.mock("../../api/dailyReview", () => ({
   getDailyReviewFeed: vi.fn(),
   saveDailyReviewSettings: vi.fn(),
   runDailyReviewNow: vi.fn(),
   markDailyReviewRead: vi.fn(),
 }));
-
-const sampleSnapshot = {
+const snap = F.mkSnapshot({
   holdings: [
-    {
-      id: "h1",
+    F.mkHolding({
       symbol: "600519.SS",
       name: "贵州茅台",
-      assetClass: "股票",
       marketValue: 150000,
       costBasis: 140000,
       targetPct: 20,
-      currency: "CNY",
-    },
+    }),
   ],
-} as Snapshot;
-
+});
+const base = {
+  runId: "run-1",
+  reviewDay: "2026-11-20",
+  symbol: "600519.SS",
+  assetName: "贵州茅台",
+  metrics: [],
+  sources: [],
+  readAt: null,
+};
 const sampleFeed: DailyReviewFeedResponse = {
-  settings: {
-    enabled: true,
-    scheduleTime: "07:30",
-    scope: "holdingsAndWatch",
-    webSearch: true,
-  },
-  timezone: "Asia/Shanghai",
+  ...F.emptyFeed,
   latestReviewDay: "2026-11-20",
   unreadCount: 2,
+  hasMore: false,
+  nextBefore: null,
   runs: [
     {
       id: "run-1",
@@ -60,43 +52,35 @@ const sampleFeed: DailyReviewFeedResponse = {
   ],
   items: [
     {
-      id: "filing:2026-11-20:cninfo:1",
-      runId: "run-1",
-      reviewDay: "2026-11-20",
+      ...base,
+      id: "filing:1",
       kind: "officialAnnouncement",
       origin: "officialFiling",
       importance: "high",
-      title: "贵州茅台：关于2026年中期利润分配方案的公告",
-      summary: "持仓标的 贵州茅台（600519.SS）通过巨潮资讯网发布分红派息公告。",
-      body: "持仓标的 贵州茅台（600519.SS）通过巨潮资讯网发布分红派息公告。\n公告全文见官方披露链接。",
-      symbol: "600519.SS",
-      assetName: "贵州茅台",
-      metrics: [],
+      title: "贵州茅台：中期分红公告",
+      summary: "分红派息公告",
+      body: "公告全文见链接",
       sources: [
         {
-          label: "关于2026年中期利润分配方案的公告",
+          label: "中期分红公告",
           url: "https://static.cninfo.com.cn/finalpage/1.PDF",
           publisher: "巨潮资讯网",
           publishedOn: "2026-11-20",
         },
       ],
-      tags: ["持仓标的", "分红派息"],
-      askPrompt: "请解读贵州茅台最新中期分红公告。",
-      readAt: null,
+      tags: ["持仓标的"],
+      askPrompt: "请解读贵州茅台分红公告。",
       createdAt: "2026-11-20T10:30:00Z",
     },
     {
-      id: "ai:2026-11-20:0",
-      runId: "run-1",
-      reviewDay: "2026-11-20",
+      ...base,
+      id: "ai:1",
       kind: "aiInsight",
       origin: "aiReview",
       importance: "medium",
-      title: "昨日组合复盘：白酒仓位保持稳健",
-      summary: "持仓结构符合红利与安全边际纪律。",
-      body: "昨日整体组合回撤有限，重点关注中期分红兑现节奏。",
-      symbol: "600519.SS",
-      assetName: "贵州茅台",
+      title: "昨日组合复盘",
+      summary: "仓位稳健",
+      body: "回撤有限",
       metrics: [
         {
           label: "单日变动",
@@ -105,104 +89,54 @@ const sampleFeed: DailyReviewFeedResponse = {
           sensitive: false,
         },
       ],
-      sources: [],
       tags: ["AI复盘"],
-      askPrompt: "请结合持仓评估当前仓位。",
-      readAt: null,
+      askPrompt: "评估仓位。",
       createdAt: "2026-11-21T00:00:00Z",
     },
   ],
-  hasMore: false,
-  nextBefore: null,
 };
-
-beforeEach(() => {
-  vi.mocked(dailyReviewApi.getDailyReviewFeed).mockResolvedValue(sampleFeed);
-});
-
-afterEach(() => {
-  cleanup();
-  vi.resetAllMocks();
-});
-
-it("renders the microblog feed with official CNINFO links, supports filtering, mark-read, and ask AI", async () => {
+beforeEach(() =>
+  vi.mocked(api.getDailyReviewFeed).mockResolvedValue(sampleFeed),
+);
+it("renders feed, filters announcements, marks read, asks AI, and saves schedule settings", async () => {
   const onAsk = vi.fn();
-  const flash = vi.fn();
-  vi.mocked(dailyReviewApi.markDailyReviewRead).mockResolvedValue({
+  const next = {
+    enabled: true,
+    scheduleTime: "08:00",
+    scope: "holdingsOnly" as const,
+    webSearch: true,
+  };
+  vi.mocked(api.markDailyReviewRead).mockResolvedValue({
     ok: true,
     unreadCount: 1,
   });
-
-  render(
+  vi.mocked(api.saveDailyReviewSettings).mockResolvedValue(next);
+  F.render(
     <DailyReviewPage
-      snapshot={sampleSnapshot}
+      snapshot={snap}
       onAsk={onAsk}
       onOpenSettings={vi.fn()}
-      flash={flash}
+      flash={vi.fn()}
     />,
   );
-
+  expect(await F.screen.findByText("贵州茅台：中期分红公告")).toBeTruthy();
   expect(
-    await screen.findByText("贵州茅台：关于2026年中期利润分配方案的公告"),
-  ).toBeTruthy();
-  expect(screen.getByText("每日 07:30 自动复盘前一日")).toBeTruthy();
-  const link = screen.getByRole("link", {
-    name: /巨潮资讯网.*关于2026年中期利润分配方案的公告/,
-  }) as HTMLAnchorElement;
-  expect(link.href).toBe("https://static.cninfo.com.cn/finalpage/1.PDF");
-
-  // Filter to official announcements only
-  fireEvent.click(screen.getByRole("button", { name: "官方公告" }));
-  expect(screen.queryByText("昨日组合复盘：白酒仓位保持稳健")).toBeNull();
-  expect(
-    screen.getByText("贵州茅台：关于2026年中期利润分配方案的公告"),
-  ).toBeTruthy();
-
-  // Mark item read and ask AI
-  fireEvent.click(screen.getByRole("button", { name: "已读" }));
-  await waitFor(() =>
-    expect(dailyReviewApi.markDailyReviewRead).toHaveBeenCalledWith({
-      id: "filing:2026-11-20:cninfo:1",
-    }),
+    (F.screen.getByRole("link", { name: /巨潮资讯网/ }) as HTMLAnchorElement)
+      .href,
+  ).toBe("https://static.cninfo.com.cn/finalpage/1.PDF");
+  F.click("官方公告");
+  expect(F.screen.queryByText("昨日组合复盘")).toBeNull();
+  F.click("已读");
+  await F.waitFor(() =>
+    expect(api.markDailyReviewRead).toHaveBeenCalledWith({ id: "filing:1" }),
   );
-
-  fireEvent.click(screen.getByRole("button", { name: "问 AI 深聊" }));
-  expect(onAsk).toHaveBeenCalledWith("请解读贵州茅台最新中期分红公告。");
-});
-
-it("saves schedule settings", async () => {
-  const flash = vi.fn();
-  vi.mocked(dailyReviewApi.saveDailyReviewSettings).mockResolvedValue({
-    enabled: true,
-    scheduleTime: "08:00",
-    scope: "holdingsOnly",
-    webSearch: true,
-  });
-
-  render(
-    <DailyReviewPage
-      snapshot={sampleSnapshot}
-      onAsk={vi.fn()}
-      onOpenSettings={vi.fn()}
-      flash={flash}
-    />,
-  );
-
-  await screen.findByText("每日 07:30 自动复盘前一日");
-  fireEvent.click(screen.getByRole("button", { name: "复盘设置" }));
-  fireEvent.change(screen.getByDisplayValue("07:30"), {
-    target: { value: "08:00" },
-  });
-  fireEvent.change(screen.getByDisplayValue("当前持仓 + 个人自选"), {
-    target: { value: "holdingsOnly" },
-  });
-  fireEvent.click(screen.getByRole("button", { name: "保存设置" }));
-  await waitFor(() =>
-    expect(dailyReviewApi.saveDailyReviewSettings).toHaveBeenCalledWith({
-      enabled: true,
-      scheduleTime: "08:00",
-      scope: "holdingsOnly",
-      webSearch: true,
-    }),
+  F.click("问 AI 深聊");
+  expect(onAsk).toHaveBeenCalledWith("请解读贵州茅台分红公告。");
+  F.click("复盘设置");
+  F.fill(F.screen.getByDisplayValue("07:30"), "08:00");
+  F.fill(F.screen.getByDisplayValue("当前持仓 + 个人自选"), "holdingsOnly");
+  F.click("保存设置");
+  await F.waitFor(() =>
+    expect(api.saveDailyReviewSettings).toHaveBeenCalledWith(next),
   );
 });

@@ -1,5 +1,4 @@
 import { initialView, type View } from "./navigation";
-
 let dailyReviewPromise: Promise<{
   default: typeof import("../features/dailyReview/DailyReviewPage").DailyReviewPage;
 }> | null = null;
@@ -24,42 +23,36 @@ let modelSettingsPromise: Promise<{
 let serverDataPromise: Promise<{
   default: typeof import("../features/account/ServerData").ServerData;
 }> | null = null;
-
 export function loadDailyReview() {
   dailyReviewPromise ??= import("../features/dailyReview/DailyReviewPage").then(
     (m) => ({ default: m.DailyReviewPage }),
   );
   return dailyReviewPromise;
 }
-
 export function loadBuyWatch() {
   buyWatchPromise ??= import("../features/watch/BuyWatch").then((m) => ({
     default: m.BuyWatch,
   }));
   return buyWatchPromise;
 }
-
 export function loadMyFacts() {
   myFactsPromise ??= import("../features/portfolio/MyFacts").then((m) => ({
     default: m.MyFacts,
   }));
   return myFactsPromise;
 }
-
 export function loadEvidenceWorkbench() {
   evidencePromise ??= import("../features/evidence/EvidenceWorkbench").then(
     (m) => ({ default: m.EvidenceWorkbench }),
   );
   return evidencePromise;
 }
-
 export function loadAdvisor() {
   advisorPromise ??= import("../features/advisor/Advisor").then((m) => ({
     default: m.Advisor,
   }));
   return advisorPromise;
 }
-
 export function loadInvestmentMethodology() {
   methodologyPromise ??=
     import("../features/methodology/InvestmentMethodology").then((m) => ({
@@ -67,21 +60,18 @@ export function loadInvestmentMethodology() {
     }));
   return methodologyPromise;
 }
-
 export function loadModelSettings() {
   modelSettingsPromise ??= import("../features/settings/ModelSettings").then(
     (m) => ({ default: m.ModelSettings }),
   );
   return modelSettingsPromise;
 }
-
 export function loadServerData() {
   serverDataPromise ??= import("../features/account/ServerData").then((m) => ({
     default: m.ServerData,
   }));
   return serverDataPromise;
 }
-
 /** Preload a route chunk on hover/focus or startup to remove tab switch latency. */
 export function preloadView(view: View) {
   switch (view) {
@@ -109,7 +99,6 @@ export function preloadView(view: View) {
       break;
   }
 }
-
 /** Warm the initial route chunk while credentials or snapshot are in flight. */
 export function preloadInitialRoute() {
   preloadView(initialView());

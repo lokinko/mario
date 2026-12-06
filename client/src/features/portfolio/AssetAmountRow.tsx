@@ -1,43 +1,25 @@
-import { Money } from "../../components/AmountPrivacy";
-import type {
-  DataIssue,
-  Holding,
-  AccountingHolding,
-  StockOptionTotals,
-} from "../../types/user";
-import {
-  formatAmount,
-  formatNumber,
-  formatPercent,
-  formatSigned,
-} from "../../lib/format";
-import { Badge } from "../../components/Badge";
-import { Menu } from "../../components/Menu";
+import { Act, Badge, Menu, Money } from "../../components/ui";
+import * as Fmt from "../../lib/format";
+import type * as U from "../../types/user";
 import { isClosedHolding, unrealizedProfit } from "./holdingMetrics";
-function priceText(value: number | string) {
-  return formatNumber(value, 2, true);
-}
-
-export function AssetAmountRow({
-  holding,
-  realizedPnl,
-  onOpen,
-  onEdit,
-  onDelete,
-  onTrade,
-  confirmedOn,
-  disabled = false,
-  canDelete = true,
-  exact,
-  optionTotals,
-  issues = [],
-  onRepair,
-  source,
-  observedOn,
-}: {
-  holding: Holding;
-  issues?: DataIssue[];
-  onRepair?: (issue: DataIssue) => void;
+const ISSUE_LABEL: Record<U.DataIssue["code"], string> = {
+  missingFxRate: "补汇率",
+  pendingCorporateAction: "确认拆合股",
+  quarantinedTrades: "修复交易链",
+  cashNeedsReconciliation: "核对存款",
+  invalidTargetWeights: "编辑目标权重",
+};
+const REF_STATUS = new Set([
+  "unconfirmed",
+  "provisional",
+  "corporate_pending_price",
+]);
+const pnlCls = (v: number | string | null | undefined) =>
+  v == null || Number(v) === 0 ? "" : Number(v) > 0 ? "gain" : "loss";
+export function AssetAmountRow(p: {
+  holding: U.Holding;
+  issues?: U.DataIssue[];
+  onRepair?: (issue: U.DataIssue) => void;
   source?: string;
   observedOn?: string;
   realizedPnl?: number | string;
@@ -48,53 +30,64 @@ export function AssetAmountRow({
   confirmedOn?: string;
   disabled?: boolean;
   canDelete?: boolean;
-  exact?: AccountingHolding;
-  optionTotals?: StockOptionTotals;
+  exact?: U.AccountingHolding;
+  optionTotals?: U.StockOptionTotals;
 }) {
-  const investment = holding.assetClass !== "现金";
-  const closed =
-    isClosedHolding(holding, realizedPnl != null || Boolean(optionTotals)) &&
-    !optionTotals?.openContracts;
-  const pnl = optionTotals
-    ? optionTotals.unrealizedProfit
-    : exact
-      ? exact.unrealizedProfit
-      : unrealizedProfit(holding, realizedPnl != null);
-  const settled = exact ? exact.settledProfit : realizedPnl;
-  const color = (value: number | string | null | undefined) =>
-    value == null || Number(value) === 0
-      ? ""
-      : Number(value) > 0
-        ? "gain"
-        : "loss";
-  const money = (value: number | string) =>
-    formatAmount(value, holding.currency);
+  const {
+    holding: h,
+    disabled = false,
+    canDelete = true,
+    exact,
+    optionTotals,
+    issues = [],
+  } = p;
+  const inv = h.assetClass !== "现金",
+    unusable = exact?.usable === false,
+    closed =
+      isClosedHolding(h, p.realizedPnl != null || Boolean(optionTotals)) &&
+      !optionTotals?.openContracts,
+    pnl = optionTotals
+      ? optionTotals.unrealizedProfit
+      : exact
+        ? exact.unrealizedProfit
+        : unrealizedProfit(h, p.realizedPnl != null),
+    settled = exact ? exact.settledProfit : p.realizedPnl,
+    money = (v: number | string) => Fmt.formatAmount(v, h.currency),
+    qtyText =
+      unusable || h.quantity == null
+        ? "—"
+        : Fmt.formatNumber(exact?.quantity ?? h.quantity, 4),
+    priceTxt =
+      unusable || h.currentPrice == null
+        ? "—"
+        : Fmt.formatNumber(exact?.currentPrice ?? h.currentPrice, 2, true),
+    costTxt =
+      unusable || h.costPrice == null
+        ? "—"
+        : Fmt.formatNumber(exact?.costPrice ?? h.costPrice, 2, true);
   return (
     <div
-      className={`asset-list-row${investment ? "" : " cash-list-row"}${closed ? " closed-holding" : ""}`}
+      className={`asset-list-row${inv ? "" : " cash-list-row"}${closed ? " closed-holding" : ""}`}
       role="row"
-      onClick={(event) => {
-        if (
-          !disabled &&
-          !(event.target as HTMLElement).closest("button, .menu")
-        )
-          (onOpen ?? onEdit)();
+      onClick={(e) => {
+        if (!disabled && !(e.target as HTMLElement).closest("button, .menu"))
+          (p.onOpen ?? p.onEdit)();
       }}
     >
       <div role="cell" className="asset-identity">
-        <button
-          className="text-button asset-name"
-          disabled={disabled}
-          onClick={onOpen ?? onEdit}
-          aria-label={"查看 " + holding.name}
+        <Act
+          c="text-button asset-name"
+          d={disabled}
+          on={p.onOpen ?? p.onEdit}
+          label={"查看 " + h.name}
         >
-          <strong>{holding.name}</strong>
-        </button>
-        {!investment && <small>{holding.currency}</small>}
-        {investment && (holding.symbol || optionTotals || closed) && (
+          <strong>{h.name}</strong>
+        </Act>
+        {!inv && <small>{h.currency}</small>}
+        {inv && (h.symbol || optionTotals || closed) && (
           <small>
-            {holding.symbol}
-            {optionTotals ? `${holding.symbol ? " · " : ""}含关联期权` : ""}
+            {h.symbol}
+            {optionTotals ? `${h.symbol ? " · " : ""}含关联期权` : ""}
             {closed && <Badge>已清仓</Badge>}
           </small>
         )}
@@ -104,110 +97,66 @@ export function AssetAmountRow({
             key={`${issue.code}-${issue.holdingIds.join()}`}
           >
             <Badge tone="warning">{issue.message}</Badge>
-            <button
-              className="text-button"
-              disabled={disabled}
-              onClick={() => onRepair?.(issue)}
-            >
-              {
-                {
-                  missingFxRate: "补汇率",
-                  pendingCorporateAction: "确认拆合股",
-                  quarantinedTrades: "修复交易链",
-                  cashNeedsReconciliation: "核对存款",
-                  invalidTargetWeights: "编辑目标权重",
-                }[issue.code]
-              }
-            </button>
+            <Act c="text-button" d={disabled} on={() => p.onRepair?.(issue)}>
+              {ISSUE_LABEL[issue.code]}
+            </Act>
           </div>
         ))}
       </div>
-      {investment && (
+      {inv && (
         <>
           <div role="cell" data-label="数量" className="num">
-            <span className="desktop-quantity">
-              {" "}
-              {exact?.usable === false || holding.quantity == null
-                ? "—"
-                : formatNumber(exact?.quantity ?? holding.quantity, 4)}
-            </span>
+            <span className="desktop-quantity">{qtyText}</span>
             <span className="mobile-quantity">
-              数量{" "}
-              {exact?.usable === false || holding.quantity == null
-                ? "—"
-                : formatNumber(exact?.quantity ?? holding.quantity, 4)}{" "}
-              · 现价{" "}
-              <Money>
-                {exact?.usable === false || holding.currentPrice == null
-                  ? "—"
-                  : priceText(exact?.currentPrice ?? holding.currentPrice)}
-              </Money>
+              数量 {qtyText} · 现价 <Money>{priceTxt}</Money>
             </span>
           </div>
           <div role="cell" data-label="现价 / 成本价" className="num">
             <Money
-              title={`${observedOn || holding.valuationDate || "日期未记录"} · ${source || "手工估值"}`}
+              title={`${p.observedOn || h.valuationDate || "日期未记录"} · ${p.source || "手工估值"}`}
             >
-              {exact?.usable === false || holding.currentPrice == null
-                ? "—"
-                : priceText(exact?.currentPrice ?? holding.currentPrice)}
+              {priceTxt}
             </Money>
             <small>
-              成本{" "}
-              <Money>
-                {exact?.usable === false || holding.costPrice == null
-                  ? "—"
-                  : priceText(exact?.costPrice ?? holding.costPrice)}
-              </Money>
+              成本 <Money>{costTxt}</Money>
             </small>
           </div>
         </>
       )}
       <div
         role="cell"
-        data-label={investment ? "市值" : "余额"}
+        data-label={inv ? "市值" : "余额"}
         className="asset-value"
       >
         <Money as="strong" className="num">
-          {exact && !exact.usable
-            ? "—"
-            : money(exact?.marketValue ?? holding.marketValue)}
+          {unusable ? "—" : money(exact?.marketValue ?? h.marketValue)}
         </Money>
-        {investment &&
-          exact?.priceStatus &&
-          ["unconfirmed", "provisional", "corporate_pending_price"].includes(
-            exact.priceStatus,
-          ) && (
-            <Badge title={`参考价 · ${holding.valuationDate || "日期待补"}`}>
-              参考价
-            </Badge>
-          )}
+        {inv && exact?.priceStatus && REF_STATUS.has(exact.priceStatus) && (
+          <Badge title={`参考价 · ${h.valuationDate || "日期待补"}`}>
+            参考价
+          </Badge>
+        )}
       </div>
-      {!investment && (
+      {!inv ? (
         <div role="cell" className="cash-confirmed-date" data-label="核对日期">
-          {confirmedOn || holding.valuationDate || "—"}
+          {p.confirmedOn || h.valuationDate || "—"}
         </div>
-      )}
-      {investment && (
+      ) : (
         <>
           <div
             role="cell"
             data-label="浮动盈亏"
-            className={exact?.usable === false ? "" : color(pnl)}
+            className={unusable ? "" : pnlCls(pnl)}
           >
             <Money className="num">
-              {exact && !exact.usable
-                ? "—"
-                : pnl == null
-                  ? "—"
-                  : formatSigned(pnl, money)}
+              {unusable || pnl == null ? "—" : Fmt.formatSigned(pnl, money)}
             </Money>
             <small>
-              {exact?.usable === false ? null : !optionTotals &&
+              {unusable ? null : !optionTotals &&
                 pnl != null &&
-                holding.costBasis > 0 ? (
+                h.costBasis > 0 ? (
                 <span className="pnl-percent num">
-                  {formatPercent((Number(pnl) / holding.costBasis) * 100)}
+                  {Fmt.formatPercent((Number(pnl) / h.costBasis) * 100)}
                 </span>
               ) : optionTotals ? (
                 "股票与期权合计"
@@ -221,33 +170,25 @@ export function AssetAmountRow({
           <div
             role="cell"
             data-label="已结算收益"
-            className={`num ${exact && !exact.usable ? "" : color(settled)}`}
+            className={`num ${unusable ? "" : pnlCls(settled)}`}
           >
             <Money>
-              {exact && !exact.usable
+              {unusable || settled == null
                 ? "—"
-                : settled == null
-                  ? "—"
-                  : formatSigned(settled, money)}
+                : Fmt.formatSigned(settled, money)}
             </Money>
           </div>
         </>
       )}
       <div role="cell" className="row-actions">
         <Menu
-          label={holding.name + "更多操作"}
+          label={h.name + "更多操作"}
           disabled={disabled}
           items={[
-            { label: "编辑 " + holding.name, action: onEdit },
-            ...(onTrade ? [{ label: "记录交易", action: onTrade }] : []),
+            { label: "编辑 " + h.name, action: p.onEdit },
+            ...(p.onTrade ? [{ label: "记录交易", action: p.onTrade }] : []),
             ...(canDelete
-              ? [
-                  {
-                    label: "删除 " + holding.name,
-                    action: onDelete,
-                    danger: true,
-                  },
-                ]
+              ? [{ label: "删除 " + h.name, action: p.onDelete, danger: true }]
               : []),
           ]}
         />

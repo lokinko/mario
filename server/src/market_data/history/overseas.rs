@@ -1,58 +1,42 @@
 //! Exact overseas security resolution and independent split evidence; no account state.
-use super::{
-    bad, chart, decimal, eastmoney_methodology_url, history_start, is_a_share_stock,
-    is_mainland_fund, source_error, yahoo_splits, PublicMarketSource,
-};
-use crate::{
-    models::market::{
-        eastmoney::{security, Security},
-        history::{DailyPrice, PriceHistory},
-        quotes::SplitEvent,
-    },
-    AppError, AppResult,
-};
-use chrono::{NaiveDate, Utc};
-use rust_decimal::Decimal;
+use super::{bad, build_eastmoney_history, chart, cn_today, ensure_ok, parse_ratio_split};
+use super::{source_error, yahoo_splits, PublicMarketSource};
+use crate::models::market as mm;
+use crate::models::market::eastmoney::{security, Security};
+use crate::models::market::history::PriceHistory;
+use crate::models::market::quotes::SplitEvent;
+use crate::{AppError as E, AppResult as R};
+use chrono::NaiveDate;
 use serde_json::Value;
 use std::collections::BTreeMap;
-
-#[derive(Debug)]
-struct Resolved {
-    identity: Security,
-    instrument_type: &'static str,
-    source: String,
-}
+st! { #[derive(Debug)] struct Resolved { identity: Security, instrument_type: &'static str, source: String } }
 impl Resolved {
     fn action_code(&self) -> String {
-        format!(
-            "{}.{}",
-            self.identity.code,
-            match self.identity.market {
-                116 => "HK",
-                105 => "O",
-                106 => "N",
-                _ => "A",
-            }
-        )
+        let suf = match self.identity.market {
+            116 => "HK",
+            105 => "O",
+            106 => "N",
+            _ => "A",
+        };
+        format!("{}.{suf}", self.identity.code)
     }
 }
-
-fn resolve(payload: &Value, symbol: &str, source: String) -> AppResult<Resolved> {
+fn resolve(payload: &Value, symbol: &str, source: String) -> R<Resolved> {
     let hk = symbol.ends_with(".HK");
     let expected = if hk {
         security(symbol, "HKG").ok_or_else(bad)?.code
     } else {
         symbol.to_owned()
     };
-    let rows = payload["QuotationCodeTable"]["Data"]
+    let mut cands = Vec::new();
+    for row in payload["QuotationCodeTable"]["Data"]
         .as_array()
-        .ok_or_else(bad)?;
-    let mut candidates = Vec::new();
-    for row in rows {
+        .ok_or_else(bad)?
+    {
         if row["Code"] != expected {
             continue;
         }
-        let (exchange, instrument_type) = if hk {
+        let (exch, inst) = if hk {
             if row["Classify"] != "HK"
                 || row["JYS"] != "HK"
                 || row["TypeUS"] != "3"
@@ -65,76 +49,61 @@ fn resolve(payload: &Value, symbol: &str, source: String) -> AppResult<Resolved>
             if row["Classify"] != "UsStock" {
                 continue;
             }
-            let instrument = match row["TypeUS"].as_str() {
+            let inst = match row["TypeUS"].as_str() {
                 Some("1" | "3") => "EQUITY",
                 Some("5") => "ETF",
                 _ => continue,
             };
-            (row["JYS"].as_str().ok_or_else(bad)?, instrument)
+            (row["JYS"].as_str().ok_or_else(bad)?, inst)
         };
-        let Some(identity) = security(symbol, exchange) else {
+        let Some(identity) = security(symbol, exch) else {
             continue;
         };
-        let market = row["MktNum"]
+        let mkt: u16 = row["MktNum"]
             .as_str()
             .ok_or_else(bad)?
-            .parse::<u16>()
+            .parse()
             .map_err(|_| bad())?;
-        if market != identity.market || row["QuoteID"] != identity.secid() {
-            return Err(bad());
-        }
-        candidates.push(Resolved {
+        ensure_ok!(mkt == identity.market && row["QuoteID"] == identity.secid());
+        cands.push(Resolved {
             identity,
-            instrument_type,
+            instrument_type: inst,
             source: source.clone(),
         });
     }
-    if candidates.len() != 1 {
-        return Err(bad());
-    }
-    Ok(candidates.remove(0))
+    ensure_ok!(cands.len() == 1);
+    Ok(cands.remove(0))
 }
-
-async fn get(request: reqwest::RequestBuilder) -> AppResult<(Value, String)> {
-    let response = request.send().await?.error_for_status()?;
-    let source = response.url().to_string();
-    Ok((super::super::read_public_json(response).await?, source))
+async fn get(req: reqwest::RequestBuilder) -> R<(Value, String)> {
+    let resp = req.send().await?.error_for_status()?;
+    let src = resp.url().to_string();
+    Ok((super::super::read_public_json(resp).await?, src))
 }
-
-// A zero-row corporate-action report is not proof that this security never split.
-fn page(payload: &Value) -> AppResult<Option<(u64, u64, Vec<Value>)>> {
+fn page(payload: &Value) -> R<Option<(u64, u64, Vec<Value>)>> {
     if payload["code"] == 9201 && payload["success"] == false && payload["result"].is_null() {
         return Ok(None);
     }
-    if payload["code"] != 0 || payload["success"] != true {
-        return Err(bad());
-    }
-    let result = &payload["result"];
-    let pages = result["pages"].as_u64().ok_or_else(bad)?;
-    let count = result["count"].as_u64().ok_or_else(bad)?;
-    let rows = result["data"].as_array().ok_or_else(bad)?;
+    ensure_ok!(payload["code"] == 0 && payload["success"] == true);
+    let r = &payload["result"];
+    let (pages, count, rows) = (
+        r["pages"].as_u64().ok_or_else(bad)?,
+        r["count"].as_u64().ok_or_else(bad)?,
+        r["data"].as_array().ok_or_else(bad)?,
+    );
     if count == 0 && rows.is_empty() && pages <= 1 {
         return Ok(None);
     }
-    if pages == 0 || pages > 20 || count.div_ceil(100) != pages || rows.len() > 100 {
-        return Err(bad());
-    }
+    ensure_ok!(pages > 0 && pages <= 20 && count.div_ceil(100) == pages && rows.len() <= 100);
     Ok(Some((pages, count, rows.clone())))
 }
-
-fn action_rows(
-    rows: &[Value],
-    resolved: &Resolved,
-    today: NaiveDate,
-) -> AppResult<Vec<SplitEvent>> {
-    let mut splits = BTreeMap::new();
+fn action_rows(rows: &[Value], res: &Resolved, today: NaiveDate) -> R<Vec<SplitEvent>> {
+    let (hk, code, mut splits) = (
+        res.identity.market == 116,
+        res.action_code(),
+        BTreeMap::new(),
+    );
     for row in rows {
-        if row["SECUCODE"] != resolved.action_code()
-            || row["SECURITY_CODE"] != resolved.identity.code
-        {
-            return Err(bad());
-        }
-        let hk = resolved.identity.market == 116;
+        ensure_ok!(row["SECUCODE"] == code && row["SECURITY_CODE"] == res.identity.code);
         match row[if hk { "SPLIT_PROCESS" } else { "PLAN_PROCESS" }].as_str() {
             Some("实施") => {}
             Some("预案" | "董事会预案" | "股东大会通过" | "取消" | "已取消" | "不实施") => {
@@ -149,67 +118,55 @@ fn action_rows(
         }]
         .as_str()
         .ok_or_else(bad)?;
-        if !date.is_ascii()
-            || !(date.len() == 10 || date.len() == 19 && date.ends_with(" 00:00:00"))
-        {
-            return Err(bad());
-        }
-        let day = date[..10].parse::<NaiveDate>().map_err(|_| bad())?;
+        ensure_ok!(
+            date.is_ascii()
+                && (date.len() == 10 || date.len() == 19 && date.ends_with(" 00:00:00"))
+        );
+        let day: NaiveDate = date[..10].parse().map_err(|_| bad())?;
         if day > today {
             continue;
         }
-        let ratio = row["SPLIT_RATIO"].as_str().ok_or_else(bad)?;
-        let (before, after) = ratio.split_once(':').ok_or_else(bad)?;
-        let (before, after) = (decimal(before)?, decimal(after)?);
-        if before <= Decimal::ZERO || after <= Decimal::ZERO {
-            return Err(bad());
-        }
-        let split = SplitEvent {
-            effective_on: day.to_string(),
-            numerator: after.normalize().to_string(),
-            denominator: before.normalize().to_string(),
-        };
-        if let Some(previous) = splits.insert(day, split.clone()) {
-            if previous != split {
-                return Err(bad());
-            }
-        }
+        let split = parse_ratio_split(day, row["SPLIT_RATIO"].as_str().ok_or_else(bad)?)?;
+        ensure_ok!(splits
+            .insert(day, split.clone())
+            .is_none_or(|prev| prev == split));
     }
     Ok(splits.into_values().collect())
 }
-
-fn supplemental(payload: &Value, symbol: &str, resolved: &Resolved) -> AppResult<Vec<SplitEvent>> {
+fn supplemental(payload: &Value, symbol: &str, res: &Resolved) -> R<Vec<SplitEvent>> {
     let data = chart(payload, symbol)?;
-    let zone = data["meta"]["exchangeTimezoneName"]
+    let zone: chrono_tz::Tz = data["meta"]["exchangeTimezoneName"]
         .as_str()
         .ok_or_else(bad)?
-        .parse::<chrono_tz::Tz>()
+        .parse()
         .map_err(|_| bad())?;
-    if data["meta"]["currency"] != resolved.identity.currency
-        || data["meta"]["instrumentType"] != resolved.instrument_type
-        || !crate::models::market::close::matches_timezone(symbol, zone)
-    {
-        return Err(bad());
-    }
+    ensure_ok!(
+        data["meta"]["currency"] == res.identity.currency
+            && data["meta"]["instrumentType"] == res.instrument_type
+            && mm::close::matches_timezone(symbol, zone)
+    );
     yahoo_splits(data, zone)
 }
-
 impl PublicMarketSource {
     pub(super) async fn eastmoney_primary(
         &self,
         symbol: &str,
         through: NaiveDate,
-    ) -> AppResult<PriceHistory> {
-        if is_a_share_stock(symbol) || is_mainland_fund(symbol) || symbol == "000001.SS" {
+    ) -> R<PriceHistory> {
+        if mm::is_a_share_stock(symbol) || mm::is_mainland_fund(symbol) || symbol == "000001.SS" {
             return self.domestic(symbol, through).await;
         }
-        let input = if symbol.ends_with(".HK") {
-            security(symbol, "HKG").ok_or_else(bad)?.code
-        } else {
-            // Unknown exchanges and share-class aliases are left to Yahoo, never guessed.
-            security(symbol, "NASDAQ").ok_or_else(bad)?.code
-        };
-        let (payload, search_source) = get(self
+        let input = security(
+            symbol,
+            if symbol.ends_with(".HK") {
+                "HKG"
+            } else {
+                "NASDAQ"
+            },
+        )
+        .ok_or_else(bad)?
+        .code;
+        let (payload, src) = get(self
             .client
             .get("https://searchapi.eastmoney.com/api/suggest/get")
             .query(&[
@@ -219,170 +176,135 @@ impl PublicMarketSource {
                 ("token", "D43BF722C8E33CDC906FB84D85E326E8"),
             ]))
         .await?;
-        let resolved = resolve(&payload, symbol, search_source)?;
-        let (raw, raw_source_url) = self
-            .eastmoney_rows(&resolved.identity, through, false)
-            .await?;
-        let (adjusted, adjusted_source_url) = self
-            .eastmoney_rows(&resolved.identity, through, true)
-            .await?;
-        let mut action_source_urls = vec![resolved.source.clone()];
+        let res = resolve(&payload, symbol, src)?;
+        let (raw, adj) = tokio::try_join!(
+            self.eastmoney_rows(&res.identity, through, false),
+            self.eastmoney_rows(&res.identity, through, true)
+        )?;
+        let mut urls = vec![res.source.clone()];
         let splits = match self
             .overseas_actions(
-                &resolved,
+                &res,
                 "https://datacenter.eastmoney.com/securities/api/data/v1/get",
             )
             .await
         {
-            Ok((Some(splits), urls)) => {
-                action_source_urls.extend(urls);
-                splits
+            Ok((Some(s), u)) => {
+                urls.extend(u);
+                s
             }
-            result => {
-                match result {
-                    Ok((_, urls)) => action_source_urls.extend(urls),
-                    Err(error) => {
-                        tracing::warn!(symbol,error=?error,"overseas split archive incomplete; checking Yahoo actions")
+            other => {
+                match other {
+                    Ok((_, u)) => urls.extend(u),
+                    Err(e) => {
+                        tracing::warn!(symbol, error = ?e, "overseas split archive incomplete; checking Yahoo actions")
                     }
                 }
-                let (splits, url) = self.supplemental_actions(symbol, &resolved).await?;
-                action_source_urls.push(url);
-                splits
+                let (s, u) = self.supplemental_actions(symbol, &res).await?;
+                urls.push(u);
+                s
             }
         };
-        PriceHistory {
-            symbol: symbol.into(),
-            currency: resolved.identity.currency.into(),
-            window_start: history_start(through),
-            completed_through: through,
-            adjustment_anchor: through,
-            fetched_at: Utc::now().to_rfc3339(),
-            provider_code: "eastmoney".into(),
-            provider_name: "东方财富".into(),
-            raw_price_basis: "unadjusted_daily_close".into(),
-            raw_source_url,
-            adjusted_source_url,
-            action_source_urls,
-            methodology_url: eastmoney_methodology_url(symbol),
-            exchange: resolved.identity.exchange.into(),
-            mic_code: resolved.identity.mic.into(),
-            instrument_type: resolved.instrument_type.into(),
-            bars: raw
-                .into_iter()
-                .map(|(day, raw_close)| DailyPrice {
-                    day,
-                    raw_close,
-                    adjusted_close: adjusted.get(&day).cloned().flatten(),
-                })
-                .collect(),
-            splits,
-        }
-        .normalize()
+        let meta = (
+            res.identity.currency,
+            res.identity.exchange,
+            res.identity.mic,
+            res.instrument_type,
+        );
+        build_eastmoney_history(symbol, through, meta, raw, adj, urls, splits)
     }
-
     async fn overseas_actions(
         &self,
-        resolved: &Resolved,
+        res: &Resolved,
         endpoint: &str,
-    ) -> AppResult<(Option<Vec<SplitEvent>>, Vec<String>)> {
-        let hk = resolved.identity.market == 116;
-        let mut collected = Vec::new();
-        let mut urls = Vec::new();
-        let mut expected = None;
-        for number in 1..=20 {
-            let (payload, source) = get(self.client.get(endpoint).query(&[
+    ) -> R<(Option<Vec<SplitEvent>>, Vec<String>)> {
+        let (hk, filter) = (
+            res.identity.market == 116,
+            format!("(SECUCODE=\"{}\")", res.action_code()),
+        );
+        let (mut collected, mut urls, mut expected) = (Vec::new(), Vec::new(), None);
+        for num in 1..=20 {
+            let pnum = num.to_string();
+            let (payload, src) = get(self.client.get(endpoint).query(&[
                 (
                     "reportName",
                     if hk {
-                        "RPT_HKF10_SH_SPLIT".into()
+                        "RPT_HKF10_SH_SPLIT"
                     } else {
-                        "RPT_USF10_SH_SPLIT".into()
+                        "RPT_USF10_SH_SPLIT"
                     },
                 ),
-                ("columns", "ALL".into()),
-                (
-                    "filter",
-                    format!("(SECUCODE=\"{}\")", resolved.action_code()),
-                ),
-                ("pageNumber", number.to_string()),
-                ("pageSize", "100".into()),
+                ("columns", "ALL"),
+                ("filter", &filter),
+                ("pageNumber", &pnum),
+                ("pageSize", "100"),
                 (
                     "sortColumns",
                     if hk {
-                        "NOTICE_DATE".into()
+                        "NOTICE_DATE"
                     } else {
-                        "EX_DIVIDEND_DATE,NOTICE_DATE".into()
+                        "EX_DIVIDEND_DATE,NOTICE_DATE"
                     },
                 ),
-                ("sortTypes", if hk { "-1".into() } else { "-1,-1".into() }),
-                ("source", "SECURITIES".into()),
-                ("client", "PC".into()),
+                ("sortTypes", if hk { "-1" } else { "-1,-1" }),
+                ("source", "SECURITIES"),
+                ("client", "PC"),
             ]))
             .await?;
-            urls.push(source);
+            urls.push(src);
             let Some((pages, count, rows)) = page(&payload)? else {
-                return if number == 1 {
+                return if num == 1 {
                     Ok((None, urls))
                 } else {
                     Err(bad())
                 };
             };
-            if expected.is_some_and(|e| e != (pages, count)) {
-                return Err(bad());
-            }
+            ensure_ok!(expected.is_none_or(|e| e == (pages, count)));
             expected = Some((pages, count));
-            if rows.len()
-                != if number < pages {
-                    100
-                } else {
-                    (count - (pages - 1) * 100) as usize
-                }
-            {
-                return Err(bad());
-            }
+            ensure_ok!(
+                rows.len()
+                    == if num < pages {
+                        100
+                    } else {
+                        (count - (pages - 1) * 100) as usize
+                    }
+            );
             collected.extend(rows);
-            if number == pages {
-                if collected.len() as u64 != count {
-                    return Err(bad());
-                }
-                let today = Utc::now()
-                    .with_timezone(&chrono_tz::Asia::Shanghai)
-                    .date_naive();
-                return Ok((Some(action_rows(&collected, resolved, today)?), urls));
+            if num == pages {
+                ensure_ok!(collected.len() as u64 == count);
+                return Ok((Some(action_rows(&collected, res, cn_today())?), urls));
             }
         }
         Err(bad())
     }
-
     async fn supplemental_actions(
         &self,
         symbol: &str,
-        resolved: &Resolved,
-    ) -> AppResult<(Vec<SplitEvent>, String)> {
+        res: &Resolved,
+    ) -> R<(Vec<SplitEvent>, String)> {
         let mut errors = Vec::new();
         for host in [
             "https://query1.finance.yahoo.com",
             "https://query2.finance.yahoo.com",
         ] {
-            let result = async {
-                let (payload, source) = self.yahoo_actions(host, symbol).await?;
-                Ok((supplemental(&payload, symbol, resolved)?, source))
+            match async {
+                let (p, s) = self.yahoo_actions(host, symbol).await?;
+                Ok((supplemental(&p, symbol, res)?, s))
             }
-            .await;
-            match result {
-                Ok(actions) => return Ok(actions),
-                Err(error) => {
-                    tracing::warn!(symbol,error=?error,"supplemental Yahoo split query failed");
-                    errors.push(source_error(&error));
+            .await
+            {
+                Ok(a) => return Ok(a),
+                Err(e) => {
+                    tracing::warn!(symbol, error = ?e, "supplemental Yahoo split query failed");
+                    errors.push(source_error(&e));
                 }
             }
         }
-        Err(AppError::MarketData(format!(
+        Err(E::MarketData(format!(
             "拆合股资料未能完成核验（Yahoo 补充）：{}",
             errors.join("；")
         )))
     }
 }
-
 #[cfg(test)]
 mod tests;

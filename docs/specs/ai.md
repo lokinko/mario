@@ -30,7 +30,7 @@ AI 域基于授权资料提供可追溯的分析，管理模型执行与讨论�
 
 AI 配置、预设和记忆进度使用[所属设置键](../../server/src/db/settings/ai.rs)，模型密钥只使用原有账号加密的 model 槽位。仓储只能写入所属 AI 表；用户来源由授权适配只读取得。个人备份可保留 AI 历史与记忆进度，模型连接、问答预设和密钥继续由当前接收账号保有。
 
-实现依据：[分析用例](../../server/src/application/analysis.rs)、[上下文构建](../../server/src/context.rs)、[多轮上下文](../../client/src/features/advisor/previousTurn.ts)、[记忆选取](../../server/src/context/memory.rs)。
+实现依据：[分析用例](../../server/src/application/analysis.rs)、[上下文构建](../../server/src/context.rs)、[多轮上下文](../../client/src/features/advisor/Advisor.tsx)、[记忆选取](../../server/src/context/memory.rs)。
 
 ## 3. 简洁的当前持仓输入
 

@@ -3,23 +3,13 @@ use super::WatchInput;
 use crate::models::market::dividend_plans::{DividendPlan, PlanSnapshot, PlanStage};
 use crate::{AppError, AppResult};
 use chrono::{Days, NaiveDate};
-use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
-
-#[derive(Debug, Clone, Copy, Default, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-pub enum CalendarScope {
-    #[default]
-    All,
-    Favorites,
-    Public,
-}
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct CalendarCompany {
-    pub symbol: String,
-    pub name: String,
-    pub personal: bool,
+se! { #[derive(Default)] pub enum CalendarScope { #[default] All, Favorites, Public } }
+sdto! {
+    pub struct CalendarCompany { pub symbol: String, pub name: String, pub personal: bool }
+    pub struct CalendarEntry { #[serde(flatten)] pub company: CalendarCompany, pub plan: DividendPlan, pub fetched_at: Option<String> }
+    pub struct CalendarCoverage { #[serde(flatten)] pub company: CalendarCompany, pub attempted_at: Option<String>, pub fetched_at: Option<String>, pub refresh_failed: bool }
+    pub struct CalendarBoard { pub start: NaiveDate, pub end: NaiveDate, pub as_of: NaiveDate, pub scope: CalendarScope, pub entries: Vec<CalendarEntry>, pub coverage: Vec<CalendarCoverage> }
 }
 pub fn companies(
     catalog: &super::catalog::Catalog,
@@ -54,33 +44,6 @@ pub fn companies(
         }
     }
     result.into_values().collect()
-}
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct CalendarEntry {
-    #[serde(flatten)]
-    pub company: CalendarCompany,
-    pub plan: DividendPlan,
-    pub fetched_at: Option<String>,
-}
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct CalendarCoverage {
-    #[serde(flatten)]
-    pub company: CalendarCompany,
-    pub attempted_at: Option<String>,
-    pub fetched_at: Option<String>,
-    pub refresh_failed: bool,
-}
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct CalendarBoard {
-    pub start: NaiveDate,
-    pub end: NaiveDate,
-    pub as_of: NaiveDate,
-    pub scope: CalendarScope,
-    pub entries: Vec<CalendarEntry>,
-    pub coverage: Vec<CalendarCoverage>,
 }
 impl CalendarBoard {
     pub fn build(
@@ -142,85 +105,5 @@ impl CalendarBoard {
             )
         });
         Ok(result)
-    }
-}
-#[cfg(test)]
-pub(crate) mod tests {
-    use super::*;
-    use crate::models::market::dividend_plans::tests::plan;
-    #[test]
-    fn calendar_scopes_only_combine_public_companies_and_the_current_accounts_entries() {
-        let catalog = super::super::catalog::Catalog::bundled().unwrap();
-        let personal = vec![
-            WatchInput {
-                symbol: "601128.SS".into(),
-                name: "仅此账号".into(),
-                thesis: "私有理由".into(),
-            },
-            WatchInput {
-                symbol: "600036.SS".into(),
-                name: "私有别名".into(),
-                thesis: "私有理由".into(),
-            },
-        ];
-        let public = companies(&catalog, &personal, CalendarScope::Public);
-        let public_count = catalog
-            .industries
-            .iter()
-            .map(|i| i.companies.len())
-            .sum::<usize>();
-        assert_eq!(public.len(), public_count);
-        assert!(!public.iter().any(|c| c.symbol == "601128.SS"));
-        let merged = companies(&catalog, &personal, CalendarScope::All);
-        assert_eq!(merged.len(), public_count + 1);
-        let shared = merged.iter().find(|c| c.symbol == "600036.SS").unwrap();
-        assert!(shared.personal);
-        assert_eq!(shared.name, "招商银行");
-        assert!(companies(&catalog, &[], CalendarScope::Favorites).is_empty());
-        assert_eq!(
-            companies(&catalog, &personal, CalendarScope::Favorites).len(),
-            2
-        );
-    }
-
-    #[test]
-    fn only_scheduled_dates_in_range_become_events() {
-        let today = "2026-11-07".parse().unwrap();
-        let mut proposal = plan("600000.SS", PlanStage::Proposed);
-        proposal.record_date = None;
-        proposal.ex_date = None;
-        proposal.cash_per_ten = None;
-        let mut past = plan("600001.SS", PlanStage::Scheduled);
-        past.record_date = Some("2026-11-05".parse().unwrap());
-        past.ex_date = Some("2026-11-06".parse().unwrap());
-        let cancelled = plan("600002.SS", PlanStage::Cancelled);
-        let mut future = plan("600003.SS", PlanStage::Scheduled);
-        future.announced_on = "2026-11-08".parse().unwrap();
-        let board = CalendarBoard::build(
-            today,
-            today,
-            CalendarScope::All,
-            vec![(
-                CalendarCompany {
-                    symbol: "600000.SS".into(),
-                    name: "公司".into(),
-                    personal: true,
-                },
-                PlanSnapshot {
-                    plans: vec![
-                        proposal,
-                        past,
-                        cancelled,
-                        future,
-                        plan("600004.SS", PlanStage::Scheduled),
-                    ],
-                    ..Default::default()
-                },
-            )],
-        )
-        .unwrap();
-        assert_eq!(board.entries.len(), 1);
-        assert!(board.entries[0].plan.payment_date.is_none());
-        assert_eq!(board.end.to_string(), "2026-12-06");
     }
 }

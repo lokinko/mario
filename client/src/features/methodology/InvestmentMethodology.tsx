@@ -1,14 +1,12 @@
-import { Callout } from "../../components/Callout";
+import { Callout, PageHeader } from "../../components/ui";
 import { useEffect, useState } from "react";
 import { Save } from "lucide-react";
 import {
   getInvestmentMethodology,
   saveInvestmentMethodology,
 } from "../../api/methodology";
-import { PageHeader } from "../../components/PageHeader";
 import { useRequestGuard } from "../../lib/useRequestGuard";
 import type { InvestmentMethodology as Methodology } from "../../types/user";
-
 export function InvestmentMethodology({
   flash,
   onSaved,
@@ -38,7 +36,6 @@ export function InvestmentMethodology({
         if (isCurrent()) setError(String(nextError));
       });
   }, [reload, request]);
-
   const count = Array.from(prompt).length;
   const dirty = stored !== null && prompt !== stored.prompt;
   const valid =
@@ -67,7 +64,6 @@ export function InvestmentMethodology({
       if (isCurrent()) setSaving(false);
     }
   };
-
   return (
     <div className="page narrow methodology-page">
       <PageHeader title="投资方法论" />

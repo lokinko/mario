@@ -1,53 +1,12 @@
-import { httpRequest } from "../lib/httpClient";
-import type {
-  AnalysisSettings,
-  ModelConfig,
-  ModelConnectionTest,
-  ModelProviderKind,
-} from "../types/ai";
-export async function getModelConfig(): Promise<ModelConfig> {
-  return httpRequest<ModelConfig>("/model-config");
-}
-
+import { httpRequest, sendJson } from "../lib/httpClient";
+import type * as AiTypes from "../types/ai";
 export type ServerModelCatalog = { models: string[]; defaultModel: string };
-export function getServerModels(): Promise<ServerModelCatalog> {
-  return httpRequest<ServerModelCatalog>("/model-config/models");
-}
-
 export type AccountModelCatalogInput = {
-  provider: ModelProviderKind;
+  provider: AiTypes.ModelProviderKind;
   baseUrl: string;
   apiKey?: string | null;
 };
 export type AccountModelCatalog = { models: string[] };
-export function fetchAccountModels(
-  input: AccountModelCatalogInput,
-): Promise<AccountModelCatalog> {
-  return httpRequest<AccountModelCatalog>("/model-config/models", {
-    method: "POST",
-    body: JSON.stringify(input),
-  });
-}
-
-export async function saveModelConfig(
-  config: Omit<ModelConfig, "hasApiKey" | "serverModel"> & { apiKey?: string },
-): Promise<ModelConfig> {
-  return httpRequest<ModelConfig>("/model-config", {
-    method: "PUT",
-    body: JSON.stringify(config),
-  });
-}
-
-export async function testModelConnection(): Promise<ModelConnectionTest> {
-  return httpRequest<ModelConnectionTest>("/model-config/test", {
-    method: "POST",
-  });
-}
-
-export async function deleteModelKey(): Promise<ModelConfig> {
-  return httpRequest<ModelConfig>("/model-key", { method: "DELETE" });
-}
-
 export type BridgeMode = "chatgpt";
 export type CodexBridgeStatus = {
   paired: boolean;
@@ -64,37 +23,35 @@ export type CodexModel = {
   description: string;
   isDefault: boolean;
 };
-export function getCodexBridgeStatus() {
-  return httpRequest<CodexBridgeStatus>("/codex-bridge");
-}
-export function pairCodexBridge() {
-  return httpRequest<{ pairingCode: string; expiresInSeconds: number }>(
+export const getModelConfig = () =>
+  httpRequest<AiTypes.ModelConfig>("/model-config");
+export const getServerModels = () =>
+  httpRequest<ServerModelCatalog>("/model-config/models");
+export const fetchAccountModels = (input: AccountModelCatalogInput) =>
+  sendJson<AccountModelCatalog>("/model-config/models", "POST", input);
+export const saveModelConfig = (
+  config: Omit<AiTypes.ModelConfig, "hasApiKey" | "serverModel"> & {
+    apiKey?: string;
+  },
+) => sendJson<AiTypes.ModelConfig>("/model-config", "PUT", config);
+export const testModelConnection = () =>
+  sendJson<AiTypes.ModelConnectionTest>("/model-config/test", "POST");
+export const deleteModelKey = () =>
+  sendJson<AiTypes.ModelConfig>("/model-key", "DELETE");
+export const getCodexBridgeStatus = () =>
+  httpRequest<CodexBridgeStatus>("/codex-bridge");
+export const pairCodexBridge = () =>
+  sendJson<{ pairingCode: string; expiresInSeconds: number }>(
     "/codex-bridge",
-    { method: "POST" },
+    "POST",
   );
-}
-export function enableCodexBridge() {
-  return httpRequest<ModelConfig>("/codex-bridge/enable", { method: "POST" });
-}
-export function revokeCodexBridge() {
-  return httpRequest<{ ok: boolean }>("/codex-bridge", { method: "DELETE" });
-}
-export function startCodexBridgeOAuth(newAccount = false) {
-  return httpRequest<{ url: string }>("/codex-bridge/oauth", {
-    method: "POST",
-    body: JSON.stringify({ newAccount }),
-  });
-}
-
-export async function getAnalysisSettings(): Promise<AnalysisSettings> {
-  return httpRequest<AnalysisSettings>("/analysis-settings");
-}
-
-export async function saveAnalysisSettings(
-  settings: AnalysisSettings,
-): Promise<AnalysisSettings> {
-  return httpRequest<AnalysisSettings>("/analysis-settings", {
-    method: "PUT",
-    body: JSON.stringify(settings),
-  });
-}
+export const enableCodexBridge = () =>
+  sendJson<AiTypes.ModelConfig>("/codex-bridge/enable", "POST");
+export const revokeCodexBridge = () =>
+  sendJson<{ ok: boolean }>("/codex-bridge", "DELETE");
+export const startCodexBridgeOAuth = (newAccount = false) =>
+  sendJson<{ url: string }>("/codex-bridge/oauth", "POST", { newAccount });
+export const getAnalysisSettings = () =>
+  httpRequest<AiTypes.AnalysisSettings>("/analysis-settings");
+export const saveAnalysisSettings = (settings: AiTypes.AnalysisSettings) =>
+  sendJson<AiTypes.AnalysisSettings>("/analysis-settings", "PUT", settings);

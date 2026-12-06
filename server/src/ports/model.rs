@@ -1,23 +1,11 @@
 //! Model management capabilities; implementations have no access to account storage.
-use crate::{
-    models::{
-        connection::{BridgePairing, CodexBridgeStatus, ModelConnectionTest},
-        provider::ModelTarget,
-    },
-    AppResult,
-};
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum CatalogProtocol {
-    Openai,
-    Anthropic,
-}
-
+use crate::models::connection::{BridgePairing, CodexBridgeStatus, ModelConnectionTest};
+use crate::{models::provider::ModelTarget, AppResult};
+en! { #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub(crate) enum CatalogProtocol { Openai, Anthropic, } }
 #[async_trait::async_trait]
 pub(crate) trait ModelConnector: Send + Sync {
     async fn test(&self, target: ModelTarget) -> AppResult<ModelConnectionTest>;
 }
-
 #[async_trait::async_trait]
 pub(crate) trait ModelCatalog: Send + Sync {
     /// Lists candidate text models from the official OpenAI endpoint only.
@@ -30,7 +18,6 @@ pub(crate) trait ModelCatalog: Send + Sync {
         api_key: &str,
     ) -> AppResult<Vec<String>>;
 }
-
 #[async_trait::async_trait]
 pub(crate) trait BridgeRegistry: Send + Sync {
     fn status(&self, id: Option<&str>) -> CodexBridgeStatus;

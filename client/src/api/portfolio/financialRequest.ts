@@ -3,7 +3,6 @@ import { requestJson, HttpError } from "../../lib/transport";
 import { serviceUrl } from "../../lib/service";
 import { currentSession, webToken } from "../../lib/webSession";
 import type { Snapshot } from "../../types/user";
-
 export class FinancialRequestError extends Error {
   readonly kind = "pending";
   constructor(cause?: unknown) {
@@ -14,13 +13,11 @@ export class FinancialRequestError extends Error {
     this.name = "FinancialRequestError";
   }
 }
-
 export function isPendingFinancialRequest(
   error: unknown,
 ): error is FinancialRequestError {
   return error instanceof FinancialRequestError && error.kind === "pending";
 }
-
 /** Reconcile a financial mutation's receipt while the normal write guard stays held. */
 export function financialRequest(
   path: string,
@@ -60,7 +57,6 @@ export function financialRequest(
         ensureCurrentAccount();
         if (resolved.committed) return resolved.snapshot;
       } catch (resolutionError) {
-        // Authentication failures must still reach the shared session handler.
         if (
           resolutionError instanceof HttpError &&
           resolutionError.status === 401

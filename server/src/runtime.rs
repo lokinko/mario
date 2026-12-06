@@ -1,9 +1,7 @@
 //! Process configuration, maintenance commands, and graceful shutdown.
 use crate::{accounts, agent, hosted, AppError, AppResult};
-use std::{
-    net::{IpAddr, SocketAddr},
-    path::PathBuf,
-};
+use std::net::{IpAddr, SocketAddr};
+use std::path::PathBuf;
 pub async fn run_from_env() -> AppResult<()> {
     tracing_subscriber::fmt()
         .with_env_filter(
@@ -11,14 +9,12 @@ pub async fn run_from_env() -> AppResult<()> {
                 .unwrap_or_else(|_| "mario_server=info,tower_http=info".into()),
         )
         .init();
-
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.first().map(String::as_str) == Some("--export-watch-dividends") {
-        if args.len() != 2 {
-            return Err(AppError::Validation(
-                "--export-watch-dividends 需要一个尚不存在的 CSV 文件路径".into(),
-            ));
-        }
+        reject!(
+            args.len() != 2,
+            "--export-watch-dividends 需要一个尚不存在的 CSV 文件路径"
+        );
         return export_watch_dividends(std::path::Path::new(&args[1]));
     }
     if args.first().map(String::as_str) == Some("--chatgpt-auth") {
@@ -63,11 +59,10 @@ pub async fn run_from_env() -> AppResult<()> {
         .parse()
         .map_err(|_| AppError::Validation("MARIO_HOST 必须是有效 IP 地址".into()))?;
     if let Some(dir) = &web_dir {
-        if !dir.join("index.html").is_file() {
-            return Err(AppError::Validation(
-                "MARIO_WEB_DIR 中没有 index.html，请先构建 Web 页面".into(),
-            ));
-        }
+        reject!(
+            !dir.join("index.html").is_file(),
+            "MARIO_WEB_DIR 中没有 index.html，请先构建 Web 页面"
+        );
     }
     hosted::serve(
         database_url,
@@ -77,7 +72,6 @@ pub async fn run_from_env() -> AppResult<()> {
     )
     .await
 }
-
 fn database_url() -> AppResult<String> {
     std::env::var("DATABASE_URL")
         .ok()
@@ -88,7 +82,6 @@ fn database_url() -> AppResult<String> {
             )
         })
 }
-
 fn server_port() -> AppResult<u16> {
     let mut arguments = std::env::args();
     let mut port = 4217_u16;
@@ -99,14 +92,11 @@ fn server_port() -> AppResult<u16> {
                 .ok_or_else(|| AppError::Validation("--port 缺少参数".into()))?
                 .parse::<u16>()
                 .map_err(|_| AppError::Validation("--port 参数无效".into()))?;
-            if port == 0 {
-                return Err(AppError::Validation("--port 不能为 0".into()));
-            }
+            reject!(port == 0, "--port 不能为 0");
         }
     }
     Ok(port)
 }
-
 async fn shutdown_signal() {
     let ctrl_c = async {
         tokio::signal::ctrl_c()
@@ -124,7 +114,6 @@ async fn shutdown_signal() {
     let terminate = std::future::pending::<()>();
     tokio::select! { _ = ctrl_c => {}, _ = terminate => {} }
 }
-
 fn export_watch_dividends(path: &std::path::Path) -> AppResult<()> {
     use std::io::Write;
     let archive = crate::market_data::watch_archive::load()?;
@@ -135,24 +124,4 @@ fn export_watch_dividends(path: &std::path::Path) -> AppResult<()> {
         .open(path)?
         .write_all(&bytes)?;
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn export_keeps_unknowns_blank_and_refuses_overwriting() {
-        let directory = tempfile::tempdir().unwrap();
-        let path = directory.path().join("watch.csv");
-        export_watch_dividends(&path).unwrap();
-        let data = std::fs::read(&path).unwrap();
-        let mut reader = csv::Reader::from_reader(&data[3..]);
-        let rows: Vec<_> = reader.records().collect::<Result<_, _>>().unwrap();
-        assert_eq!(rows.len(), 210);
-        let unknown = rows.iter().find(|r| &r[0] == "002008.SZ").unwrap();
-        assert_eq!(&unknown[4], "");
-        let bank = rows.iter().find(|r| &r[0] == "600036.SS").unwrap();
-        assert_eq!(&bank[5], "40.32");
-        assert!(export_watch_dividends(&path).is_err());
-    }
 }

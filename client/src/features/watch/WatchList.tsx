@@ -1,176 +1,70 @@
+import * as Icons from "lucide-react";
 import { memo } from "react";
-import {
-  ArrowDown,
-  ArrowUp,
-  ArrowUpDown,
-  Bell,
-  Pin,
-  PinOff,
-  Star,
-} from "lucide-react";
-import type { WatchRules, WatchRow } from "../../api/watch";
-import { referenceLabels } from "./rules";
-import { Badge } from "../../components/Badge";
+import type { WatchRow, WatchRules } from "../../api/watch";
+import { Act, Badge } from "../../components/ui";
 import { formatAmount } from "../../lib/format";
-import {
-  checks,
-  distance,
-  issueLabels,
-  number,
-  statuses,
-  sortOptions,
-  type WatchSort,
-  type WatchDisplayRow,
-} from "./presentation";
-
+import * as Pres from "./presentation";
 type RuleKey = "yield" | "daily" | "weekly";
-const ruleMarkers: Record<RuleKey, string> = {
-  yield: "①",
-  daily: "②",
-  weekly: "③",
-};
-const ruleMarker = (rule: RuleKey) => (
+const marker = (r: RuleKey) => (
   <span className="watch-rule-marker" aria-hidden="true">
-    {ruleMarkers[rule]}
+    {{ yield: "①", daily: "②", weekly: "③" }[r]}
   </span>
 );
-
-export const WatchList = memo(function WatchList({
-  rows,
-  held,
-  busy,
-  rules,
-  sort,
-  onSort,
-  onPin,
-  onDetails,
-  onRead,
-  onRetry,
-  favorites,
-  canAdd,
-  onAdd,
-}: {
-  rows: WatchDisplayRow[];
+export const WatchList = memo(function WatchList(p: {
+  rows: Pres.WatchDisplayRow[];
   held: Set<string>;
   busy: boolean;
   rules: WatchRules;
-  sort: WatchSort;
-  onSort: (sort: WatchSort) => void;
+  sort: Pres.WatchSort;
+  onSort: (sort: Pres.WatchSort) => void;
   onPin: (row: WatchRow) => void;
-  onDetails: (row: WatchDisplayRow) => void;
+  onDetails: (row: Pres.WatchDisplayRow) => void;
   onRead: (row: WatchRow) => void;
   onRetry: () => void;
   favorites: Set<string>;
   canAdd: boolean;
-  onAdd: (row: WatchDisplayRow) => void;
+  onAdd: (row: Pres.WatchDisplayRow) => void;
 }) {
-  const minYield = rules.minYieldBps / 100;
-  const state = (row: WatchDisplayRow) => (
-    <Badge tone={row.latest?.status === "attention" ? "success" : "neutral"}>
-      {row.latest ? statuses[row.latest.status] : "等待首次检查"}
-    </Badge>
-  );
-  const issue = (row: WatchDisplayRow) =>
-    (row.refreshFailed || Boolean(row.latest?.issues.length)) && (
-      <div className="watch-data-issue">
-        <span>
-          {row.refreshFailed
-            ? "本次来源读取失败，保留上次结果与日期。"
-            : row.latest?.issues.map((i) => issueLabels[i]).join("；")}
-        </span>
-        {row.watch && (
-          <button className="text-button" disabled={busy} onClick={onRetry}>
-            重新检查数据
-          </button>
-        )}
-      </div>
-    );
-  const alert = (row: WatchDisplayRow) =>
-    row.watch?.alert && (
-      <button
-        className="watch-alert-button"
-        disabled={busy}
-        onClick={() => row.watch && onRead(row.watch)}
-      >
-        <Bell size={13} />
-        标为已读
-      </button>
-    );
-  const pin = (row: WatchDisplayRow) => {
-    if (!row.watch) return null;
-    const pinned = row.watch.entry.pinned;
-    const Icon = pinned ? PinOff : Pin;
-    const label = pinned ? "取消置顶" : "置顶";
-    return (
-      <button
-        className={`watch-pin-toggle ${pinned ? "pinned" : ""}`}
-        disabled={busy}
-        onClick={() => row.watch && onPin(row.watch)}
-        aria-label={`${label}${row.company.name}`}
-        title={label}
-      >
-        <Icon size={14} aria-hidden="true" />
-      </button>
-    );
-  };
-  const add = (row: WatchDisplayRow) => {
-    if (row.company.symbol.endsWith(".BJ")) return null;
-    const saved = favorites.has(row.company.symbol);
-    return (
-      <button
-        className={`watch-favorite-toggle ${saved ? "saved" : ""}`}
-        disabled={busy || saved || !canAdd}
-        aria-label={`${saved ? "已在自选" : "加入自选"}${row.company.name}`}
-        title={saved ? "已在自选" : "加入自选"}
-        onClick={() => onAdd(row)}
-      >
-        <Star
-          size={16}
-          fill={saved ? "currentColor" : "none"}
-          aria-hidden="true"
-        />
-      </button>
-    );
-  };
-  const sortHeader = (
+  const minYield = p.rules.minYieldBps / 100;
+  const sortTh = (
     label: string,
-    first: WatchSort,
-    second: WatchSort,
-    firstDirection: "ascending" | "descending",
+    first: Pres.WatchSort,
+    second: Pres.WatchSort,
+    firstDir: "ascending" | "descending",
     rule?: RuleKey,
-    absolute = false,
+    abs = false,
   ) => {
-    const direction =
-      sort === first
-        ? firstDirection
-        : sort === second
-          ? firstDirection === "ascending"
+    const dir =
+      p.sort === first
+        ? firstDir
+        : p.sort === second
+          ? firstDir === "ascending"
             ? "descending"
             : "ascending"
           : undefined;
     const Icon =
-      direction === "ascending"
-        ? ArrowUp
-        : direction === "descending"
-          ? ArrowDown
-          : ArrowUpDown;
-    const next = sort === first ? second : first;
+      dir === "ascending"
+        ? Icons.ArrowUp
+        : dir === "descending"
+          ? Icons.ArrowDown
+          : Icons.ArrowUpDown;
+    const next = p.sort === first ? second : first;
     return (
       <th
         scope="col"
         className={rule && `rule-${rule}`}
-        aria-sort={direction && absolute ? "other" : direction}
+        aria-sort={dir && abs ? "other" : dir}
       >
-        <button
-          className="watch-sort-header"
-          onClick={() => onSort(next)}
-          aria-label={`${label}：${direction ? `当前${sortOptions[sort]}，` : ""}点击按${sortOptions[next]}`}
-          title={sortOptions[next]}
+        <Act
+          c="watch-sort-header"
+          on={() => p.onSort(next)}
+          label={`${label}：${dir ? `当前${Pres.sortOptions[p.sort]}，` : ""}点击按${Pres.sortOptions[next]}`}
+          title={Pres.sortOptions[next]}
         >
-          {rule && ruleMarker(rule)}
+          {rule && marker(rule)}
           {label}
           <Icon size={13} aria-hidden="true" />
-        </button>
+        </Act>
       </th>
     );
   };
@@ -180,28 +74,22 @@ export const WatchList = memo(function WatchList({
         <thead>
           <tr>
             <th>公司 / 行情日</th>
-            {sortHeader("收盘价", "price-asc", "price-desc", "ascending")}
-            {sortHeader(
-              "TTM 股息率",
-              "yield",
-              "yield-asc",
-              "descending",
-              "yield",
-            )}
+            {sortTh("收盘价", "price-asc", "price-desc", "ascending")}
+            {sortTh("TTM 股息率", "yield", "yield-asc", "descending", "yield")}
             <th scope="col" className="rule-yield">
-              {ruleMarker("yield")}
+              {marker("yield")}
               {minYield}% 参考价
             </th>
-            {sortHeader(
-              `距日线${referenceLabels[rules.daily.reference]}`,
+            {sortTh(
+              `距日线${Pres.referenceLabels[p.rules.daily.reference]}`,
               "daily",
               "daily-far",
               "ascending",
               "daily",
               true,
             )}
-            {sortHeader(
-              `距周线${referenceLabels[rules.weekly.reference]}`,
+            {sortTh(
+              `距周线${Pres.referenceLabels[p.rules.weekly.reference]}`,
               "weekly",
               "weekly-far",
               "ascending",
@@ -212,10 +100,13 @@ export const WatchList = memo(function WatchList({
           </tr>
         </thead>
         <tbody>
-          {rows.map((row) => {
+          {p.rows.map((row) => {
             const refPrice = row.dividendPrices.find(
-              (p) => p.yieldPct === minYield,
+              (x) => x.yieldPct === minYield,
             )?.price;
+            const pinned = row.watch?.entry.pinned,
+              saved = p.favorites.has(row.company.symbol),
+              PinIcon = pinned ? Icons.PinOff : Icons.Pin;
             return (
               <tr
                 key={row.company.symbol}
@@ -223,31 +114,38 @@ export const WatchList = memo(function WatchList({
               >
                 <td data-label="公司">
                   <div className="watch-company-line">
-                    <button
-                      className="watch-company"
-                      onClick={() => onDetails(row)}
-                    >
+                    <Act c="watch-company" on={() => p.onDetails(row)}>
                       <strong>{row.company.name}</strong>
                       <small>
                         {row.company.symbol} ·{" "}
-                        {held.has(row.company.symbol) ? "已持有" : "未持有"}
+                        {p.held.has(row.company.symbol) ? "已持有" : "未持有"}
                       </small>
-                    </button>
-                    {pin(row)}
+                    </Act>
+                    {row.watch && (
+                      <Act
+                        c={`watch-pin-toggle ${pinned ? "pinned" : ""}`}
+                        d={p.busy}
+                        on={() => p.onPin(row.watch!)}
+                        label={`${pinned ? "取消置顶" : "置顶"}${row.company.name}`}
+                        title={pinned ? "取消置顶" : "置顶"}
+                      >
+                        <PinIcon size={14} aria-hidden="true" />
+                      </Act>
+                    )}
                   </div>
                   <small className="watch-row-date">
                     {row.latest?.observedOn ?? "尚无行情"}
                   </small>
                 </td>
                 <td data-label="收盘价" className="watch-numeric">
-                  {number(row.latest?.price)}
+                  {Pres.number(row.latest?.price)}
                 </td>
                 <td
                   data-label="TTM 股息率"
-                  className={`watch-numeric rule-yield ${checks(row)[0] === true ? "watch-met" : ""}`}
+                  className={`watch-numeric rule-yield ${Pres.checks(row)[0] === true ? "watch-met" : ""}`}
                 >
                   <span className="watch-value">
-                    {number(row.latest?.yieldPct, "%")}
+                    {Pres.number(row.latest?.yieldPct, "%")}
                   </span>
                 </td>
                 <td
@@ -256,29 +154,73 @@ export const WatchList = memo(function WatchList({
                 >
                   {refPrice != null ? formatAmount(refPrice) : "—"}
                 </td>
-                <td
-                  data-label={`距日线${referenceLabels[rules.daily.reference]}`}
-                  className={`watch-numeric rule-daily ${row.latest?.daily?.matchesRule ? "watch-met" : ""}`}
-                >
-                  <span className="watch-value">
-                    {distance(row.latest?.daily?.distancePct)}
-                  </span>
-                </td>
-                <td
-                  data-label={`距周线${referenceLabels[rules.weekly.reference]}`}
-                  className={`watch-numeric rule-weekly ${row.latest?.weekly?.matchesRule ? "watch-met" : ""}`}
-                >
-                  <span className="watch-value">
-                    {distance(row.latest?.weekly?.distancePct)}
-                  </span>
-                </td>
+                {(["daily", "weekly"] as const).map((k) => (
+                  <td
+                    key={k}
+                    data-label={`距${k === "daily" ? "日" : "周"}线${Pres.referenceLabels[p.rules[k].reference]}`}
+                    className={`watch-numeric rule-${k} ${row.latest?.[k]?.matchesRule ? "watch-met" : ""}`}
+                  >
+                    <span className="watch-value">
+                      {Pres.distance(row.latest?.[k]?.distancePct)}
+                    </span>
+                  </td>
+                ))}
                 <td data-label="状态">
                   <div className="watch-row-status">
-                    {state(row)}
-                    {alert(row)}
-                    {!row.watch && add(row)}
+                    <Badge
+                      tone={
+                        row.latest?.status === "attention"
+                          ? "success"
+                          : "neutral"
+                      }
+                    >
+                      {row.latest
+                        ? Pres.statuses[row.latest.status]
+                        : "等待首次检查"}
+                    </Badge>
+                    {row.watch?.alert && (
+                      <Act
+                        c="watch-alert-button"
+                        d={p.busy}
+                        on={() => p.onRead(row.watch!)}
+                      >
+                        <Icons.Bell size={13} />
+                        标为已读
+                      </Act>
+                    )}
+                    {!row.watch && !row.company.symbol.endsWith(".BJ") && (
+                      <Act
+                        c={`watch-favorite-toggle ${saved ? "saved" : ""}`}
+                        d={p.busy || saved || !p.canAdd}
+                        label={`${saved ? "已在自选" : "加入自选"}${row.company.name}`}
+                        title={saved ? "已在自选" : "加入自选"}
+                        on={() => p.onAdd(row)}
+                      >
+                        <Icons.Star
+                          size={16}
+                          fill={saved ? "currentColor" : "none"}
+                          aria-hidden="true"
+                        />
+                      </Act>
+                    )}
                   </div>
-                  {issue(row)}
+                  {(row.refreshFailed ||
+                    Boolean(row.latest?.issues.length)) && (
+                    <div className="watch-data-issue">
+                      <span>
+                        {row.refreshFailed
+                          ? "本次来源读取失败，保留上次结果与日期。"
+                          : row.latest?.issues
+                              .map((i) => Pres.issueLabels[i])
+                              .join("；")}
+                      </span>
+                      {row.watch && (
+                        <Act c="text-button" d={p.busy} on={p.onRetry}>
+                          重新检查数据
+                        </Act>
+                      )}
+                    </div>
+                  )}
                 </td>
               </tr>
             );

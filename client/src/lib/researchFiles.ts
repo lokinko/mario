@@ -1,5 +1,4 @@
 const MAX_BYTES = 5 * 1024 * 1024;
-
 export function validateResearchFiles(files: File[]): string {
   if (files.length > 5) return "每条资料最多附带 5 个文件";
   if (files.reduce((total, file) => total + file.size, 0) > MAX_BYTES)
@@ -12,13 +11,11 @@ export function validateResearchFiles(files: File[]): string {
     return "附件文件名无效";
   return "";
 }
-
 export function formatFileSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
-
 export async function encodeResearchFiles(files: File[]) {
   const message = validateResearchFiles(files);
   if (message) throw new Error(message);

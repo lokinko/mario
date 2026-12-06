@@ -1,107 +1,83 @@
 //! Account capabilities used by AI use cases. No SQL, arbitrary settings or user writes.
 use super::account::AccountSession;
-use crate::{
-    models::{
-        accounting::analysis::AuthorizedFinancialContext,
-        analysis::{AnalysisResult, AnalysisSettings, ContextSelection},
-        connection::ModelConfig,
-        daily_review::{
-            DailyReviewFeedItem, DailyReviewFeedQuery, DailyReviewRun, DailyReviewScope,
-            DailyReviewSettings, DailyReviewUserContext,
-        },
-        memory::{
-            AcceptedOperation, DreamInput, DreamSourceAnalysis, DreamState, DreamSummary,
-            MemoryNote,
-        },
-        methodology::InvestmentMethodology,
-        provider::ModelProviderKind,
-        research::ResearchEvidence,
-        watch::WatchBoard,
-    },
-    AppResult,
-};
+use crate::models::accounting::analysis::AuthorizedFinancialContext;
+use crate::models::connection::ModelConfig;
+use crate::models::methodology::InvestmentMethodology;
+use crate::models::provider::ModelProviderKind;
+use crate::models::{analysis as am, daily_review as dr, memory as mm, research, watch};
+use crate::AppResult as R;
+type Ev = research::ResearchEvidence;
 pub(crate) trait ModelConfiguration: Send + Sync {
-    fn model_config(&self) -> AppResult<ModelConfig>;
-    fn model_source(&self) -> AppResult<Option<String>>;
-    fn selected_server_model(&self) -> AppResult<Option<String>>;
-    fn model_key_binding(&self) -> AppResult<Option<String>>;
-    fn model_credential(&self) -> AppResult<String>;
-    fn bridge_id(&self) -> AppResult<Option<String>>;
+    fn model_config(&self) -> R<ModelConfig>;
+    fn model_source(&self) -> R<Option<String>>;
+    fn selected_server_model(&self) -> R<Option<String>>;
+    fn model_key_binding(&self) -> R<Option<String>>;
+    fn model_credential(&self) -> R<String>;
+    fn bridge_id(&self) -> R<Option<String>>;
 }
-
 pub(crate) trait ModelSettingsStore: ModelConfiguration + AccountSession {
-    fn revision(&self) -> AppResult<String>;
+    fn revision(&self) -> R<String>;
     fn save_model_configuration(
         &self,
-        provider: ModelProviderKind,
-        base_url: &str,
-        model: &str,
-        api_key: Option<&str>,
-    ) -> AppResult<()>;
-    fn save_server_model(&self, model: &str) -> AppResult<()>;
-    fn set_bridge_id(&self, id: &str) -> AppResult<()>;
-    fn clear_bridge_id(&self) -> AppResult<()>;
-    fn remove_model_credential(&self) -> AppResult<()>;
+        p: ModelProviderKind,
+        u: &str,
+        m: &str,
+        k: Option<&str>,
+    ) -> R<()>;
+    fn save_server_model(&self, m: &str) -> R<()>;
+    fn set_bridge_id(&self, id: &str) -> R<()>;
+    fn clear_bridge_id(&self) -> R<()>;
+    fn remove_model_credential(&self) -> R<()>;
 }
-
-/// Read-only sources provided by the user domain; never grants ledger mutation.
 pub(crate) trait UserAnalysisSources: Send + Sync {
-    fn investment_methodology(&self) -> AppResult<InvestmentMethodology>;
-    fn financial_context(
-        &self,
-        selection: &ContextSelection,
-    ) -> AppResult<AuthorizedFinancialContext>;
-    fn research_evidence(&self) -> AppResult<Vec<ResearchEvidence>>;
-    fn watch_board(&self, day: chrono::NaiveDate) -> AppResult<WatchBoard>;
+    fn investment_methodology(&self) -> R<InvestmentMethodology>;
+    fn financial_context(&self, s: &am::ContextSelection) -> R<AuthorizedFinancialContext>;
+    fn research_evidence(&self) -> R<Vec<Ev>>;
+    fn watch_board(&self, d: chrono::NaiveDate) -> R<watch::WatchBoard>;
 }
-
 pub(crate) trait AnalysisAccount:
     ModelConfiguration + AccountSession + UserAnalysisSources
 {
-    fn active_memory_notes(&self) -> AppResult<Vec<MemoryNote>>;
-    fn automatic_research_evidence(&self) -> AppResult<Vec<ResearchEvidence>>;
-    fn save_analysis(&self, result: &AnalysisResult, question: &str) -> AppResult<()>;
+    fn active_memory_notes(&self) -> R<Vec<mm::MemoryNote>>;
+    fn automatic_research_evidence(&self) -> R<Vec<Ev>>;
+    fn save_analysis(&self, r: &am::AnalysisResult, q: &str) -> R<()>;
 }
-
 pub(crate) trait MemoryAccount: ModelConfiguration + AccountSession {
-    fn analysis_settings(&self) -> AppResult<AnalysisSettings>;
-    fn undreamed_analyses(&self) -> AppResult<(Vec<DreamSourceAnalysis>, usize)>;
-    fn memory_notes(&self) -> AppResult<Vec<MemoryNote>>;
-    fn active_memory_notes(&self) -> AppResult<Vec<MemoryNote>>;
-    fn dream_state(&self) -> AppResult<DreamState>;
-    fn set_memory_status(&self, id: &str, active: bool) -> AppResult<MemoryNote>;
-    fn delete_memory(&self, id: &str) -> AppResult<()>;
+    fn analysis_settings(&self) -> R<am::AnalysisSettings>;
+    fn undreamed_analyses(&self) -> R<(Vec<mm::DreamSourceAnalysis>, usize)>;
+    fn memory_notes(&self) -> R<Vec<mm::MemoryNote>>;
+    fn active_memory_notes(&self) -> R<Vec<mm::MemoryNote>>;
+    fn dream_state(&self) -> R<mm::DreamState>;
+    fn set_memory_status(&self, id: &str, a: bool) -> R<mm::MemoryNote>;
+    fn delete_memory(&self, id: &str) -> R<()>;
     fn apply_dream(
         &self,
-        input: &DreamInput,
-        operations: &[AcceptedOperation],
-        rejected: Vec<String>,
-    ) -> AppResult<DreamSummary>;
+        i: &mm::DreamInput,
+        ops: &[mm::AcceptedOperation],
+        rej: Vec<String>,
+    ) -> R<mm::DreamSummary>;
 }
-
 pub(crate) trait DailyReviewAccount: ModelConfiguration + AccountSession {
-    fn daily_review_settings(&self) -> AppResult<DailyReviewSettings>;
-    fn save_daily_review_settings(
-        &self,
-        settings: &DailyReviewSettings,
-    ) -> AppResult<DailyReviewSettings>;
-    fn daily_review_timezone(&self) -> AppResult<String>;
-    fn daily_review_runs(&self, limit: usize) -> AppResult<Vec<DailyReviewRun>>;
-    fn has_daily_review_for_day(&self, review_day: &str) -> AppResult<bool>;
-    fn daily_review_unread_count(&self) -> AppResult<usize>;
+    fn daily_review_settings(&self) -> R<dr::DailyReviewSettings>;
+    fn save_daily_review_settings(&self, s: &dr::DailyReviewSettings)
+        -> R<dr::DailyReviewSettings>;
+    fn daily_review_timezone(&self) -> R<String>;
+    fn daily_review_runs(&self, limit: usize) -> R<Vec<dr::DailyReviewRun>>;
+    fn has_daily_review_for_day(&self, d: &str) -> R<bool>;
+    fn daily_review_unread_count(&self) -> R<usize>;
     fn daily_review_items(
         &self,
-        query: &DailyReviewFeedQuery,
-    ) -> AppResult<(Vec<DailyReviewFeedItem>, bool, Option<String>)>;
+        q: &dr::DailyReviewFeedQuery,
+    ) -> R<(Vec<dr::DailyReviewFeedItem>, bool, Option<String>)>;
     fn save_daily_review_run(
         &self,
-        run: &DailyReviewRun,
-        items: &[DailyReviewFeedItem],
-    ) -> AppResult<()>;
-    fn mark_daily_review_read(&self, id: Option<&str>, all: bool) -> AppResult<usize>;
+        r: &dr::DailyReviewRun,
+        items: &[dr::DailyReviewFeedItem],
+    ) -> R<()>;
+    fn mark_daily_review_read(&self, id: Option<&str>, all: bool) -> R<usize>;
     fn daily_review_context(
         &self,
-        requested_day: Option<chrono::NaiveDate>,
-        scope: DailyReviewScope,
-    ) -> AppResult<DailyReviewUserContext>;
+        d: Option<chrono::NaiveDate>,
+        s: dr::DailyReviewScope,
+    ) -> R<dr::DailyReviewUserContext>;
 }

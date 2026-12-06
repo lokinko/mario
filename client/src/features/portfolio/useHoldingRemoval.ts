@@ -2,11 +2,7 @@ import { isPendingFinancialRequest } from "../../api/portfolio/financialRequest"
 import { useRef, useState } from "react";
 import { deleteHolding } from "../../api/portfolio";
 import type { Holding, Snapshot } from "../../types/user";
-
 type RemovalRequest = { id: string; expectedRevision: string };
-
-// Confirms whole-position removal and keeps an uncertain outcome until it is reconciled;
-// retrying resubmits the same versioned request, which the server answers idempotently.
 export function useHoldingRemoval({
   snapshot,
   onUpdate,

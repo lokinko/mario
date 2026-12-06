@@ -2,37 +2,11 @@
 use crate::{AppError, AppResult};
 use chrono::NaiveDate;
 use rust_decimal::Decimal;
-use serde::{Deserialize, Serialize};
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct DividendEvent {
-    // Absent only in observations saved before independent dividend storage.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub report_date: Option<NaiveDate>,
-    pub ex_date: NaiveDate,
-    pub cash_per_ten: String,
-    pub bonus_per_ten: String,
-    pub transfer_per_ten: String,
+dto! {
+    #[derive(PartialEq)] pub struct DividendEvent { #[serde(default, skip_serializing_if = "Option::is_none")] pub report_date: Option<NaiveDate>, pub ex_date: NaiveDate, pub cash_per_ten: String, pub bonus_per_ten: String, pub transfer_per_ten: String }
+    #[derive(PartialEq)] #[serde(deny_unknown_fields)] pub struct DividendBasis { pub as_of: NaiveDate, pub fetched_at: String }
+    #[derive(PartialEq)] #[serde(deny_unknown_fields)] pub struct DividendHistory { #[serde(flatten)] pub basis: DividendBasis, pub sources: Vec<String>, pub events: Vec<DividendEvent> }
 }
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct DividendBasis {
-    pub as_of: NaiveDate,
-    pub fetched_at: String,
-}
-
-/// One complete, replaceable source snapshot per security, including known-empty results.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct DividendHistory {
-    #[serde(flatten)]
-    pub basis: DividendBasis,
-    pub sources: Vec<String>,
-    pub events: Vec<DividendEvent>,
-}
-
 impl DividendHistory {
     /// Coverage wins over collection time; a delayed older cutoff cannot downgrade facts.
     pub fn is_newer_than(&self, other: &Self) -> bool {
@@ -70,7 +44,6 @@ impl DividendHistory {
         Ok(())
     }
 }
-
 pub fn trailing_dividends(events: &[DividendEvent], day: NaiveDate) -> Option<Decimal> {
     let start = day - chrono::Duration::days(365);
     let mut total = Decimal::ZERO;
@@ -82,8 +55,6 @@ pub fn trailing_dividends(events: &[DividendEvent], day: NaiveDate) -> Option<De
         if cash < Decimal::ZERO {
             return None;
         }
-        // Normalize every past cash distribution to the current share unit, including
-        // simultaneous bonus shares. The provider supplies per-ten original shares.
         for action in events
             .iter()
             .filter(|a| a.ex_date >= event.ex_date && a.ex_date <= day)

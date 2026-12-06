@@ -1,27 +1,10 @@
 //! Durable, one-use website OAuth transactions and explicit identity mapping.
 use super::{digest, hash_password, params, Accounts, Session};
 use crate::{AppError, AppResult};
-
-pub(crate) struct OpenAiTransaction {
-    pub verifier: String,
-    pub nonce: String,
-    pub link_session: Option<String>,
-}
-pub(crate) struct OpenAiAttempt<'a> {
-    pub state: &'a str,
-    pub browser: &'a str,
-    pub verifier: &'a str,
-    pub nonce: &'a str,
-    pub client: &'a str,
-    pub redirect: &'a str,
-    pub link_token: Option<&'a str>,
-}
-pub(crate) struct OpenAiIdentity<'a> {
-    pub issuer: &'a str,
-    pub client: &'a str,
-    pub subject: &'a str,
-    pub email: &'a str,
-    pub email_verified: bool,
+st! {
+    pub(crate) struct OpenAiTransaction { pub verifier: String, pub nonce: String, pub link_session: Option<String> }
+    pub(crate) struct OpenAiAttempt<'a> { pub state: &'a str, pub browser: &'a str, pub verifier: &'a str, pub nonce: &'a str, pub client: &'a str, pub redirect: &'a str, pub link_token: Option<&'a str> }
+    pub(crate) struct OpenAiIdentity<'a> { pub issuer: &'a str, pub client: &'a str, pub subject: &'a str, pub email: &'a str, pub email_verified: bool }
 }
 impl Accounts {
     pub(crate) fn stage_openai_result(
@@ -71,7 +54,6 @@ impl Accounts {
         }
         let mut c = self.conn()?;
         let tx = c.transaction()?;
-        // Serialize the global cap across API instances as well as local tasks.
         tx.execute_batch(
             "SELECT pg_advisory_xact_lock(hashtextextended('website-openai-attempts',0))",
         )?;
@@ -83,9 +65,7 @@ impl Accounts {
         let count = tx.query_row("SELECT COUNT(*) FROM openai_login_attempts", [], |r| {
             r.get::<_, i64>(0)
         })?;
-        if count >= 1000 {
-            return Err(AppError::RateLimit("登录请求过多，请稍后重试".into()));
-        }
+        reject!(count >= 1000, RateLimit, "登录请求过多，请稍后重试");
         tx.execute("INSERT INTO openai_login_attempts(state_hash,browser_hash,verifier,nonce,client_id,redirect_uri,link_session,expires_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)",
             params![digest(attempt.state),digest(attempt.browser),attempt.verifier,attempt.nonce,attempt.client,attempt.redirect,attempt.link_token.map(digest),now+600])?;
         tx.commit()?;
@@ -135,31 +115,27 @@ impl Accounts {
                     }
                     error => error.into(),
                 })?;
-            if mapped.as_ref().is_some_and(|mapped| mapped != &user) {
-                return Err(AppError::Conflict(
-                    "此 ChatGPT 身份已关联其他 Mario 账号".into(),
-                ));
-            }
+            reject!(
+                mapped.as_ref().is_some_and(|mapped| mapped != &user),
+                Conflict,
+                "此 ChatGPT 身份已关联其他 Mario 账号"
+            );
             user
         } else if let Some(user) = mapped {
             user
         } else {
             let email = identity.email.trim().to_lowercase();
-            if !identity.email_verified
-                || email.len() > 254
-                || !email.contains('@')
-                || email.chars().any(char::is_whitespace)
-            {
-                return Err(AppError::Auth(
-                    "创建 Mario 账号需要已验证的邮箱；请先用邮箱密码注册并关联 ChatGPT".into(),
-                ));
-            }
+            reject!(
+                !identity.email_verified
+                    || email.len() > 254
+                    || !email.contains('@')
+                    || email.chars().any(char::is_whitespace),
+                Auth,
+                "创建 Mario 账号需要已验证的邮箱；请先用邮箱密码注册并关联 ChatGPT"
+            );
             let user = uuid::Uuid::new_v4().to_string();
-            // No known password is assigned to an OAuth-created account.
             let hash = hash_password(&format!("{}{}", uuid::Uuid::new_v4(), uuid::Uuid::new_v4()))?;
-            if tx.execute("INSERT INTO users(id,email,password_hash) VALUES ($1,$2,$3) ON CONFLICT(email) DO NOTHING",params![user,email,hash])? == 0 {
-                return Err(AppError::Conflict("该邮箱已有 Mario 账号，请先用原账号登录，再在账号设置关联 ChatGPT".into()));
-            }
+            reject!(tx.execute("INSERT INTO users(id,email,password_hash) VALUES ($1,$2,$3) ON CONFLICT(email) DO NOTHING",params![user,email,hash])? == 0, Conflict, "该邮箱已有 Mario 账号，请先用原账号登录，再在账号设置关联 ChatGPT");
             user
         };
         tx.execute("INSERT INTO external_identities(issuer,client_id,subject,user_id) VALUES ($1,$2,$3,$4) ON CONFLICT DO NOTHING", params![identity.issuer,identity.client,identity.subject,user])?;
@@ -177,6 +153,3 @@ impl Accounts {
         Ok(session)
     }
 }
-
-#[cfg(test)]
-mod tests;

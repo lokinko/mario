@@ -1,17 +1,5 @@
 //! Persisted AI settings and model credential key; no user-record keys.
-pub(in crate::db) enum AiSetting {
-    Provider,
-    BaseUrl,
-    ModelName,
-    Source,
-    ServerModel,
-    KeyBinding,
-    Bridge,
-    Presets,
-    DreamState,
-    DailyReviewSettings,
-    ModelCredential,
-}
+en! { pub(in crate::db) enum AiSetting { Provider, BaseUrl, ModelName, Source, ServerModel, KeyBinding, Bridge, Presets, DreamState, DailyReviewSettings, ModelCredential, } }
 impl AiSetting {
     pub(in crate::db) fn key(&self) -> &'static str {
         match self {

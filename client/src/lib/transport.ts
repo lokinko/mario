@@ -7,13 +7,11 @@ export class HttpError extends Error {
     this.name = "HttpError";
   }
 }
-
 export interface RequestOptions extends RequestInit {
   timeoutMs?: number;
   idleTimeoutMs?: number;
   onResponse?: (response: Response) => void;
 }
-
 /** Separate the workflow deadline from a stalled connection. Never replay a generation. */
 export async function requestEvents<T>(
   url: string,
@@ -130,7 +128,6 @@ export async function requestEvents<T>(
     reader?.releaseLock();
   }
 }
-
 /** Retry only read requests, within one deadline. Never replay a mutation. */
 export async function requestJson<T>(
   url: string,

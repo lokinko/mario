@@ -1,221 +1,233 @@
-import { PrivateNumberInput } from "../../components/AmountPrivacy";
-import { Button, Input } from "antd";
 import { useRef, useState } from "react";
-import {
-  saveHolding,
-  updateHolding,
-  updateHoldingAmount,
-} from "../../api/portfolio";
-import type { Holding, Snapshot } from "../../types/user";
+import * as PortfolioApi from "../../api/portfolio";
+import { Button, Input, PrivateNumberInput, Sel } from "../../components/ui";
 import { localDateValue } from "../../lib/dates";
-import {
-  HoldingFields,
-  hasHoldingDetails,
-  holdingExactValues,
-  validHoldingDetails,
-} from "./HoldingFields";
-
-const currencies = ["CNY", "USD", "HKD", "EUR", "JPY", "GBP"];
-const assetClasses = ["股票", "基金", "债券", "黄金", "其他"];
-
-function initialAmount(snapshot: Snapshot, holding: Holding) {
-  if (holding.assetClass === "现金" && !holding.id) return "";
-  return (
-    snapshot.cashBalances?.find((b) => b.holdingId === holding.id)?.amount ??
-    String(holding.marketValue)
-  );
-}
-
-function initialCashDate(snapshot: Snapshot, holding: Holding) {
-  if (!holding.id) return holding.valuationDate || localDateValue(new Date());
-  return (
-    snapshot.cashBalances?.find((b) => b.holdingId === holding.id)
-      ?.confirmedOn ?? holding.valuationDate
-  );
-}
-
-export function AssetEditor({
-  snapshot,
-  initial,
-  busy,
-  run,
-  cashAttemptId,
-  onUpdate,
-  onSaved,
-}: {
+import type { Holding, Snapshot } from "../../types/user";
+const CCYS = ["CNY", "USD", "HKD", "EUR", "JPY", "GBP"];
+const CLASSES = ["股票", "基金", "债券", "黄金", "其他"];
+const hasDet = (h: Omit<Holding, "id">) =>
+  [h.costPrice, h.quantity, h.currentPrice].some((v) => v != null);
+const exactOf = (h: Omit<Holding, "id">) =>
+  h.exactValues ?? {
+    marketValue: String(h.marketValue),
+    costBasis: String(h.costBasis),
+    quantity: h.quantity == null ? null : String(h.quantity),
+    costPrice: h.costPrice == null ? null : String(h.costPrice),
+    currentPrice: h.currentPrice == null ? null : String(h.currentPrice),
+  };
+const validDet = (h: Omit<Holding, "id">) =>
+  !hasDet(h) ||
+  (h.quantity != null &&
+    (h.currentPrice != null || (h.symbol.trim() !== "" && h.quantity > 0)) &&
+    [h.costPrice, h.quantity, h.currentPrice].every(
+      (v) => v == null || (Number.isFinite(v) && v >= 0 && v <= 1e15),
+    ));
+export function AssetEditor(p: {
   snapshot: Snapshot;
   initial: Holding;
   busy: boolean;
   run: (task: () => Promise<void>) => Promise<void>;
-  /** Stable per (holding, amount, revision) so a retried save replays the same request. */
   cashAttemptId: (key: string) => string;
   onUpdate: (snapshot: Snapshot) => void;
   onSaved: (message: string) => void;
 }) {
-  const initialDate =
+  const { snapshot, initial, busy, run, cashAttemptId, onUpdate, onSaved } = p;
+  const cashRec = snapshot.cashBalances?.find(
+    (b) => b.holdingId === initial.id,
+  );
+  const initDate =
     initial.assetClass === "现金"
-      ? initialCashDate(snapshot, initial)
+      ? initial.id
+        ? (cashRec?.confirmedOn ?? initial.valuationDate)
+        : initial.valuationDate || localDateValue(new Date())
       : initial.valuationDate;
   const [editing, setEditing] = useState<Holding>(() =>
-    initial.assetClass === "现金"
-      ? { ...initial, valuationDate: initialDate }
-      : initial,
-  );
-  const [assetAmount, setAssetAmount] = useState(() =>
-    initialAmount(snapshot, initial),
-  );
-  const [assetCost, setAssetCost] = useState(
-    initial.costBasis > 0 ? String(initial.costBasis) : "",
-  );
-  const cashRevision = useRef(snapshot.holdingRevisions?.[initial.id] ?? "");
-  const cash = editing.assetClass === "现金";
-  const cashMetadataChanged =
-    cash &&
-    (editing.name.trim() !== initial.name.trim() ||
-      editing.currency !== initial.currency ||
-      editing.valuationDate !== initialDate);
-  const tradeManaged = Boolean(
-    snapshot.holdingTrades?.some((t) => t.holdingId === editing.id),
-  );
-  const manualAssetAmount =
-    cash || Boolean(editing.id && !hasHoldingDetails(editing));
-  const today = localDateValue(new Date());
-  const valid = Boolean(
-    editing.name.trim() &&
-    (manualAssetAmount ? assetAmount.trim() : hasHoldingDetails(editing)) &&
-    validHoldingDetails(editing) &&
-    Number.isFinite(editing.marketValue) &&
-    editing.marketValue >= 0 &&
-    editing.marketValue <= 1e15 &&
-    Number.isFinite(editing.costBasis) &&
-    editing.costBasis >= 0 &&
-    editing.costBasis <= 1e15 &&
-    (cash
-      ? !editing.valuationDate || editing.valuationDate <= today
-      : editing.valuationDate && editing.valuationDate <= today),
-  );
-
+      initial.assetClass === "现金"
+        ? { ...initial, valuationDate: initDate }
+        : initial,
+    ),
+    [amount, setAmount] = useState(() =>
+      initial.assetClass === "现金" && !initial.id
+        ? ""
+        : (cashRec?.amount ?? String(initial.marketValue)),
+    ),
+    [cost, setCost] = useState(
+      initial.costBasis > 0 ? String(initial.costBasis) : "",
+    ),
+    cashRev = useRef(snapshot.holdingRevisions?.[initial.id] ?? ""),
+    cash = editing.assetClass === "现金",
+    cashMetaChanged =
+      cash &&
+      (editing.name.trim() !== initial.name.trim() ||
+        editing.currency !== initial.currency ||
+        editing.valuationDate !== initDate),
+    tradeManaged = Boolean(
+      snapshot.holdingTrades?.some((t) => t.holdingId === editing.id),
+    ),
+    manualAmt = cash || Boolean(editing.id && !hasDet(editing)),
+    today = localDateValue(new Date()),
+    inRange = (n: number) => Number.isFinite(n) && n >= 0 && n <= 1e15,
+    valid = Boolean(
+      editing.name.trim() &&
+      (manualAmt ? amount.trim() : hasDet(editing)) &&
+      validDet(editing) &&
+      inRange(editing.marketValue) &&
+      inRange(editing.costBasis) &&
+      (cash
+        ? !editing.valuationDate || editing.valuationDate <= today
+        : editing.valuationDate && editing.valuationDate <= today),
+    );
+  const patch = (u: Partial<Holding>) =>
+    setEditing((cur) => ({ ...cur, ...u }));
+  const patchFx = (u: Partial<Holding>) =>
+    patch({ ...u, fxRateToBase: null, fxRateSource: "", fxRateObservedOn: "" });
   const save = () => {
     if (busy || !valid) return;
     void run(async () => {
       const { id, ...values } = editing;
-      if (id && cash && !cashMetadataChanged) {
-        const key = JSON.stringify([id, assetAmount, cashRevision.current]);
+      if (id && cash && !cashMetaChanged)
         onUpdate(
-          await updateHoldingAmount(
+          await PortfolioApi.updateHoldingAmount(
             id,
-            assetAmount,
-            cashRevision.current,
-            cashAttemptId(key),
+            amount,
+            cashRev.current,
+            cashAttemptId(JSON.stringify([id, amount, cashRev.current])),
           ),
         );
-      } else {
+      else {
         const input = {
           ...values,
           name: values.name.trim(),
           ...(cash
-            ? { cashAmount: assetAmount }
+            ? { cashAmount: amount }
             : {
                 exactValues: {
-                  ...holdingExactValues(editing),
-                  ...(manualAssetAmount
-                    ? { marketValue: assetAmount || "0" }
-                    : {}),
+                  ...exactOf(editing),
+                  ...(manualAmt ? { marketValue: amount || "0" } : {}),
                   ...(!tradeManaged && editing.costPrice == null
-                    ? { costBasis: assetCost || "0" }
+                    ? { costBasis: cost || "0" }
                     : {}),
                 },
               }),
         };
         onUpdate(
-          id ? await updateHolding(id, input) : await saveHolding(input),
+          id
+            ? await PortfolioApi.updateHolding(id, input)
+            : await PortfolioApi.saveHolding(input),
         );
       }
       onSaved(cash ? "存款账户已保存" : "持仓已保存");
     });
   };
-
+  const ccyField = (d?: boolean) => (
+    <label>
+      <span>币种</span>
+      <Sel
+        d={d}
+        v={editing.currency}
+        on={(v) => patchFx({ currency: v })}
+        opts={[...new Set([...CCYS, editing.currency])]}
+      />
+    </label>
+  );
+  const dateField = (label: string, req?: boolean) => (
+    <label>
+      <span>{label}</span>
+      <Input
+        required={req}
+        type="date"
+        max={today}
+        value={editing.valuationDate}
+        onChange={(e) => patchFx({ valuationDate: e.target.value })}
+      />
+    </label>
+  );
+  const updDet = (
+    k: "costPrice" | "quantity" | "currentPrice",
+    raw: string,
+  ) => {
+    const d = { ...editing, [k]: raw === "" ? null : Number(raw) };
+    const next: Holding = {
+      ...d,
+      marketValue:
+        d.quantity != null && d.currentPrice != null
+          ? d.quantity * d.currentPrice
+          : d.marketValue,
+      costBasis: tradeManaged
+        ? editing.costBasis
+        : d.quantity != null && d.costPrice != null
+          ? d.quantity * d.costPrice
+          : d.costBasis,
+      exactValues: { ...exactOf(editing), [k]: raw || null },
+    };
+    setEditing(next);
+    setAmount(String(next.marketValue));
+    setCost(next.costBasis === 0 ? "" : String(next.costBasis));
+  };
   return (
     <form
       className="portfolio-form asset-editor"
-      onSubmit={(e) => {
-        e.preventDefault();
-        save();
-      }}
+      onSubmit={(e) => (e.preventDefault(), save())}
     >
       <fieldset className="holding-fields" disabled={busy}>
         <div className="form-grid">
-          {cash && (
+          <label>
+            <span>{cash ? "账户名称" : "名称"}</span>
+            <Input
+              autoFocus
+              required
+              maxLength={cash ? 200 : undefined}
+              value={editing.name}
+              placeholder={
+                cash
+                  ? "例如：微信零钱、招商银行、公积金账户"
+                  : "例如：工资卡、某只基金"
+              }
+              onChange={(e) => patch({ name: e.target.value })}
+            />
+          </label>
+          {cash ? (
+            ccyField()
+          ) : (
             <>
-              <label>
-                <span>账户名称</span>
-                <Input
-                  autoFocus
-                  required
-                  maxLength={200}
-                  value={editing.name}
-                  placeholder="例如：微信零钱、招商银行、公积金账户"
-                  onChange={(e) =>
-                    setEditing({ ...editing, name: e.target.value })
-                  }
-                />
-              </label>
-              <label>
-                <span>币种</span>
-                <select
-                  value={editing.currency}
-                  onChange={(e) =>
-                    setEditing({
-                      ...editing,
-                      currency: e.target.value,
-                      fxRateToBase: null,
-                      fxRateSource: "",
-                      fxRateObservedOn: "",
-                    })
-                  }
-                >
-                  {[...new Set([...currencies, editing.currency])].map((c) => (
-                    <option key={c}>{c}</option>
-                  ))}
-                </select>
-              </label>
-            </>
-          )}
-          {!cash && (
-            <>
-              <label>
-                <span>名称</span>
-                <Input
-                  autoFocus
-                  required
-                  value={editing.name}
-                  placeholder="例如：工资卡、某只基金"
-                  onChange={(e) =>
-                    setEditing({ ...editing, name: e.target.value })
-                  }
-                />
-              </label>
               <label>
                 <span>证券代码（自动价格，选填）</span>
                 <Input
                   value={editing.symbol}
                   placeholder="AAPL / 0700.HK / 600519.SS / 000001.SZ"
-                  onChange={(e) =>
-                    setEditing({ ...editing, symbol: e.target.value })
-                  }
+                  onChange={(e) => patch({ symbol: e.target.value })}
                 />
               </label>
-              <HoldingFields
-                tradeManaged={tradeManaged}
-                holding={editing}
-                onChange={(next) => {
-                  setEditing(next);
-                  setAssetAmount(String(next.marketValue));
-                  setAssetCost(
-                    next.costBasis === 0 ? "" : String(next.costBasis),
-                  );
-                }}
-              />
+              {(
+                [
+                  ["costPrice", "成本价（选填）", editing.currency],
+                  ["quantity", "持仓数", "份 / 股 / 单位"],
+                  ["currentPrice", "当前价格", editing.currency],
+                ] as const
+              ).map(([k, label, unit]) => (
+                <label key={k}>
+                  <span>{label}</span>
+                  <div className="input-affix">
+                    <PrivateNumberInput
+                      data-money-input={k !== "quantity" || undefined}
+                      type="number"
+                      inputMode="decimal"
+                      min={0}
+                      max={1e15}
+                      step="any"
+                      readOnly={tradeManaged && k !== "currentPrice"}
+                      value={editing.exactValues?.[k] ?? editing[k] ?? ""}
+                      placeholder={
+                        k === "currentPrice" && editing.symbol.trim()
+                          ? "留空自动获取日收盘价"
+                          : "手动输入"
+                      }
+                      onChange={(e) => updDet(k, e.target.value)}
+                    />
+                    <i>{unit}</i>
+                  </div>
+                </label>
+              ))}
             </>
           )}
           <label>
@@ -225,54 +237,32 @@ export function AssetEditor({
               <PrivateNumberInput
                 data-money-input="true"
                 type="number"
-                required={manualAssetAmount}
-                readOnly={!manualAssetAmount}
-                placeholder={
-                  manualAssetAmount
-                    ? "手动输入"
-                    : "根据持仓数和当前价格自动计算"
-                }
+                required={manualAmt}
+                readOnly={!manualAmt}
                 min={0}
                 max={1e15}
                 inputMode="decimal"
                 step="any"
+                placeholder={
+                  manualAmt ? "手动输入" : "根据持仓数和当前价格自动计算"
+                }
                 value={
-                  manualAssetAmount
-                    ? assetAmount
+                  manualAmt
+                    ? amount
                     : editing.quantity != null && editing.currentPrice != null
                       ? String(editing.quantity * editing.currentPrice)
                       : ""
                 }
-                onChange={(e) => {
-                  setAssetAmount(e.target.value);
-                  setEditing({
-                    ...editing,
-                    marketValue: Number(e.target.value),
-                  });
-                }}
+                onChange={(e) => (
+                  setAmount(e.target.value),
+                  patch({ marketValue: Number(e.target.value) })
+                )}
               />
             </div>
           </label>
-          {cash && (
-            <label>
-              <span>核对日期</span>
-              <Input
-                type="date"
-                max={today}
-                value={editing.valuationDate}
-                onChange={(e) =>
-                  setEditing({
-                    ...editing,
-                    valuationDate: e.target.value,
-                    fxRateToBase: null,
-                    fxRateSource: "",
-                    fxRateObservedOn: "",
-                  })
-                }
-              />
-            </label>
-          )}
-          {!cash && (
+          {cash ? (
+            dateField("核对日期")
+          ) : (
             <div className="asset-cost-field">
               <label>
                 <span>持仓总成本（选填）</span>
@@ -289,16 +279,13 @@ export function AssetEditor({
                     readOnly={tradeManaged || editing.costPrice != null}
                     value={
                       editing.costPrice != null
-                        ? holdingExactValues(editing).costBasis
-                        : assetCost
+                        ? exactOf(editing).costBasis
+                        : cost
                     }
-                    onChange={(e) => {
-                      setAssetCost(e.target.value);
-                      setEditing({
-                        ...editing,
-                        costBasis: Number(e.target.value),
-                      });
-                    }}
+                    onChange={(e) => (
+                      setCost(e.target.value),
+                      patch({ costBasis: Number(e.target.value) })
+                    )}
                   />
                 </div>
               </label>
@@ -311,60 +298,16 @@ export function AssetEditor({
               币种、日期等（{editing.valuationDate} / {editing.currency}）
             </summary>
             <div className="form-grid">
-              <label>
-                <span>币种</span>
-                <select
-                  disabled={tradeManaged}
-                  value={editing.currency}
-                  onChange={(e) =>
-                    setEditing({
-                      ...editing,
-                      currency: e.target.value,
-                      fxRateToBase: null,
-                      fxRateSource: "",
-                      fxRateObservedOn: "",
-                    })
-                  }
-                >
-                  {currencies.map((c) => (
-                    <option key={c}>{c}</option>
-                  ))}
-                </select>
-              </label>
-              <label>
-                <span>余额日期</span>
-                <Input
-                  required
-                  type="date"
-                  max={localDateValue(new Date())}
-                  value={editing.valuationDate}
-                  onChange={(e) =>
-                    setEditing({
-                      ...editing,
-                      valuationDate: e.target.value,
-                      fxRateToBase: null,
-                      fxRateSource: "",
-                      fxRateObservedOn: "",
-                    })
-                  }
-                />
-              </label>
+              {ccyField(tradeManaged)}
+              {dateField("余额日期", true)}
               <label>
                 <span>类别</span>
-                <select
-                  disabled={tradeManaged}
-                  value={editing.assetClass}
-                  onChange={(e) =>
-                    setEditing({
-                      ...editing,
-                      assetClass: e.target.value as Holding["assetClass"],
-                    })
-                  }
-                >
-                  {assetClasses.map((c) => (
-                    <option key={c}>{c}</option>
-                  ))}
-                </select>
+                <Sel
+                  d={tradeManaged}
+                  v={editing.assetClass}
+                  on={(v) => patch({ assetClass: v as Holding["assetClass"] })}
+                  opts={CLASSES}
+                />
               </label>
             </div>
           </details>

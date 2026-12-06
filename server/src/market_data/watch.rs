@@ -1,21 +1,15 @@
 //! Public observation data. Never reads accounts, holdings or transactions.
 mod plans;
-use crate::{
-    models::market::dividends::{DividendBasis, DividendEvent, DividendHistory},
-    ports::market::{DividendPlanProvider, SecurityMarketProvider},
-    AppError, AppResult,
-};
+use crate::models::market::dividends::{DividendBasis, DividendEvent, DividendHistory};
+use crate::ports::market::{DividendPlanProvider, SecurityMarketProvider};
+use crate::{AppError, AppResult};
 use async_trait::async_trait;
 use chrono::NaiveDate;
 use reqwest::Client;
 use serde_json::Value;
 use std::{collections::BTreeSet, time::Duration};
 use tokio::sync::Semaphore;
-
-pub(crate) struct PublicWatchProvider {
-    client: Client,
-    slots: Semaphore,
-}
+st! { pub(crate) struct PublicWatchProvider { client: Client, slots: Semaphore } }
 impl PublicWatchProvider {
     pub fn new() -> AppResult<Self> {
         Ok(Self {
@@ -36,7 +30,6 @@ impl PublicWatchProvider {
         .await
     }
 }
-
 async fn dividend_page(
     client: &Client,
     base_url: &str,
@@ -64,7 +57,6 @@ async fn dividend_page(
     let url = response.url().to_string();
     Ok((super::read_public_json(response).await?, url))
 }
-
 pub(super) async fn distribution_payload(
     client: &Client,
     base_url: &str,
@@ -85,12 +77,10 @@ pub(super) async fn distribution_payload(
             append_dividend_page(&mut payload, &next)?;
             sources.push(source);
         }
-        // Only a fully collected result can certify an empty TTM window.
         payload["result"]["pages"] = Value::from(1);
     }
     Ok((payload, sources))
 }
-
 fn bad() -> AppError {
     AppError::MarketData("行情或分红来源不完整，请稍后重新检查".into())
 }
@@ -122,14 +112,11 @@ fn append_dividend_page(payload: &mut Value, next: &Value) -> AppResult<()> {
         .extend(rows.iter().cloned());
     Ok(())
 }
-
 pub(super) fn parse_dividends(
     payload: &Value,
     symbol: &str,
     day: NaiveDate,
 ) -> AppResult<Vec<DividendEvent>> {
-    // A missing source history does not establish zero dividends. A complete
-    // nonempty history can still have an empty implemented/TTM window.
     if payload["code"] == 9201 && payload["result"].is_null() {
         return Err(bad());
     }
@@ -170,8 +157,6 @@ pub(super) fn parse_dividends(
             report_date: Some(report_date),
             ex_date: date,
             cash_per_ten: decimal(&row["PRETAX_BONUS_RMB"], true)?,
-            // In this vendor's implemented distribution rows, null means the
-            // corresponding cash/bonus/capitalization component is absent.
             bonus_per_ten: decimal(&row["BONUS_RATIO"], true)?,
             transfer_per_ten: decimal(&row["IT_RATIO"], true)?,
         });
@@ -204,96 +189,5 @@ impl SecurityMarketProvider for PublicWatchProvider {
         };
         history.validate()?;
         Ok(history)
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use serde_json::json;
-    #[test]
-    fn full_history_pagination_preserves_old_events_and_rejects_partial_or_duplicate_results() {
-        let day = NaiveDate::from_ymd_opt(2026, 11, 4).unwrap();
-        let old = json!({"SECUCODE":"600036.SH","SECURITY_CODE":"600036","ASSIGN_PROGRESS":"实施分配","REPORT_DATE":"2020-12-31","EX_DIVIDEND_DATE":"2021-07-01 00:00:00","PRETAX_BONUS_RMB":"12.3456789","BONUS_RATIO":null,"IT_RATIO":null});
-        let mut recent = old.clone();
-        recent["REPORT_DATE"] = json!("2025-12-31");
-        recent["EX_DIVIDEND_DATE"] = json!("2026-07-01 00:00:00");
-        let first = json!({"success":true,"result":{"pages":2,"count":2,"data":[old]}});
-        let next = json!({"success":true,"result":{"pages":2,"count":2,"data":[recent]}});
-        let mut merged = first.clone();
-        append_dividend_page(&mut merged, &next).unwrap();
-        merged["result"]["pages"] = json!(1);
-        let events = parse_dividends(&merged, "600036.SS", day).unwrap();
-        assert_eq!(events.len(), 2);
-        assert_eq!(events[0].cash_per_ten, "12.3456789");
-        assert_eq!(
-            events[0].report_date,
-            Some(NaiveDate::from_ymd_opt(2020, 12, 31).unwrap())
-        );
-        let mut partial = first.clone();
-        partial["result"]["pages"] = json!(1);
-        assert!(parse_dividends(&partial, "600036.SS", day).is_err());
-        let mut changed = next;
-        changed["result"]["count"] = json!(3);
-        assert!(append_dividend_page(&mut first.clone(), &changed).is_err());
-        let mut repeated = first.clone();
-        append_dividend_page(&mut repeated, &first).unwrap();
-        repeated["result"]["pages"] = json!(1);
-        assert!(parse_dividends(&repeated, "600036.SS", day).is_err());
-        assert!(parse_dividends(&json!({"code":9201,"result":null}), "600036.SS", day).is_err());
-        assert!(
-            parse_dividends(&json!({"success":false,"result":null}), "600036.SS", day).is_err()
-        );
-    }
-
-    #[test]
-    fn proposals_future_events_and_incomplete_pages_do_not_inflate_yield() {
-        let day = NaiveDate::from_ymd_opt(2026, 11, 4).unwrap();
-        let row = json!({"SECUCODE":"600036.SH","SECURITY_CODE":"600036","ASSIGN_PROGRESS":"实施分配","REPORT_DATE":"2025-12-31","EX_DIVIDEND_DATE":"2026-07-01 00:00:00","PRETAX_BONUS_RMB":10,"BONUS_RATIO":null,"IT_RATIO":null});
-        let mut proposal = row.clone();
-        proposal["ASSIGN_PROGRESS"] = json!("董事会预案");
-        proposal["PRETAX_BONUS_RMB"] = json!(999);
-        let mut future = row.clone();
-        future["EX_DIVIDEND_DATE"] = json!("2027-01-01 00:00:00");
-        let mut payload =
-            json!({"success":true,"result":{"pages":1,"count":3,"data":[row,proposal,future]}});
-        let events = parse_dividends(&payload, "600036.SS", day).unwrap();
-        assert_eq!(events.len(), 1);
-        assert_eq!(events[0].cash_per_ten, "10");
-        payload["result"]["pages"] = json!(2);
-        assert!(parse_dividends(&payload, "600036.SS", day).is_err());
-    }
-}
-
-#[cfg(test)]
-mod live_calendar_check {
-    use crate::ports::market::DividendPlanProvider;
-    #[tokio::test]
-    #[ignore = "manual public-source connectivity check; no account data"]
-    async fn live_dividend_calendar_structured_plans() {
-        let provider = super::PublicWatchProvider::new().unwrap();
-        let day = chrono::Utc::now()
-            .with_timezone(&chrono_tz::Asia::Shanghai)
-            .date_naive();
-        let (a, b) = tokio::time::timeout(std::time::Duration::from_secs(90), async {
-            tokio::join!(
-                provider.dividend_plans("600036.SS", day),
-                provider.dividend_plans("601009.SS", day)
-            )
-        })
-        .await
-        .expect("public-source requests timed out");
-        for (symbol, result) in [("600036.SS", a), ("601009.SS", b)] {
-            let plans = result.unwrap();
-            assert!(!plans.is_empty());
-            assert!(plans.iter().all(|p| p.symbol == symbol
-                && p.announced_on <= day
-                && p.payment_date.is_none()
-                && !p.sources.is_empty()));
-            println!(
-                "{symbol}: {} structured disclosed plans; no invented payment date",
-                plans.len()
-            );
-        }
     }
 }

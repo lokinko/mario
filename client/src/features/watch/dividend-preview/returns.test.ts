@@ -4,7 +4,6 @@ import market from "./market-snapshot.json";
 import { wrapPosterText } from "./poster";
 import { dividendReturns, priceOn } from "./returns";
 import snapshot from "./snapshot.json";
-
 it("uses the same dated snapshot for every sample and preserves unavailable periods", () => {
   expect(market.stocks.map(({ symbol }) => symbol)).toEqual(
     snapshot.stocks.map(({ symbol }) => symbol),
@@ -23,7 +22,6 @@ it("uses the same dated snapshot for every sample and preserves unavailable peri
     value: "历史不足",
   });
 });
-
 it("summarizes the latest payout and archived returns in the performance section", () => {
   const stock = snapshot.stocks.find(({ symbol }) => symbol === "600900");
   expect(stock).toBeDefined();
@@ -40,7 +38,6 @@ it("summarizes the latest payout and archived returns in the performance section
     "7.9 元",
   ]);
 });
-
 it("preserves Chinese reading text and keeps decimal amounts together across lines", () => {
   const text = "每10股派7.33元。查年报里的经营现金流。";
   const lines = wrapPosterText(text, (line) => line.length <= 7);

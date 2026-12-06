@@ -1,11 +1,7 @@
 import { useState } from "react";
-import { Button, Input, Segmented, Select, Table } from "antd";
-import type {
-  PriceCollectionDashboard,
-  PriceCollectionDay,
-} from "../../api/activity";
-
-type Row = PriceCollectionDashboard["rows"][number];
+import type * as ActivityApi from "../../api/activity";
+import { Act, Button, Input, Segmented, Sel, Table } from "../../components/ui";
+type Row = ActivityApi.PriceCollectionDashboard["rows"][number];
 const statusOrder = ["success", "failed", "pending", "lagging"] as const;
 type Status = (typeof statusOrder)[number];
 const statuses: Record<Status | "inactive", string> = {
@@ -35,18 +31,6 @@ const markets: Record<Row["market"], string> = {
   us: "美股",
   other: "其他市场",
 };
-const groupOrder = [
-  "csi300",
-  "cn-stock",
-  "cn-fund",
-  "hk-stock",
-  "hk-fund",
-  "us-stock",
-  "us-fund",
-  "other-stock",
-  "other-fund",
-  "reference",
-];
 const groups: Record<string, string> = {
   csi300: "沪深300成分",
   "cn-stock": "其他A股",
@@ -59,89 +43,72 @@ const groups: Record<string, string> = {
   "other-fund": "其他市场基金",
   reference: "交易日参考指数",
 };
-const isFund = (type: string) => ["FUND", "ETF", "MUTUALFUND"].includes(type);
-const groupOf = (row: Row) =>
-  row.scope === "other"
-    ? `${row.market}-${isFund(row.instrumentType) ? "fund" : "stock"}`
-    : row.scope;
-const stamp = (value: number | null) =>
-  value === null
-    ? "尚无记录"
-    : new Date(value * 1000).toLocaleString("zh-CN", {
+const groupOrder = Object.keys(groups);
+const groupOf = (r: Row) =>
+  r.scope === "other"
+    ? `${r.market}-${["FUND", "ETF", "MUTUALFUND"].includes(r.instrumentType) ? "fund" : "stock"}`
+    : r.scope;
+export const shanghaiStamp = (v: number | null, empty = "尚无记录") =>
+  v === null
+    ? empty
+    : new Date(v * 1000).toLocaleString("zh-CN", {
         timeZone: "Asia/Shanghai",
         hour12: false,
       });
-const counts = (day: PriceCollectionDay): Record<Status, number> => ({
-  success: day.successful,
-  failed: day.failed,
-  pending: day.pending,
-  lagging: day.lagging,
+export const rightCols = <K extends string>(
+  pairs: readonly (readonly [string, K])[],
+) =>
+  pairs.map(([title, dataIndex]) => ({
+    title,
+    dataIndex,
+    align: "right" as const,
+  }));
+const counts = (d: ActivityApi.PriceCollectionDay): Record<Status, number> => ({
+  success: d.successful,
+  failed: d.failed,
+  pending: d.pending,
+  lagging: d.lagging,
 });
-
-function StatusBar({ day, label }: { day: PriceCollectionDay; label: string }) {
-  const values = counts(day);
+const StatusBar = ({
+  day,
+  label,
+}: {
+  day: ActivityApi.PriceCollectionDay;
+  label: string;
+}) => {
+  const v = counts(day);
   return (
     <div
       className="price-status-bar"
       role="img"
-      aria-label={`${label}：${statusOrder
-        .map((status) => `${statuses[status]} ${values[status]}`)
-        .join("，")}`}
+      aria-label={`${label}：${statusOrder.map((s) => `${statuses[s]} ${v[s]}`).join("，")}`}
     >
       {statusOrder.map(
-        (status) =>
-          values[status] > 0 && (
+        (s) =>
+          v[s] > 0 && (
             <span
-              key={status}
-              className={`price-status-${status}`}
-              style={{ flexGrow: values[status] }}
+              key={s}
+              className={`price-status-${s}`}
+              style={{ flexGrow: v[s] }}
             />
           ),
       )}
     </div>
   );
-}
-
-function StatusLabel({ status }: { status: string }) {
-  return (
-    <span className={`price-status-label price-status-${status}`}>
-      {statuses[status as Status] ?? status}
-    </span>
-  );
-}
-
-function UniverseAlerts({ data }: { data: PriceCollectionDashboard }) {
-  return (
-    <>
-      {!data.universe && (
-        <p className="price-collection-alert">
-          尚未取得有效的300只成分表，等待后台获取
-        </p>
-      )}
-      {data.universeError && (
-        <p className="price-collection-alert" role="status">
-          成分表获取异常：{data.universeError}。保留上次范围；最近尝试{" "}
-          {stamp(data.universeAttemptedAt)}。
-        </p>
-      )}
-    </>
-  );
-}
-
-interface GroupCount {
-  key: string;
-  tracked: number;
-  success: number;
-  failed: number;
-  pending: number;
-  lagging: number;
-  inactive: number;
-}
-function groupCounts(rows: Row[]): GroupCount[] {
-  const result = new Map<string, GroupCount>();
-  for (const row of rows) {
-    const key = groupOf(row);
-    const entry = result.get(key) ?? {
+};
+const StatusLabel = ({ status }: { status: string }) => (
+  <span className={`price-status-label price-status-${status}`}>
+    {statuses[status as Status] ?? status}
+  </span>
+);
+function groupCounts(rows: Row[]) {
+  const m = new Map<
+    string,
+    Record<Status | "tracked" | "inactive", number> & { key: string }
+  >();
+  for (const r of rows) {
+    const key = groupOf(r);
+    const e = m.get(key) ?? {
       key,
       tracked: 0,
       success: 0,
@@ -150,129 +117,130 @@ function groupCounts(rows: Row[]): GroupCount[] {
       lagging: 0,
       inactive: 0,
     };
-    if (row.tracked) {
-      entry.tracked += 1;
-      const status = row.status as Status;
-      if (statusOrder.includes(status)) entry[status] += 1;
-    } else entry.inactive += 1;
-    result.set(key, entry);
+    if (r.tracked) {
+      e.tracked += 1;
+      if (statusOrder.includes(r.status as Status)) e[r.status as Status] += 1;
+    } else e.inactive += 1;
+    m.set(key, e);
   }
-  return [...result.values()].sort(
+  return [...m.values()].sort(
     (a, b) => groupOrder.indexOf(a.key) - groupOrder.indexOf(b.key),
   );
 }
-
-function ScopeTable({ rows }: { rows: Row[] }) {
-  return (
-    <Table
-      size="small"
-      rowKey="key"
-      aria-label="价格维护范围"
-      dataSource={groupCounts(rows)}
-      pagination={false}
-      scroll={{ x: 640 }}
-      locale={{ emptyText: "尚无维护中的证券" }}
-      columns={[
-        {
-          title: "维护范围",
-          dataIndex: "key",
-          render: (key: string) => groups[key] ?? key,
-        },
-        { title: "跟踪中", dataIndex: "tracked", align: "right" },
-        { title: "成功", dataIndex: "success", align: "right" },
-        { title: "失败", dataIndex: "failed", align: "right" },
-        { title: "待更新", dataIndex: "pending", align: "right" },
-        { title: "滞后", dataIndex: "lagging", align: "right" },
-        { title: "停止跟踪", dataIndex: "inactive", align: "right" },
-      ]}
-    />
-  );
-}
-
-export function PriceSummary({
-  data,
-  onOpenDetail,
-}: {
-  data?: PriceCollectionDashboard;
-  onOpenDetail: () => void;
+function PriceOverview(p: {
+  data?: ActivityApi.PriceCollectionDashboard;
+  status?: Status | null;
+  onToggle?: (s: Status) => void;
 }) {
-  const summary = data && counts(data.summary);
+  const { data, status, onToggle } = p,
+    sum = data && counts(data.summary),
+    grouped = groupCounts(data?.rows ?? []);
   return (
-    <section className="panel usage-panel" aria-label="公共价格采集概况">
-      <div className="usage-table-heading">
-        <h2>公共价格 · 十年日线采集</h2>
-        <Button onClick={onOpenDetail}>查看明细</Button>
-      </div>
-      {data && <UniverseAlerts data={data} />}
-      <div className="price-status-overview">
-        {data && <StatusBar day={data.summary} label="今日价格状态分布" />}
-        <div className="price-status-legend" aria-label="价格状态图例">
-          {statusOrder.map((key) => (
-            <div key={key}>
-              <StatusLabel status={key} />
-              <strong>{summary?.[key] ?? "—"}</strong>
-            </div>
-          ))}
-        </div>
-      </div>
-      <ScopeTable rows={data?.rows ?? []} />
-    </section>
-  );
-}
-
-export function PriceCollection({
-  data,
-  loading,
-}: {
-  data?: PriceCollectionDashboard;
-  loading: boolean;
-}) {
-  const [filter, setFilter] = useState("all");
-  const [status, setStatus] = useState<Status | null>(null);
-  const [group, setGroup] = useState("all");
-  const [search, setSearch] = useState("");
-  const summary = data && counts(data.summary);
-  const groupOptions = groupCounts(data?.rows ?? []).map(({ key }) => ({
-    label: groups[key] ?? key,
-    value: key,
-  }));
-  const rows = data?.rows.filter((row) => {
-    const needle = search.trim().toLowerCase();
-    return (
-      (filter === "all" ||
-        row.status !== "success" ||
-        row.issueCodes.includes("missing_close_values")) &&
-      (!status || row.status === status) &&
-      (group === "all" || groupOf(row) === group) &&
-      `${row.symbol} ${row.name}`.toLowerCase().includes(needle)
-    );
-  });
-  return (
-    <section className="panel usage-panel" aria-label="公共价格采集">
-      <h2>公共价格 · 十年日线采集</h2>
-      {data && <UniverseAlerts data={data} />}
+    <>
+      {data && !data.universe && (
+        <p className="price-collection-alert">
+          尚未取得有效的300只成分表，等待后台获取
+        </p>
+      )}
+      {data?.universeError && (
+        <p className="price-collection-alert" role="status">
+          成分表获取异常：{data.universeError}。保留上次范围；最近尝试{" "}
+          {shanghaiStamp(data.universeAttemptedAt)}。
+        </p>
+      )}
       <div className="price-status-overview">
         {data && <StatusBar day={data.summary} label="今日价格状态分布" />}
         <div
           className="price-status-legend"
-          role="group"
+          role={onToggle ? "group" : undefined}
           aria-label="价格状态图例"
         >
-          {statusOrder.map((key) => (
-            <button
-              key={key}
-              type="button"
-              aria-pressed={status === key}
-              onClick={() => setStatus(status === key ? null : key)}
-            >
-              <StatusLabel status={key} />
-              <strong>{summary?.[key] ?? "—"}</strong>
-            </button>
-          ))}
+          {statusOrder.map((k) => {
+            const inner = (
+              <>
+                <StatusLabel status={k} />
+                <strong>{sum?.[k] ?? "—"}</strong>
+              </>
+            );
+            return onToggle ? (
+              <Act key={k} aria-pressed={status === k} on={() => onToggle(k)}>
+                {inner}
+              </Act>
+            ) : (
+              <div key={k}>{inner}</div>
+            );
+          })}
         </div>
       </div>
-      <h3>维护范围</h3>
-      <ScopeTable rows={data?.rows ?? []} />
+      {onToggle && <h3>维护范围</h3>}
+      <Table
+        size="small"
+        rowKey="key"
+        aria-label="价格维护范围"
+        dataSource={grouped}
+        pagination={false}
+        scroll={{ x: 640 }}
+        locale={{ emptyText: "尚无维护中的证券" }}
+        columns={[
+          {
+            title: "维护范围",
+            dataIndex: "key",
+            render: (k: string) => groups[k] ?? k,
+          },
+          ...rightCols([
+            ["跟踪中", "tracked"],
+            ["成功", "success"],
+            ["失败", "failed"],
+            ["待更新", "pending"],
+            ["滞后", "lagging"],
+            ["停止跟踪", "inactive"],
+          ] as const),
+        ]}
+      />
+    </>
+  );
+}
+export const PriceSummary = (p: {
+  data?: ActivityApi.PriceCollectionDashboard;
+  onOpenDetail: () => void;
+}) => (
+  <section className="panel usage-panel" aria-label="公共价格采集概况">
+    <div className="usage-table-heading">
+      <h2>公共价格 · 十年日线采集</h2>
+      <Button onClick={p.onOpenDetail}>查看明细</Button>
+    </div>
+    <PriceOverview data={p.data} />
+  </section>
+);
+export function PriceCollection({
+  data,
+  loading,
+}: {
+  data?: ActivityApi.PriceCollectionDashboard;
+  loading: boolean;
+}) {
+  const [filter, setFilter] = useState("all"),
+    [status, setStatus] = useState<Status | null>(null),
+    [group, setGroup] = useState("all"),
+    [search, setSearch] = useState(""),
+    needle = search.trim().toLowerCase(),
+    rows = data?.rows.filter(
+      (r) =>
+        (filter === "all" ||
+          r.status !== "success" ||
+          r.issueCodes.includes("missing_close_values")) &&
+        (!status || r.status === status) &&
+        (group === "all" || groupOf(r) === group) &&
+        `${r.symbol} ${r.name}`.toLowerCase().includes(needle),
+    );
+  return (
+    <section className="panel usage-panel" aria-label="公共价格采集">
+      <h2>公共价格 · 十年日线采集</h2>
+      <PriceOverview
+        data={data}
+        status={status}
+        onToggle={(k) => setStatus(status === k ? null : k)}
+      />
       <div className="usage-table-heading">
         <Segmented
           aria-label="价格状态筛选"
@@ -283,19 +251,26 @@ export function PriceCollection({
           ]}
           onChange={setFilter}
         />
-        <Select
-          aria-label="维护范围筛选"
-          value={group}
-          onChange={setGroup}
+        <Sel
+          label="维护范围筛选"
+          c="ui-select"
           style={{ minWidth: 160 }}
-          options={[{ label: "全部范围", value: "all" }, ...groupOptions]}
+          v={group}
+          on={setGroup}
+          opts={[
+            ["all", "全部范围"],
+            ...groupCounts(data?.rows ?? []).map(
+              ({ key }) => [key, groups[key] ?? key] as const,
+            ),
+          ]}
         />
-        <Input.Search
+        <Input
+          type="search"
           aria-label="搜索价格证券"
           placeholder="搜索证券名称或代码"
           allowClear
           value={search}
-          onChange={(event) => setSearch(event.target.value)}
+          onChange={(e) => setSearch(e.target.value)}
         />
       </div>
       <Table
@@ -310,17 +285,16 @@ export function PriceCollection({
           {
             title: "证券",
             key: "security",
-            fixed: "left",
-            render: (_, row: Row) => (
+            render: (_, r: Row) => (
               <>
-                {row.name || row.symbol}
+                {r.name || r.symbol}
                 <br />
                 <small>
                   {[
-                    row.name ? row.symbol : null,
-                    markets[row.market],
-                    row.instrumentType,
-                    row.currency,
+                    r.name ? r.symbol : null,
+                    markets[r.market],
+                    r.instrumentType,
+                    r.currency,
                   ]
                     .filter(Boolean)
                     .join(" · ")}
@@ -331,24 +305,24 @@ export function PriceCollection({
           {
             title: "维护范围",
             key: "group",
-            render: (_, row: Row) => groups[groupOf(row)] ?? groupOf(row),
+            render: (_, r: Row) => groups[groupOf(r)] ?? groupOf(r),
           },
           {
             title: "当前状态",
             dataIndex: "status",
-            render: (value: string) => <StatusLabel status={value} />,
+            render: (v: string) => <StatusLabel status={v} />,
           },
           {
             title: "实际价格区间",
             key: "coverage",
             width: 210,
-            render: (_, row: Row) =>
-              row.firstOn ? (
+            render: (_, r: Row) =>
+              r.firstOn ? (
                 <span
                   className="price-coverage"
-                  title={`${row.bars} 条日线 · ${row.provider}`}
+                  title={`${r.bars} 条日线 · ${r.provider}`}
                 >
-                  {row.firstOn} 至 {row.latestOn}
+                  {r.firstOn} 至 {r.latestOn}
                 </span>
               ) : (
                 "尚无价格"
@@ -357,24 +331,24 @@ export function PriceCollection({
           {
             title: "最近尝试（北京时间）",
             dataIndex: "attemptedAt",
-            render: stamp,
+            render: (v: number | null) => shanghaiStamp(v),
           },
           {
             title: "最近成功（北京时间）",
             dataIndex: "succeededAt",
-            render: stamp,
+            render: (v: number | null) => shanghaiStamp(v),
           },
           {
             title: "异常与覆盖说明",
             key: "issues",
             width: 330,
-            render: (_, row: Row) => (
+            render: (_, r: Row) => (
               <>
-                {row.error && <p>{row.error}</p>}
-                {row.issueCodes.map((code) => (
-                  <div key={code}>{issues[code] ?? code}</div>
+                {r.error && <p>{r.error}</p>}
+                {r.issueCodes.map((c) => (
+                  <div key={c}>{issues[c] ?? c}</div>
                 ))}
-                {!row.error && row.issueCodes.length === 0 ? "无异常" : null}
+                {!r.error && !r.issueCodes.length ? "无异常" : null}
               </>
             ),
           },
@@ -395,15 +369,17 @@ export function PriceCollection({
             title: "状态分布",
             key: "distribution",
             width: 220,
-            render: (_, day: PriceCollectionDay) => (
-              <StatusBar day={day} label={`${day.date} 价格状态分布`} />
+            render: (_, d: ActivityApi.PriceCollectionDay) => (
+              <StatusBar day={d} label={`${d.date} 价格状态分布`} />
             ),
           },
-          { title: "跟踪证券", dataIndex: "expected", align: "right" },
-          { title: "成功", dataIndex: "successful", align: "right" },
-          { title: "失败", dataIndex: "failed", align: "right" },
-          { title: "待获取", dataIndex: "pending", align: "right" },
-          { title: "滞后", dataIndex: "lagging", align: "right" },
+          ...rightCols([
+            ["跟踪证券", "expected"],
+            ["成功", "successful"],
+            ["失败", "failed"],
+            ["待获取", "pending"],
+            ["滞后", "lagging"],
+          ] as const),
         ]}
       />
     </section>

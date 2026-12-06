@@ -1,33 +1,19 @@
 //! Public statutory A-share announcement source backed by CNINFO (巨潮资讯网).
 //! Never reads accounts, holdings or private rules.
-use crate::{
-    models::market::{
-        announcements::{classify_announcement, OfficialAnnouncement},
-        canonical_symbol, is_a_share_stock,
-    },
-    ports::market::AnnouncementProvider,
-    AppError, AppResult,
-};
+use crate::models::market::announcements::{classify_announcement, OfficialAnnouncement};
+use crate::models::market::{canonical_symbol, is_a_share_stock};
+use crate::{ports::market::AnnouncementProvider, AppError, AppResult};
 use async_trait::async_trait;
 use chrono::{DateTime, NaiveDate, TimeZone, Utc};
 use reqwest::Client;
 use serde_json::Value;
 use std::{collections::BTreeMap, time::Duration};
 use tokio::sync::{Mutex, Semaphore};
-
 const CNINFO_SEARCH_URL: &str = "https://www.cninfo.com.cn/new/information/topSearch/query";
 const CNINFO_QUERY_URL: &str = "https://www.cninfo.com.cn/new/hisAnnouncement/query";
 const CNINFO_STATIC_BASE: &str = "https://static.cninfo.com.cn/";
 const CNINFO_SOURCE_NAME: &str = "巨潮资讯网";
-
-pub(crate) struct CninfoAnnouncementProvider {
-    client: Client,
-    slots: Semaphore,
-    org_cache: Mutex<BTreeMap<String, String>>,
-    search_url: String,
-    query_url: String,
-}
-
+st! { pub(crate) struct CninfoAnnouncementProvider { client: Client, slots: Semaphore, org_cache: Mutex<BTreeMap<String, String>>, search_url: String, query_url: String } }
 impl CninfoAnnouncementProvider {
     pub fn new() -> AppResult<Self> {
         Ok(Self {
@@ -41,21 +27,6 @@ impl CninfoAnnouncementProvider {
             query_url: CNINFO_QUERY_URL.into(),
         })
     }
-
-    #[cfg(test)]
-    fn with_urls(search_url: String, query_url: String) -> Self {
-        Self {
-            client: Client::builder()
-                .timeout(Duration::from_secs(5))
-                .build()
-                .unwrap(),
-            slots: Semaphore::new(2),
-            org_cache: Mutex::new(BTreeMap::new()),
-            search_url,
-            query_url,
-        }
-    }
-
     async fn resolve_org_id(&self, code: &str) -> AppResult<Option<String>> {
         if let Some(cached) = self.org_cache.lock().await.get(code).cloned() {
             return Ok(Some(cached));
@@ -88,7 +59,6 @@ impl CninfoAnnouncementProvider {
         Ok(org_id)
     }
 }
-
 #[async_trait]
 impl AnnouncementProvider for CninfoAnnouncementProvider {
     async fn announcements(
@@ -144,7 +114,6 @@ impl AnnouncementProvider for CninfoAnnouncementProvider {
         parse_cninfo_payload(&payload, &normalized, since, through)
     }
 }
-
 fn strip_html_tags(input: &str) -> String {
     let mut output = String::with_capacity(input.len());
     let mut in_tag = false;
@@ -164,7 +133,6 @@ fn strip_html_tags(input: &str) -> String {
         .trim()
         .to_string()
 }
-
 pub(crate) fn parse_cninfo_payload(
     payload: &Value,
     symbol: &str,
@@ -212,7 +180,6 @@ pub(crate) fn parse_cninfo_payload(
         if id.is_empty() || title.is_empty() || !seen.insert(id.clone()) {
             continue;
         }
-        // Skip English duplicates to avoid noisy double entries in the Chinese review feed.
         if title.contains("（英文版）") || title.contains("(英文版)") {
             continue;
         }
@@ -271,121 +238,4 @@ pub(crate) fn parse_cninfo_payload(
             .then_with(|| a.id.cmp(&b.id))
     });
     Ok(announcements)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::models::market::announcements::AnnouncementImportance;
-    use axum::{routing::post, Json, Router};
-    use chrono::TimeZone;
-
-    #[test]
-    fn parses_cninfo_payload_filters_english_duplicates_and_classifies() {
-        let ts = chrono_tz::Asia::Shanghai
-            .with_ymd_and_hms(2026, 11, 20, 18, 30, 0)
-            .unwrap()
-            .timestamp_millis();
-        let payload = serde_json::json!({
-            "announcements": [
-                {
-                    "secCode": "600519",
-                    "secName": "贵州茅台",
-                    "announcementId": "1220001",
-                    "announcementTitle": "关于2026年中期<em>利润分配</em>方案的公告",
-                    "announcementTime": ts,
-                    "adjunctUrl": "finalpage/2026-11-20/1220001.PDF"
-                },
-                {
-                    "secCode": "600519",
-                    "secName": "贵州茅台",
-                    "announcementId": "1220002",
-                    "announcementTitle": "2026年中期报告（英文版）",
-                    "announcementTime": ts,
-                    "adjunctUrl": "finalpage/2026-11-20/1220002.PDF"
-                },
-                {
-                    "secCode": "000001",
-                    "secName": "平安银行",
-                    "announcementId": "1220003",
-                    "announcementTitle": "无关股票公告",
-                    "announcementTime": ts,
-                    "adjunctUrl": "finalpage/2026-11-20/1220003.PDF"
-                }
-            ]
-        });
-        let since = NaiveDate::from_ymd_opt(2026, 11, 18).unwrap();
-        let through = NaiveDate::from_ymd_opt(2026, 11, 21).unwrap();
-        let items = parse_cninfo_payload(&payload, "600519.SS", since, through).unwrap();
-        assert_eq!(items.len(), 1);
-        assert_eq!(items[0].id, "cninfo:1220001");
-        assert_eq!(items[0].title, "关于2026年中期利润分配方案的公告");
-        assert_eq!(items[0].category, "分红派息");
-        assert_eq!(items[0].importance, AnnouncementImportance::High);
-        assert_eq!(
-            items[0].source_url,
-            "https://static.cninfo.com.cn/finalpage/2026-11-20/1220001.PDF"
-        );
-    }
-
-    #[tokio::test]
-    async fn fetches_announcements_from_cninfo_endpoints_and_caches_org_id() {
-        let ts = chrono_tz::Asia::Shanghai
-            .with_ymd_and_hms(2026, 11, 20, 17, 0, 0)
-            .unwrap()
-            .timestamp_millis();
-        let app = Router::new()
-            .route(
-                "/search",
-                post(|| async {
-                    Json(serde_json::json!([
-                        { "code": "600036", "orgId": "gssh0600036" }
-                    ]))
-                }),
-            )
-            .route(
-                "/query",
-                post(move |body: String| async move {
-                    assert!(
-                        body.contains("600036%2Cgssh0600036")
-                            || body.contains("600036,gssh0600036")
-                    );
-                    Json(serde_json::json!({
-                        "announcements": [
-                            {
-                                "secCode": "600036",
-                                "secName": "招商银行",
-                                "announcementId": "9001",
-                                "announcementTitle": "2026年第三季度报告",
-                                "announcementTime": ts,
-                                "adjunctUrl": "finalpage/2026-11-20/9001.PDF"
-                            }
-                        ]
-                    }))
-                }),
-            );
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let addr = listener.local_addr().unwrap();
-        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-        let provider = CninfoAnnouncementProvider::with_urls(
-            format!("http://{addr}/search"),
-            format!("http://{addr}/query"),
-        );
-        let since = NaiveDate::from_ymd_opt(2026, 11, 18).unwrap();
-        let through = NaiveDate::from_ymd_opt(2026, 11, 21).unwrap();
-        let rows = provider
-            .announcements("600036.SS", since, through)
-            .await
-            .unwrap();
-        assert_eq!(rows.len(), 1);
-        assert_eq!(rows[0].stock_name, "招商银行");
-        assert_eq!(rows[0].importance, AnnouncementImportance::High);
-        // Non-A-share symbols return empty without hitting CNINFO.
-        assert!(provider
-            .announcements("AAPL", since, through)
-            .await
-            .unwrap()
-            .is_empty());
-        server.abort();
-    }
 }

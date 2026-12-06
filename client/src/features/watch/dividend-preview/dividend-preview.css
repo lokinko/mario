@@ -1,258 +1,29 @@
-.workspace-bar.dividend-preview-nav {
-  padding-inline: 0;
+.dividend-preview {
+  max-width: 860px;
+  margin: 0 auto;
+  padding: var(--space-6) var(--space-4);
 }
-.dividend-preview-nav-inner {
-  width: 100%;
-  max-width: 960px;
-  margin-inline: auto;
-  padding-inline: var(--space-7);
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-3);
-}
-.dividend-preview-enter {
-  flex-shrink: 0;
-}
-.dividend-preview-brand {
-  width: fit-content;
-  text-decoration: none;
-  white-space: nowrap;
-  font-size: var(--fs-body-sm);
-}
-.dividend-preview-brand strong {
-  color: var(--text-1);
-  font-size: var(--fs-title-sm);
-}
-.dividend-preview-main {
-  min-height: 0;
-}
-.dividend-preview-query {
-  margin-bottom: var(--space-4);
-}
-.dividend-preview-search label,
-.dividend-share-url {
-  display: block;
-  font-size: var(--fs-body-sm);
-  font-weight: 600;
-}
-.dividend-preview-search > div {
-  display: flex;
-  gap: var(--space-2);
-  margin-top: var(--space-1);
-}
-.dividend-preview-examples {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-2);
-  margin-top: var(--space-3);
-  color: var(--text-3);
-  font-size: var(--fs-body-sm);
-}
-.dividend-preview-examples button {
-  min-height: 32px;
-  padding-inline: var(--space-3);
-  border-radius: 999px;
-  background: var(--brand-tint);
-  font-size: inherit;
-}
-.dividend-preview-examples button:hover {
-  text-decoration: underline;
-}
-.dividend-share-toggle {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-2);
-  margin-top: var(--space-3);
-  color: var(--text-2);
-  font-size: var(--fs-body-sm);
-  cursor: pointer;
-}
-.dividend-share-toggle input[type="checkbox"] {
-  width: 16px;
-  height: 16px;
-  flex-shrink: 0;
-  margin: 0;
-  accent-color: var(--brand);
-}
+.dividend-preview-search,
+.dividend-preview-chips,
 .dividend-share-options {
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-2);
-  margin-top: var(--space-3);
+  margin-bottom: var(--space-4);
 }
-.panel.dividend-ticket {
-  --dividend-card-inset: var(--space-5);
-  padding: 0;
-}
-.dividend-ticket > :is(header, div) {
-  padding: var(--space-4) var(--dividend-card-inset);
-}
-.dividend-ticket > * + * {
-  border-top: 1px solid var(--line);
-}
-.dividend-ticket-security {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: var(--space-1) var(--space-3);
-}
-.dividend-ticket-security h2,
-.dividend-brief h3 {
-  margin: 0;
-  color: var(--text-1);
-  font-weight: 600;
-  line-height: 1.4;
-}
-.dividend-ticket-security h2 {
-  font-size: var(--fs-title);
-}
-.dividend-brief h3 {
-  font-size: var(--fs-title-sm);
-}
-.dividend-ticket-security span,
-.dividend-ticket-metrics dt,
-.dividend-metric-note {
-  color: var(--text-3);
-  font-size: var(--fs-body-sm);
-}
-.dividend-ticket-metrics {
+.dividend-preview-metrics {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
   gap: var(--space-3);
-  margin: var(--space-4) 0 0;
-  padding-top: var(--space-4);
-  border-top: 1px solid
-    color-mix(in srgb, var(--dividend-block-edge) 20%, transparent);
-}
-.dividend-ticket-metrics dd {
-  margin: var(--space-1) 0 0;
-  font-size: var(--fs-body-sm);
-  font-variant-numeric: tabular-nums;
-  overflow-wrap: anywhere;
-}
-.dividend-ticket-metrics strong {
-  color: var(--text-1);
-  font-family: var(--font-num);
-  font-size: var(--fs-title);
-  font-weight: 600;
-  line-height: 1.2;
-}
-.dividend-metric-note {
-  display: block;
-}
-.dividend-ticket-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: flex-end;
-  gap: var(--space-2) var(--space-3);
-}
-.dividend-ticket-actions .dividend-brief-link {
-  margin-inline-end: auto;
-}
-.dividend-brief {
-  display: grid;
-  gap: var(--space-3);
-}
-.dividend-brief > section {
-  padding: var(--space-4);
-  border: 1px solid
-    color-mix(in srgb, var(--dividend-block-edge) 16%, transparent);
-  border-radius: var(--radius-md);
-  background: var(--dividend-block);
-}
-.dividend-brief > section[data-kind="outlook"] {
-  --dividend-block: var(--warning-tint);
-  --dividend-block-edge: var(--warning);
-}
-.dividend-brief > section[data-kind="drivers"] {
-  --dividend-block: var(--info-tint);
-  --dividend-block-edge: var(--info);
-}
-.dividend-brief > section[data-kind="performance"] {
-  --dividend-block: var(--success-tint);
-  --dividend-block-edge: var(--success);
-}
-.dividend-brief p {
-  margin: var(--space-2) 0 0;
-  color: var(--text-2);
-}
-.dividend-brief-link {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
-  min-height: 36px;
-  color: var(--info);
-  font-weight: 600;
-  text-decoration: none;
-}
-.dividend-brief-link:hover {
-  text-decoration: underline;
-}
-.dividend-share-qr > div {
-  margin-inline: auto;
-}
-.dividend-share-preview {
-  max-height: 56dvh;
-  overflow: auto;
-  border-radius: var(--radius-sm);
-  overscroll-behavior: contain;
-  scrollbar-gutter: stable;
-  background: var(--surface-sunken);
+  margin: var(--space-4) 0;
 }
 .dividend-share-image {
-  display: block;
-  width: 100%;
-  height: auto;
+  max-width: 100%;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--line);
 }
-.dividend-share-options a,
-.dividend-share-options button {
-  flex: 1;
-}
-.dividend-share-url {
-  margin-block: var(--space-3);
-}
-.dividend-share-url input {
-  display: block;
-  margin-top: var(--space-1);
-}
-@media (max-width: 900px) {
-  .workspace-bar.dividend-preview-nav {
-    display: flex;
-    padding-inline: 0;
-    padding-block-start: env(safe-area-inset-top);
-  }
-  .dividend-preview-nav-inner {
-    padding-inline: var(--space-4);
-  }
-}
-@media (max-width: 600px) {
-  .dividend-preview-nav-inner {
-    padding-inline: var(--space-3);
-  }
-}
-@media (max-width: 420px) {
-  .panel.dividend-ticket {
-    --dividend-card-inset: var(--space-4);
-  }
-  .dividend-brief > section {
-    padding: var(--space-3);
-  }
-  .dividend-ticket-metrics {
-    grid-template-columns: minmax(0, 1fr);
-    gap: var(--space-2);
-  }
-  .dividend-ticket-metrics > div {
-    display: flex;
-    justify-content: space-between;
-    align-items: baseline;
-    gap: var(--space-2);
-  }
-  .dividend-ticket-metrics dd {
-    margin: 0;
-    text-align: end;
-  }
+.dividend-share-toggle {
+  flex-direction: row;
+  align-items: center;
+  margin: var(--space-3) 0;
 }

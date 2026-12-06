@@ -1,66 +1,170 @@
-import { Money } from "../../components/AmountPrivacy";
-import { Card } from "antd";
-import { useEffect, useState } from "react";
-import { getDividendIncome, type DividendIncome } from "../../api/portfolio";
-import type { DataIssue, DailyHistory, Snapshot } from "../../types/user";
-import { formatAmount, formatMoney, formatNumber } from "../../lib/format";
-
+import { useEffect, useRef, useState } from "react";
+import {
+  getDailyAssets,
+  getDividendIncome,
+  type DividendIncome,
+} from "../../api/portfolio";
+import { Act, Badge, Callout, Card, Money } from "../../components/ui";
+import {
+  formatAmount,
+  formatMoney,
+  formatNumber,
+  formatPercent,
+  formatSigned,
+} from "../../lib/format";
+import { DATA_SAVED, SERVER_DATA_UPDATED } from "../../lib/syncEvents";
+import type { DailyHistory, DataIssue, Snapshot } from "../../types/user";
+const metricLabels = {
+  value: "持仓市值",
+  cost: "持仓成本",
+  unrealized: "浮动盈亏",
+  realized: "已结算盈亏",
+} as const;
+const overviewMetrics = ["value", "cost", "unrealized", "realized"] as const;
+export function InvestmentOverview({
+  baseCurrency = "CNY",
+  cash = false,
+  accounting,
+}: {
+  baseCurrency?: string;
+  cash?: boolean;
+  accounting?: Snapshot["accounting"];
+}) {
+  if (!accounting)
+    return (
+      <section aria-label={cash ? "现金概览" : "投资持仓概览"}>
+        <Callout tone="danger">缺少精确会计数据，请刷新页面。</Callout>
+      </section>
+    );
+  const totals = cash ? accounting.cash : accounting.investments,
+    metrics = cash ? (["value"] as const) : overviewMetrics,
+    totalAssets =
+      accounting.totalValue != null && Number(accounting.totalValue) > 0
+        ? Number(accounting.totalValue)
+        : null;
+  return (
+    <section
+      className={`investment-overview${cash ? " cash-overview" : ""}`}
+      aria-label={cash ? "现金概览" : "投资持仓概览"}
+    >
+      <div className="investment-overview-grid">
+        {metrics.map((k) => {
+          const pnl = k === "unrealized" || k === "realized",
+            val = totals[k].value,
+            ratio =
+              !cash && pnl && val != null && totalAssets != null
+                ? (Number(val) / totalAssets) * 100
+                : null;
+          return (
+            <Card key={k} size="small" className="portfolio-metric-card">
+              <article className={`investment-overview-metric metric-${k}`}>
+                <span>
+                  {cash ? "存款与现金" : metricLabels[k]}{" "}
+                  <small>{baseCurrency}</small>
+                </span>
+                <Money
+                  as="strong"
+                  className={`num ${pnl ? (Number(val) === 0 ? "" : Number(val) > 0 ? "gain" : "loss") : ""}`}
+                >
+                  {val == null
+                    ? "—"
+                    : pnl
+                      ? formatSigned(val, (v) => formatMoney(v, baseCurrency))
+                      : formatMoney(val, baseCurrency)}
+                </Money>
+                {ratio != null && (
+                  <small className="investment-metric-ratio">
+                    占总资产 <span className="num">{formatPercent(ratio)}</span>
+                  </small>
+                )}
+                {totals[k].missing > 0 && (
+                  <span className="metric-missing">
+                    <Badge>待补 {totals[k].missing}</Badge>
+                  </span>
+                )}
+              </article>
+            </Card>
+          );
+        })}
+      </div>
+    </section>
+  );
+}
 export function AssetOverview({
   snapshot,
-  history,
   onLocateIssue,
   issuesDisabled = false,
 }: {
   snapshot: Snapshot;
   onLocateIssue?: (issue: DataIssue) => void;
   issuesDisabled?: boolean;
-  history?: DailyHistory;
 }) {
-  const latest = snapshot.valuationStatus.comparable
-    ? history?.records[0]
-    : undefined;
-  const [dividends, setDividends] = useState<DividendIncome | null>(null);
+  const [history, setHistory] = useState<DailyHistory>(),
+    [refresh, setRefresh] = useState(0),
+    [dividends, setDividends] = useState<DividendIncome | null>(null),
+    req = useRef(0);
+  useEffect(() => {
+    const wake = () => setRefresh((v) => v + 1);
+    window.addEventListener(DATA_SAVED, wake);
+    window.addEventListener(SERVER_DATA_UPDATED, wake);
+    return () => {
+      window.removeEventListener(DATA_SAVED, wake);
+      window.removeEventListener(SERVER_DATA_UPDATED, wake);
+    };
+  }, []);
+  useEffect(() => {
+    const cur = ++req.current;
+    getDailyAssets({ limit: 1 })
+      .then((d) => cur === req.current && setHistory(d))
+      .catch(() => {});
+    return () => {
+      req.current++;
+    };
+  }, [snapshot.updatedAt, refresh]);
   useEffect(() => {
     let active = true;
     getDividendIncome()
-      .then((next) => active && setDividends(next))
+      .then((d) => active && setDividends(d))
       .catch(() => active && setDividends(null));
     return () => {
       active = false;
     };
   }, [snapshot]);
-  const currency = latest?.baseCurrency ?? snapshot.profile.baseCurrency;
-  const total = !snapshot.valuationStatus.comparable
-    ? null
-    : latest
-      ? (latest.exactTotalAssets ?? latest.totalAssets)
-      : snapshot.accounting?.totalValue;
-  const cashValue = snapshot.accounting?.cash.value.value ?? null;
-  const totalForRatio =
-    snapshot.accounting?.totalValue != null &&
-    Number(snapshot.accounting.totalValue) > 0
-      ? Number(snapshot.accounting.totalValue)
-      : total != null && Number(total) > 0
-        ? Number(total)
-        : null;
-  const cashPct =
-    cashValue != null && totalForRatio != null
-      ? formatNumber((Number(cashValue) / totalForRatio) * 100, 2, true)
-      : null;
-  const dividendNote = dividends
-    ? [
-        `按买卖记录与 ${dividends.since} 后的除权日推算`,
-        dividends.missing.length > 0
-          ? `${dividends.missing.join("、")}未计入`
-          : "",
-      ]
-        .filter(Boolean)
-        .join(" · ")
-    : undefined;
-  const symbol =
-    new Intl.NumberFormat("zh-CN", { style: "currency", currency })
-      .formatToParts(0)
-      .find((p) => p.type === "currency")?.value ?? currency;
+  const latest = snapshot.valuationStatus.comparable
+      ? history?.records[0]
+      : undefined,
+    currency = latest?.baseCurrency ?? snapshot.profile.baseCurrency,
+    total = !snapshot.valuationStatus.comparable
+      ? null
+      : latest
+        ? (latest.exactTotalAssets ?? latest.totalAssets)
+        : snapshot.accounting?.totalValue,
+    cashValue = snapshot.accounting?.cash.value.value ?? null,
+    ratioDen =
+      snapshot.accounting?.totalValue &&
+      Number(snapshot.accounting.totalValue) > 0
+        ? Number(snapshot.accounting.totalValue)
+        : total && Number(total) > 0
+          ? Number(total)
+          : null,
+    cashPct =
+      cashValue != null && ratioDen != null
+        ? formatNumber((Number(cashValue) / ratioDen) * 100, 2, true)
+        : null,
+    divNote = dividends
+      ? [
+          `按买卖记录与 ${dividends.since} 后的除权日推算`,
+          dividends.missing.length
+            ? `${dividends.missing.join("、")}未计入`
+            : "",
+        ]
+          .filter(Boolean)
+          .join(" · ")
+      : undefined,
+    symbol =
+      new Intl.NumberFormat("zh-CN", { style: "currency", currency })
+        .formatToParts(0)
+        .find((p) => p.type === "currency")?.value ?? currency;
   return (
     <section className="portfolio-summary" aria-label="资产总览">
       <Card size="small">
@@ -83,8 +187,8 @@ export function AssetOverview({
                         latest.exactNetAssets ?? latest.netAssets,
                         currency,
                       )}
-                </Money>{" "}
-                · 已扣负债{" "}
+                </Money>
+                {" · "}已扣负债{" "}
                 <Money className="num">
                   {formatMoney(
                     latest.exactLiabilities ?? latest.liabilities,
@@ -95,7 +199,7 @@ export function AssetOverview({
             )}
           </div>
           <div className="hero-changes">
-            <div title={dividendNote}>
+            <div title={divNote}>
               <span className="metric-label">近 12 个月分红（税前）</span>
               <Money as="strong" className="num">
                 {dividends == null
@@ -120,17 +224,17 @@ export function AssetOverview({
                 {snapshot.valuationStatus.issues.length} 项需要处理
               </summary>
               {snapshot.valuationStatus.issues.map((issue) => (
-                <button
-                  className="text-button"
+                <Act
+                  c="text-button"
                   key={`${issue.code}-${issue.holdingIds.join()}`}
-                  disabled={issuesDisabled}
-                  onClick={() => onLocateIssue?.(issue)}
+                  d={issuesDisabled}
+                  on={() => onLocateIssue?.(issue)}
                 >
                   定位{" "}
                   {snapshot.holdings.find((h) =>
                     issue.holdingIds.includes(h.id),
                   )?.name ?? issue.currency}
-                </button>
+                </Act>
               ))}
             </details>
           )}

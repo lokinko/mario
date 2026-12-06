@@ -1,5 +1,5 @@
-import { httpRequest } from "../lib/httpClient";
-
+import { httpRequest, sendJson } from "../lib/httpClient";
+const enc = encodeURIComponent;
 export interface WatchInput {
   symbol: string;
   name: string;
@@ -160,77 +160,38 @@ export interface WatchBoard {
   weekEnd: string;
   rules: WatchRules;
 }
-
 export const getWatchBoard = () => httpRequest<WatchBoard>("/watch");
-export const getWatchDetail = (symbol: string, signal?: AbortSignal) =>
-  httpRequest<WatchRow>(`/watch/${encodeURIComponent(symbol)}/observation`, {
-    signal,
-  });
-export const getWatchCatalogDetail = (symbol: string, signal?: AbortSignal) =>
-  httpRequest<CatalogRow>(
-    `/watch/catalog/${encodeURIComponent(symbol)}/observation`,
-    { signal },
-  );
+export const getWatchDetail = (s: string, signal?: AbortSignal) =>
+  httpRequest<WatchRow>(`/watch/${enc(s)}/observation`, { signal });
+export const getWatchCatalogDetail = (s: string, signal?: AbortSignal) =>
+  httpRequest<CatalogRow>(`/watch/catalog/${enc(s)}/observation`, { signal });
 export const getWatchCatalog = () =>
   httpRequest<CatalogBoard>("/watch/catalog");
 export const resolveCatalogCompany = (query: string) =>
-  httpRequest<CatalogCompany>("/watch/catalog/resolve", {
-    method: "POST",
-    body: JSON.stringify({ query }),
-  });
+  sendJson<CatalogCompany>("/watch/catalog/resolve", "POST", { query });
 export const saveWatchCatalog = (
   catalog: CatalogBoard["catalog"],
   revision: number,
-) =>
-  httpRequest<CatalogBoard>("/watch/catalog", {
-    method: "PUT",
-    body: JSON.stringify({ catalog, revision }),
-  });
-export const refreshWatchCatalog = (industryId: string) =>
-  httpRequest<CatalogBoard>("/watch/catalog/refresh", {
-    method: "POST",
-    body: JSON.stringify({ industryId }),
-  });
+) => sendJson<CatalogBoard>("/watch/catalog", "PUT", { catalog, revision });
 export const saveWatch = (input: WatchInput, ifAbsent = false) =>
-  httpRequest<WatchEntry>("/watch", {
-    method: "PUT",
-    body: JSON.stringify({ ...input, ...(ifAbsent ? { ifAbsent: true } : {}) }),
+  sendJson<WatchEntry>("/watch", "PUT", {
+    ...input,
+    ...(ifAbsent ? { ifAbsent: true } : {}),
   });
-export const deleteWatch = (symbol: string) =>
-  httpRequest<{ ok: boolean }>(`/watch/${encodeURIComponent(symbol)}`, {
-    method: "DELETE",
-  });
-export const setWatchPinned = (symbol: string, pinned: boolean) =>
-  httpRequest<WatchEntry>(`/watch/${encodeURIComponent(symbol)}/pin`, {
-    method: "PUT",
-    body: JSON.stringify({ pinned }),
-  });
-export const saveWatchGrid = (symbol: string, plan: WatchGridPlan | null) =>
-  httpRequest<WatchBoard>(`/watch/${encodeURIComponent(symbol)}/grid`, {
-    method: "PUT",
-    body: JSON.stringify(plan),
-  });
+export const deleteWatch = (s: string) =>
+  sendJson<{ ok: boolean }>(`/watch/${enc(s)}`, "DELETE");
+export const setWatchPinned = (s: string, pinned: boolean) =>
+  sendJson<WatchEntry>(`/watch/${enc(s)}/pin`, "PUT", { pinned });
+export const saveWatchGrid = (s: string, plan: WatchGridPlan | null) =>
+  sendJson<WatchBoard>(`/watch/${enc(s)}/grid`, "PUT", plan);
 export const previewWatchGrid = (plan: WatchGridPlan, signal?: AbortSignal) =>
-  httpRequest<WatchGridProjection>("/watch/grid-preview", {
-    method: "POST",
-    body: JSON.stringify(plan),
-    signal,
-  });
-export const readWatchAlerts = (symbol: string) =>
-  httpRequest<{ ok: boolean }>(`/watch/${encodeURIComponent(symbol)}/read`, {
-    method: "POST",
-  });
+  sendJson<WatchGridProjection>("/watch/grid-preview", "POST", plan, signal);
+export const readWatchAlerts = (s: string) =>
+  sendJson<{ ok: boolean }>(`/watch/${enc(s)}/read`, "POST");
 export const refreshWatch = () =>
-  httpRequest<WatchBoard>("/watch/refresh", {
-    method: "POST",
-  });
-
+  sendJson<WatchBoard>("/watch/refresh", "POST");
 export const saveWatchRules = (rules: WatchRules, expectedRules: WatchRules) =>
-  httpRequest<WatchBoard>("/watch/rules", {
-    method: "PUT",
-    body: JSON.stringify({ rules, expectedRules }),
-  });
-
+  sendJson<WatchBoard>("/watch/rules", "PUT", { rules, expectedRules });
 export type DividendCalendarScope = "all" | "favorites" | "public";
 export type DividendPlanStage =
   | "preannounced"

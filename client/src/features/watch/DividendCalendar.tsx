@@ -1,20 +1,17 @@
-import { useEffect, useState } from "react";
-import { Button, Segmented } from "antd";
 import { ChevronLeft, ChevronRight } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import * as WatchApi from "../../api/watch";
 import {
-  getDividendCalendar,
-  type DividendCalendarBoard,
-  type DividendCalendarEntry,
-  type DividendCalendarScope,
-  type DividendPlanStage,
-} from "../../api/watch";
-import { PageHeader } from "../../components/PageHeader";
-import { Callout } from "../../components/Callout";
-import { useRequestGuard } from "../../lib/useRequestGuard";
+  Act,
+  Button,
+  Callout,
+  PageHeader,
+  Segmented,
+} from "../../components/ui";
 import { formatNumber } from "../../lib/format";
-import "./dividend-calendar.css";
-
-const stages: Record<DividendPlanStage, string> = {
+import { useRequestGuard } from "../../lib/useRequestGuard";
+import "./watch.css";
+const stages: Record<WatchApi.DividendPlanStage, string> = {
   preannounced: "预披露",
   proposed: "董事会预案",
   approved: "已获批准，日期待定",
@@ -23,44 +20,45 @@ const stages: Record<DividendPlanStage, string> = {
   no_distribution: "不分配",
   unknown: "进度待核实",
 };
-const dates = (row: DividendCalendarEntry) =>
-  [
-    { date: row.plan.recordDate, label: "登记", kind: "record" },
-    { date: row.plan.exDate, label: "除息", kind: "ex" },
-    { date: row.plan.paymentDate, label: "派息", kind: "payment" },
-  ].filter(
-    (item): item is { date: string; label: string; kind: string } =>
-      !!item.date,
-  );
-function addDays(day: string, amount: number) {
-  const date = new Date(`${day}T00:00:00Z`);
-  date.setUTCDate(date.getUTCDate() + amount);
-  return date.toISOString().slice(0, 10);
-}
-const scopes: { value: DividendCalendarScope; label: string }[] = [
+const scopes: { value: WatchApi.DividendCalendarScope; label: string }[] = [
   { value: "all", label: "公共目录＋我的自选" },
   { value: "favorites", label: "仅我的自选" },
   { value: "public", label: "仅公共目录" },
 ];
-function rangeTitle(start: string, end: string) {
-  const [y1, m1, d1] = start.split("-").map(Number);
-  const [y2, m2, d2] = end.split("-").map(Number);
+const dates = ({ plan: p }: WatchApi.DividendCalendarEntry) =>
+  (
+    [
+      [p.recordDate, "登记", "record"],
+      [p.exDate, "除息", "ex"],
+      [p.paymentDate, "派息", "payment"],
+    ] as const
+  ).flatMap(([date, label, kind]) => (date ? [{ date, label, kind }] : []));
+const addDays = (day: string, n: number) => {
+  const d = new Date(`${day}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + n);
+  return d.toISOString().slice(0, 10);
+};
+const rangeTitle = (s: string, e: string) => {
+  const [y1, m1, d1] = s.split("-").map(Number),
+    [y2, m2, d2] = e.split("-").map(Number);
   return `${y1}年${m1}月${d1}日 – ${y2 === y1 ? "" : `${y2}年`}${m2}月${d2}日`;
-}
-const stamp = (time: string | null) =>
-  time
-    ? new Date(time).toLocaleString("zh-CN", { timeZone: "Asia/Shanghai" })
-    : "尚未获取";
+};
 function PlanCard({
   row,
   onAsk,
   onInspectWatch,
 }: {
-  row: DividendCalendarEntry;
-  onAsk?: (question: string) => void;
+  row: WatchApi.DividendCalendarEntry;
+  onAsk?: (q: string) => void;
   onInspectWatch?: (symbol: string, personal: boolean) => void;
 }) {
-  const plan = row.plan;
+  const { plan: p } = row;
+  const badges = [
+    p.stage !== "scheduled" && stages[p.stage],
+    p.issues.includes("invalid_dates") && "日期待核对",
+    p.issues.includes("invalid_amount") && "金额待核对",
+    row.personal && "自选",
+  ].filter(Boolean) as string[];
   return (
     <article className="dividend-plan-card">
       <div className="dividend-plan-heading">
@@ -68,76 +66,74 @@ function PlanCard({
           {row.name} <small>{row.symbol}</small>
         </h3>
         <span className="dividend-plan-badges">
-          {plan.stage !== "scheduled" && (
-            <span className="badge">{stages[plan.stage]}</span>
-          )}
-          {plan.issues.includes("invalid_dates") && (
-            <span className="badge">日期待核对</span>
-          )}
-          {plan.issues.includes("invalid_amount") && (
-            <span className="badge">金额待核对</span>
-          )}
-          {row.personal && <span className="badge">自选</span>}
+          {badges.map((b) => (
+            <span key={b} className="badge">
+              {b}
+            </span>
+          ))}
         </span>
       </div>
       <div className="dividend-plan-amount">
         每 10 股税前现金：
         <strong>
-          {plan.cashPerTen === null
+          {p.cashPerTen === null
             ? "未披露"
-            : `${formatNumber(plan.cashPerTen, 4)} 元`}
+            : `${formatNumber(p.cashPerTen, 4)} 元`}
         </strong>
-        {plan.bonusPerTen && Number(plan.bonusPerTen) > 0 && (
-          <span> · 送 {plan.bonusPerTen} 股</span>
+        {p.bonusPerTen && Number(p.bonusPerTen) > 0 && (
+          <span> · 送 {p.bonusPerTen} 股</span>
         )}
-        {plan.transferPerTen && Number(plan.transferPerTen) > 0 && (
-          <span> · 转增 {plan.transferPerTen} 股</span>
+        {p.transferPerTen && Number(p.transferPerTen) > 0 && (
+          <span> · 转增 {p.transferPerTen} 股</span>
         )}
       </div>
-      {plan.cashPerTen === null && plan.profile && <p>{plan.profile}</p>}
-      {plan.stage === "scheduled" && (
+      {p.cashPerTen === null && p.profile && <p>{p.profile}</p>}
+      {p.stage === "scheduled" && (
         <dl className="dividend-plan-dates">
-          <div>
-            <dt>股权登记日</dt>
-            <dd>{plan.recordDate ?? "未提供"}</dd>
-          </div>
-          <div>
-            <dt>除权除息日</dt>
-            <dd>{plan.exDate ?? "未提供"}</dd>
-          </div>
-          <div>
-            <dt>派息日</dt>
-            <dd>{plan.paymentDate ?? "来源未提供"}</dd>
-          </div>
+          {[
+            ["股权登记日", p.recordDate ?? "未提供"],
+            ["除权除息日", p.exDate ?? "未提供"],
+            ["派息日", p.paymentDate ?? "来源未提供"],
+          ].map(([k, v]) => (
+            <div key={k}>
+              <dt>{k}</dt>
+              <dd>{v}</dd>
+            </div>
+          ))}
         </dl>
       )}
       <div className="dividend-plan-meta">
-        <span>资料获取于 {stamp(row.fetchedAt)}</span>
+        <span>
+          资料获取于{" "}
+          {row.fetchedAt
+            ? new Date(row.fetchedAt).toLocaleString("zh-CN", {
+                timeZone: "Asia/Shanghai",
+              })
+            : "尚未获取"}
+        </span>
         <div className="dividend-plan-links">
           {onInspectWatch && (
-            <button
-              type="button"
-              className="text-button"
-              onClick={() => onInspectWatch(row.symbol, row.personal)}
+            <Act
+              c="text-button"
+              on={() => onInspectWatch(row.symbol, row.personal)}
             >
               查看观察
-            </button>
+            </Act>
           )}
           {onAsk && (
-            <button
-              type="button"
-              className="text-button"
-              onClick={() =>
+            <Act
+              c="text-button"
+              on={() =>
                 onAsk(
-                  `请研究${row.name}（${row.symbol}）本次分红计划（${plan.profile || `每 10 股税前 ${plan.cashPerTen ?? "待核实"} 元`}，股权登记日 ${plan.recordDate ?? "待定"}，除权除息日 ${plan.exDate ?? "待定"}）。请核对最新公告、分红可持续性以及对我当前组合与观察计划的影响。`,
+                  `请研究${row.name}（${row.symbol}）本次分红计划（${p.profile || `每 10 股税前 ${p.cashPerTen ?? "待核实"} 元`}，股权登记日 ${p.recordDate ?? "待定"}，除权除息日 ${p.exDate ?? "待定"}）。请核对最新公告、分红可持续性以及对我当前组合与观察计划的影响。`,
                 )
               }
             >
               问 AI 分红
-            </button>
+            </Act>
           )}
-          {plan.sources[0] && (
-            <a href={plan.sources[0]} target="_blank" rel="noreferrer">
+          {p.sources[0] && (
+            <a href={p.sources[0]} target="_blank" rel="noreferrer">
               分红计划来源 ↗
             </a>
           )}
@@ -150,50 +146,65 @@ export function DividendCalendar({
   onAsk,
   onInspectWatch,
   embedded = false,
+  active = true,
 }: {
-  onAsk?: (question: string) => void;
+  onAsk?: (q: string) => void;
   onInspectWatch?: (symbol: string, personal: boolean) => void;
   embedded?: boolean;
+  active?: boolean;
 } = {}) {
-  const [loaded, setLoaded] = useState<{
-    scope: DividendCalendarScope;
-    from: string;
-    board: DividendCalendarBoard;
-  }>();
-  const [scope, setScope] = useState<DividendCalendarScope>("all");
-  const [from, setFrom] = useState("");
-  const [selected, setSelected] = useState<string | null>(null);
-  const [failure, setFailure] = useState<{
-    scope: DividendCalendarScope;
-    from: string;
-    message: string;
-  }>();
-  const board =
-    loaded?.scope === scope && loaded.from === from ? loaded.board : null;
-  const error =
-    failure?.scope === scope && failure.from === from ? failure.message : "";
-  const navigationStart = from || loaded?.board.start;
-  const guard = useRequestGuard();
+  const [scope, setScope] = useState<WatchApi.DividendCalendarScope>("all"),
+    [from, setFrom] = useState(""),
+    [selected, setSelected] = useState<string | null>(null),
+    [state, setState] = useState<{
+      key: string;
+      board?: WatchApi.DividendCalendarBoard;
+      error?: string;
+    }>({ key: "" });
+  const key = `${scope}:${from}`,
+    board = state.key === key ? state.board : undefined,
+    error = state.key === key ? (state.error ?? "") : "",
+    navStart = from || state.board?.start,
+    guard = useRequestGuard();
   const load = async () => {
-    const current = guard.begin();
-    setFailure(undefined);
+    const cur = guard.begin();
+    setState((s) => (s.key === key ? { ...s, error: "" } : s));
     try {
-      const next = await getDividendCalendar(scope, from);
-      if (current()) setLoaded({ scope, from, board: next });
-    } catch (error) {
-      if (current()) setFailure({ scope, from, message: String(error) });
+      const next = await WatchApi.getDividendCalendar(scope, from);
+      if (cur()) setState({ key, board: next });
+    } catch (e) {
+      if (cur()) setState((s) => ({ ...s, key, error: String(e) }));
     }
   };
   useEffect(() => {
     void load();
-    const interval = window.setInterval(() => {
+    return () => guard.invalidate();
+  }, [scope, from]);
+  useEffect(() => {
+    if (!active) return;
+    const t = window.setInterval(() => {
       if (document.visibilityState === "visible") void load();
     }, 30000);
-    return () => {
-      window.clearInterval(interval);
-      guard.invalidate();
-    };
-  }, [scope, from]);
+    return () => window.clearInterval(t);
+  }, [active, scope, from]);
+  const eventsByDay = useMemo(() => {
+    const map = new Map<
+      string,
+      {
+        date: string;
+        label: string;
+        kind: string;
+        row: WatchApi.DividendCalendarEntry;
+      }[]
+    >();
+    for (const row of board?.entries ?? [])
+      for (const item of dates(row)) {
+        const list = map.get(item.date) ?? [];
+        list.push({ ...item, row });
+        map.set(item.date, list);
+      }
+    return map;
+  }, [board]);
   const days = board
     ? Array.from({ length: 30 }, (_, i) => addDays(board.start, i))
     : [];
@@ -202,7 +213,7 @@ export function DividendCalendar({
     : 0;
   const relevant =
     board?.entries.filter(
-      (row) => !selected || dates(row).some((item) => item.date === selected),
+      (r) => !selected || dates(r).some((x) => x.date === selected),
     ) ?? [];
   return (
     <div
@@ -214,10 +225,9 @@ export function DividendCalendar({
       {!embedded && <PageHeader title="分红日历" />}
       <div className="dividend-calendar">
         <div className="dividend-calendar-toolbar">
-          {navigationStart && (
+          {navStart && (
             <div className="dividend-calendar-navigation">
               <Button
-                autoInsertSpace={false}
                 disabled={!from}
                 onClick={() => {
                   setFrom("");
@@ -226,31 +236,26 @@ export function DividendCalendar({
               >
                 今天
               </Button>
-              <Button
-                type="text"
-                aria-label="前30天"
-                title="前30天"
-                icon={<ChevronLeft size={18} />}
-                onClick={() => {
-                  setFrom((date) => addDays(date || navigationStart, -30));
-                  setSelected(null);
-                }}
-              />
-              <Button
-                type="text"
-                aria-label="后30天"
-                title="后30天"
-                icon={<ChevronRight size={18} />}
-                onClick={() => {
-                  setFrom((date) => addDays(date || navigationStart, 30));
-                  setSelected(null);
-                }}
-              />
+              {(
+                [
+                  [-30, "前30天", ChevronLeft],
+                  [30, "后30天", ChevronRight],
+                ] as const
+              ).map(([delta, label, Icon]) => (
+                <Button
+                  key={label}
+                  type="text"
+                  aria-label={label}
+                  title={label}
+                  icon={<Icon size={18} />}
+                  onClick={() => {
+                    setFrom((d) => addDays(d || navStart, delta));
+                    setSelected(null);
+                  }}
+                />
+              ))}
               <h2>
-                {rangeTitle(
-                  navigationStart,
-                  board?.end ?? addDays(navigationStart, 29),
-                )}
+                {rangeTitle(navStart, board?.end ?? addDays(navStart, 29))}
               </h2>
             </div>
           )}
@@ -258,8 +263,8 @@ export function DividendCalendar({
             aria-label="分红日历范围"
             value={scope}
             options={scopes}
-            onChange={(value) => {
-              setScope(value);
+            onChange={(v) => {
+              setScope(v);
               setSelected(null);
             }}
           />
@@ -278,60 +283,55 @@ export function DividendCalendar({
                 className="dividend-calendar-grid"
                 aria-label={from ? "当前30天分红日期" : "未来30天分红日期"}
               >
-                {["一", "二", "三", "四", "五", "六", "日"].map((day) => (
-                  <span key={day} className="dividend-calendar-weekday">
-                    {day}
+                {["一", "二", "三", "四", "五", "六", "日"].map((d) => (
+                  <span key={d} className="dividend-calendar-weekday">
+                    {d}
                   </span>
                 ))}
                 {Array.from({ length: offset }, (_, i) => (
-                  <span key={`empty-${i}`} aria-hidden="true" />
+                  <span key={`e-${i}`} aria-hidden="true" />
                 ))}
                 {days.map((day) => {
-                  const events = board.entries.flatMap((row) =>
-                    dates(row)
-                      .filter((item) => item.date === day)
-                      .map((item) => ({ ...item, row })),
-                  );
+                  const evs = eventsByDay.get(day) ?? [];
                   return (
-                    <button
-                      type="button"
+                    <Act
                       key={day}
-                      aria-label={`${day}，${events.length}项安排`}
+                      label={`${day}，${evs.length}项安排`}
                       aria-pressed={selected === day}
-                      className={`dividend-calendar-day ${day === board.asOf ? "is-today" : ""}`}
-                      onClick={() => setSelected(selected === day ? null : day)}
+                      c={`dividend-calendar-day ${day === board.asOf ? "is-today" : ""}`}
+                      on={() => setSelected(selected === day ? null : day)}
                     >
                       <span className="dividend-calendar-date">
                         {day.slice(5).replace("-", "/")}
                       </span>
-                      {events.slice(0, 2).map((event) => (
+                      {evs.slice(0, 2).map((ev) => (
                         <span
-                          key={`${event.row.plan.id}:${event.kind}`}
-                          className={`dividend-calendar-event event-${event.kind}`}
+                          key={`${ev.row.plan.id}:${ev.kind}`}
+                          className={`dividend-calendar-event event-${ev.kind}`}
                         >
-                          {event.label} · {event.row.name}
+                          {ev.label} · {ev.row.name}
                         </span>
                       ))}
-                      {events.length > 2 && (
+                      {evs.length > 2 && (
                         <small className="dividend-calendar-more">
-                          还有 {events.length - 2} 项
+                          还有 {evs.length - 2} 项
                         </small>
                       )}
-                      {events.length > 0 && (
+                      {evs.length > 0 && (
                         <span
                           className="dividend-calendar-dots"
                           aria-hidden="true"
                         >
-                          {events.slice(0, 3).map((event) => (
+                          {evs.slice(0, 3).map((ev) => (
                             <i
-                              key={`${event.row.plan.id}:${event.kind}:dot`}
-                              className={`dot-${event.kind}`}
+                              key={`${ev.row.plan.id}:${ev.kind}:d`}
+                              className={`dot-${ev.kind}`}
                             />
                           ))}
-                          {events.length > 3 && <b>+{events.length - 3}</b>}
+                          {evs.length > 3 && <b>+{evs.length - 3}</b>}
                         </span>
                       )}
-                    </button>
+                    </Act>
                   );
                 })}
               </div>
@@ -352,9 +352,7 @@ export function DividendCalendar({
               <p className="panel dividend-calendar-empty">
                 {selected
                   ? "当天暂无已获取的确定安排。"
-                  : from
-                    ? "当前已获取资料中，该30天内暂无已公布日期的分红安排。"
-                    : "当前已获取资料中，未来30天暂无已公布日期的分红安排。"}
+                  : `当前已获取资料中，${from ? "该30天内" : "未来30天"}暂无已公布日期的分红安排。`}
               </p>
             ) : (
               <div className="dividend-plan-grid">
