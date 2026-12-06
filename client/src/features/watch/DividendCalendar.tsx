@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Button, Segmented } from "antd";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import {
@@ -194,16 +194,43 @@ export function DividendCalendar({
       guard.invalidate();
     };
   }, [scope, from]);
-  const days = board
-    ? Array.from({ length: 30 }, (_, i) => addDays(board.start, i))
-    : [];
+  const days = useMemo(
+    () =>
+      board
+        ? Array.from({ length: 30 }, (_, i) => addDays(board.start, i))
+        : [],
+    [board?.start],
+  );
+  const eventsByDay = useMemo(() => {
+    const map = new Map<
+      string,
+      {
+        date: string;
+        label: string;
+        kind: string;
+        row: DividendCalendarEntry;
+      }[]
+    >();
+    for (const row of board?.entries ?? []) {
+      for (const item of dates(row)) {
+        const list = map.get(item.date);
+        const event = { ...item, row };
+        if (list) list.push(event);
+        else map.set(item.date, [event]);
+      }
+    }
+    return map;
+  }, [board?.entries]);
   const offset = board
     ? (new Date(`${board.start}T00:00:00Z`).getUTCDay() + 6) % 7
     : 0;
-  const relevant =
-    board?.entries.filter(
-      (row) => !selected || dates(row).some((item) => item.date === selected),
-    ) ?? [];
+  const relevant = useMemo(
+    () =>
+      board?.entries.filter(
+        (row) => !selected || dates(row).some((item) => item.date === selected),
+      ) ?? [],
+    [board?.entries, selected],
+  );
   return (
     <div
       className={
@@ -287,11 +314,7 @@ export function DividendCalendar({
                   <span key={`empty-${i}`} aria-hidden="true" />
                 ))}
                 {days.map((day) => {
-                  const events = board.entries.flatMap((row) =>
-                    dates(row)
-                      .filter((item) => item.date === day)
-                      .map((item) => ({ ...item, row })),
-                  );
+                  const events = eventsByDay.get(day) ?? [];
                   return (
                     <button
                       type="button"
