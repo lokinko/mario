@@ -20,6 +20,7 @@ import {
 import type { ModelConfig } from "../../types/ai";
 import { PageHeader } from "../../components/PageHeader";
 import { AccountModelSelect } from "./AccountModelSelect";
+import { AntigravityModelSelect } from "./AntigravityModelSelect";
 import { CodexBridge } from "./CodexBridge";
 import { CodexModelSelect } from "./CodexModelSelect";
 import { ServerModelSelect } from "./ServerModelSelect";
@@ -81,9 +82,16 @@ export function ModelSettings({
       const next = await saveModelConfig({
         source,
         provider: usingServer ? "openai-responses" : provider,
-        baseUrl: usingServer ? "https://api.openai.com/v1" : baseUrl,
+        baseUrl: usingServer
+          ? "https://api.openai.com/v1"
+          : provider === "antigravity"
+            ? "antigravity://local"
+            : baseUrl,
         model: usingServer ? serverModelName : modelName,
-        apiKey: usingServer ? undefined : apiKey || undefined,
+        apiKey:
+          usingServer || provider === "antigravity"
+            ? undefined
+            : apiKey || undefined,
       });
       onUpdate(next);
       setApiKey("");
@@ -184,15 +192,18 @@ export function ModelSettings({
                 value={provider}
                 onChange={(event) => {
                   const next = event.target.value as ModelConfig["provider"];
+                  const changed = next !== provider;
                   setProvider(next);
                   setBaseUrl(
                     next === "codex-bridge"
                       ? "codex://bridge"
-                      : next === "anthropic"
-                        ? "https://api.anthropic.com/v1"
-                        : "https://api.openai.com/v1",
+                      : next === "antigravity"
+                        ? "antigravity://local"
+                        : next === "anthropic"
+                          ? "https://api.anthropic.com/v1"
+                          : "https://api.openai.com/v1",
                   );
-                  setModelName("");
+                  if (changed) setModelName("");
                   setApiKey("");
                   setConnectionResult("");
                 }}
@@ -205,9 +216,12 @@ export function ModelSettings({
                 <option value="codex-bridge">
                   本机 ChatGPT 官方授权（OAuth）
                 </option>
+                <option value="antigravity">
+                  Antigravity 原生模型（免 API Key）
+                </option>
               </select>
             </label>
-            {provider !== "codex-bridge" && (
+            {provider !== "codex-bridge" && provider !== "antigravity" && (
               <label>
                 <span>API Base URL</span>
                 <input
@@ -218,7 +232,7 @@ export function ModelSettings({
                 />
               </label>
             )}
-            {provider !== "codex-bridge" && (
+            {provider !== "codex-bridge" && provider !== "antigravity" && (
               <label>
                 <span>API Key</span>
                 <div className="secure-input">
@@ -249,6 +263,12 @@ export function ModelSettings({
                 value={modelName}
                 onChange={setModelName}
                 bridgeStatus={bridgeStatus}
+              />
+            ) : provider === "antigravity" ? (
+              <AntigravityModelSelect
+                value={modelName}
+                disabled={saving || testing}
+                onChange={setModelName}
               />
             ) : (
               <AccountModelSelect
@@ -292,7 +312,8 @@ export function ModelSettings({
         <div className="key-actions">
           {model.source !== "server" &&
             model.hasApiKey &&
-            model.provider !== "codex-bridge" && (
+            model.provider !== "codex-bridge" &&
+            model.provider !== "antigravity" && (
               <button
                 className="danger-text"
                 onClick={clearKey}

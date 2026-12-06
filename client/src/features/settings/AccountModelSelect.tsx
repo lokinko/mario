@@ -13,7 +13,7 @@ export function AccountModelSelect({
   disabled,
   onChange,
 }: {
-  provider: Exclude<ModelProviderKind, "codex-bridge">;
+  provider: Exclude<ModelProviderKind, "codex-bridge" | "antigravity">;
   baseUrl: string;
   apiKey: string;
   value: string;

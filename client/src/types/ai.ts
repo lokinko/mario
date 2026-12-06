@@ -5,7 +5,11 @@ import type {
 } from "./user";
 
 export type ModelProviderKind =
-  "openai-responses" | "openai-chat" | "anthropic" | "codex-bridge";
+  | "openai-responses"
+  | "openai-chat"
+  | "anthropic"
+  | "codex-bridge"
+  | "antigravity";
 
 export interface ModelConfig {
   provider: ModelProviderKind;
