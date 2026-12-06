@@ -2,11 +2,15 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { AllocationChart } from "./AllocationChart";
+import { resetPortfolioMetricsCache } from "./portfolioMetricsCache";
 import * as portfolioApi from "../../api/portfolio";
 import type { Snapshot } from "../../types/user";
 
 vi.mock("../../api/portfolio", () => ({ getAllocation: vi.fn() }));
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  resetPortfolioMetricsCache();
+});
 
 it("defaults to industry weights and switches to asset class", async () => {
   vi.mocked(portfolioApi.getAllocation).mockResolvedValue({
