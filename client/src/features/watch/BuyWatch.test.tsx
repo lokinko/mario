@@ -910,3 +910,26 @@ it("shows personal summaries before the catalogue finishes and reads full eviden
     expect.any(AbortSignal),
   );
 });
+
+it("keeps clear-filter inline inside the toolbar without an empty meta row and compacts row dates", async () => {
+  vi.mocked(api.getWatchBoard).mockResolvedValue({
+    ...empty,
+    rows: [structuredClone(row)],
+  });
+  const { container } = render(<BuyWatch {...props()} />);
+  const table = await screen.findByRole("table", { name: "观察公司对比" });
+  expect(container.querySelector(".watch-result-meta")).toBeNull();
+  expect(container.querySelector(".watch-row-date")).toBeNull();
+  expect(
+    within(table).getByRole("button", { name: /测试公司.*2026-11-04/ }),
+  ).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "清除筛选" })).toBeNull();
+
+  fireEvent.change(screen.getByRole("textbox", { name: "搜索观察公司" }), {
+    target: { value: "测试" },
+  });
+  const toolbar = container.querySelector(".watch-toolbar") as HTMLElement;
+  expect(
+    within(toolbar).getByRole("button", { name: "清除筛选" }),
+  ).toBeTruthy();
+});

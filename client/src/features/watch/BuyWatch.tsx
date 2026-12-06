@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Button, Input, Segmented, Tabs } from "antd";
 import { Plus, RefreshCw, Search, SlidersHorizontal } from "lucide-react";
 import {
@@ -46,6 +46,7 @@ import {
 } from "./presentation";
 
 const empty: WatchInput = { symbol: "", name: "", thesis: "" };
+const emptyRows: WatchRow[] = [];
 
 export function BuyWatch({
   snapshot,
@@ -169,6 +170,47 @@ export function BuyWatch({
     board?.rules ??
     catalog?.rules;
 
+  const rows = board?.rows ?? emptyRows;
+  const own = group === "favorites";
+  const favorites = useMemo(
+    () => new Set(rows.map((row) => row.entry.symbol)),
+    [rows],
+  );
+  const currentRows: WatchDisplayRow[] = useMemo(
+    () =>
+      own
+        ? rows.map(displayWatch)
+        : (catalog?.rows.filter((row) => row.industryId === group) ?? []),
+    [own, rows, catalog?.rows, group],
+  );
+  const holdings = useMemo(
+    () =>
+      snapshot.holdings.filter((h) =>
+        /^(60|68)\d{4}\.(SS|SH)$|^(00|30)\d{4}\.SZ$/i.test(h.symbol),
+      ),
+    [snapshot.holdings],
+  );
+  const held = useMemo(
+    () =>
+      new Set(
+        holdings
+          .filter(
+            (h) =>
+              Number(
+                snapshot.accounting?.holdings[h.id]?.quantity ??
+                  h.quantity ??
+                  "0",
+              ) > 0,
+          )
+          .map((h) => canonical(h.symbol)),
+      ),
+    [holdings, snapshot.accounting?.holdings],
+  );
+  const visible = useMemo(
+    () => selectRows(currentRows, query, sort, held, ownership),
+    [currentRows, query, sort, held, ownership],
+  );
+
   const modeSwitcher = (
     <div className="watch-mode-bar" data-presentation="true">
       <Segmented
@@ -270,13 +312,7 @@ export function BuyWatch({
       `请讨论买点观察名单中的${entry.name}（${entry.symbol}）。我的关注理由：${entry.thesis || "尚未补充，请帮助核查"}。观察规则是${rulesSummary(rules)}。${latest ? `最近观察日期是${latest.observedOn}，状态为${statuses[latest.status]}。` : "尚无行情观察结果。"}请结合授权的当前持仓、现金和最近真实交易，讨论现在是否值得进一步研究买入或加仓；核查分红持续性和公司经营的支持与反方证据，区分已知事实和待核查项。不要仅由BOLL位置断言低估，也不要给出未经约定的精确买入数量。`,
     );
   };
-  const rows = board?.rows ?? [];
-  const own = group === "favorites";
-  const favorites = new Set(rows.map((row) => row.entry.symbol));
   const canAdd = Boolean(board) && rows.length < 50;
-  const currentRows: WatchDisplayRow[] = own
-    ? rows.map(displayWatch)
-    : (catalog?.rows.filter((row) => row.industryId === group) ?? []);
   const publicActive = !own
     ? catalog?.rows.find((row) => row.company.symbol === expanded)
     : undefined;
@@ -298,21 +334,7 @@ export function BuyWatch({
       return getWatchBoard();
     });
   };
-  const holdings = snapshot.holdings.filter((h) =>
-    /^(60|68)\d{4}\.(SS|SH)$|^(00|30)\d{4}\.SZ$/i.test(h.symbol),
-  );
   const rules = activeRules;
-  const held = new Set(
-    holdings
-      .filter(
-        (h) =>
-          Number(
-            snapshot.accounting?.holdings[h.id]?.quantity ?? h.quantity ?? "0",
-          ) > 0,
-      )
-      .map((h) => canonical(h.symbol)),
-  );
-  const visible = selectRows(currentRows, query, sort, held, ownership);
   const active = own
     ? rows.find((r) => r.entry.symbol === expanded)
     : undefined;
@@ -508,15 +530,15 @@ export function BuyWatch({
                   ))}
                 </select>
               </label>
-            </div>
-          )}
-          {currentRows.length > 0 && (
-            <div className="watch-result-meta">
               <span className="sr-only" aria-live="polite">
                 显示 {visible.length} / {currentRows.length} 家
               </span>
               {(query || ownership !== "all") && (
-                <button className="text-button" onClick={reset}>
+                <button
+                  type="button"
+                  className="text-button watch-clear-filter"
+                  onClick={reset}
+                >
                   清除筛选
                 </button>
               )}

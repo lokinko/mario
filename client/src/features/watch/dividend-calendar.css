@@ -1,6 +1,6 @@
 .dividend-calendar {
   display: grid;
-  gap: var(--space-5);
+  gap: var(--space-3);
 }
 .dividend-calendar-toolbar,
 .dividend-calendar-navigation,
@@ -10,11 +10,11 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--space-3);
+  gap: var(--space-2);
 }
 .dividend-calendar-toolbar {
   justify-content: space-between;
-  gap: var(--space-3) var(--space-5);
+  gap: var(--space-2) var(--space-4);
 }
 .dividend-calendar-navigation {
   gap: var(--space-1);
@@ -27,7 +27,7 @@
   font-variant-numeric: tabular-nums;
 }
 .dividend-calendar-board {
-  padding: var(--space-4) var(--space-5);
+  padding: var(--space-3);
 }
 .dividend-plan-badges {
   display: flex;
@@ -60,10 +60,10 @@
   display: flex;
   flex-direction: column;
   align-items: stretch;
-  gap: 4px;
-  min-height: 92px;
+  gap: 3px;
+  min-height: 74px;
   min-width: 0;
-  padding: 8px;
+  padding: 6px;
   text-align: left;
   background: var(--surface-sunken);
   border: 1px solid var(--line);
@@ -142,21 +142,21 @@
   margin: 0;
   color: var(--text-3);
   text-align: center;
-  padding: var(--space-6);
+  padding: var(--space-4);
 }
 .dividend-plan-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: var(--space-4);
+  gap: var(--space-3);
 }
 .dividend-plan-card {
   display: grid;
   align-content: start;
-  gap: var(--space-3);
+  gap: var(--space-2);
   background: var(--surface);
   border: 1px solid var(--line);
-  border-radius: var(--radius-lg);
-  padding: var(--space-5);
+  border-radius: var(--radius-md);
+  padding: var(--space-3) var(--space-4);
   box-shadow: var(--shadow-card);
 }
 .dividend-plan-card h3,
@@ -186,9 +186,9 @@
 .dividend-plan-dates {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: var(--space-3);
+  gap: var(--space-2);
   margin: 0;
-  padding: var(--space-3);
+  padding: var(--space-2) var(--space-3);
   border-radius: var(--radius-sm);
   background: var(--surface-sunken);
 }
