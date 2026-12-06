@@ -2,6 +2,7 @@
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { AssetOverview } from "./AssetOverview";
+import { resetPortfolioMetricsCache } from "./portfolioMetricsCache";
 import { useAssetHistory } from "./useAssetHistory";
 import * as portfolioApi from "../../api/portfolio";
 import fixture from "../../test/emptySnapshot.json";
@@ -45,7 +46,10 @@ beforeEach(() => {
     missing: [],
   });
 });
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  resetPortfolioMetricsCache();
+});
 it("reads only the latest daily record and shows concise trailing dividends and cash share", async () => {
   vi.mocked(portfolioApi.getDailyAssets).mockResolvedValue({
     ...history,

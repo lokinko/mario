@@ -1,9 +1,10 @@
 import { Segmented } from "antd";
 import { useEffect, useState } from "react";
 import { Money } from "../../components/AmountPrivacy";
-import { getAllocation, type Allocation } from "../../api/portfolio";
+import type { Allocation } from "../../api/portfolio";
 import { formatAmount } from "../../lib/format";
 import type { Snapshot } from "../../types/user";
+import { loadAllocation, readCachedAllocation } from "./portfolioMetricsCache";
 
 const colors = [
   "var(--info)",
@@ -25,10 +26,17 @@ function arc(start: number, end: number) {
 
 export function AllocationChart({ snapshot }: { snapshot: Snapshot }) {
   const [mode, setMode] = useState<"byIndustry" | "byClass">("byIndustry");
-  const [allocation, setAllocation] = useState<Allocation | null>(null);
+  const [allocation, setAllocation] = useState<Allocation | null>(() =>
+    readCachedAllocation(snapshot),
+  );
   useEffect(() => {
     let active = true;
-    getAllocation()
+    const cached = readCachedAllocation(snapshot);
+    if (cached !== null) {
+      setAllocation(cached);
+      return;
+    }
+    loadAllocation(snapshot)
       .then((next) => active && setAllocation(next))
       .catch(() => active && setAllocation(null));
     return () => {
