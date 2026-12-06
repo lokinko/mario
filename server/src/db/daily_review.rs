@@ -299,7 +299,6 @@ mod tests {
             metrics: Vec::new(),
             sources: Vec::new(),
             tags: vec!["总览".into()],
-            ask_prompt: "请分析昨日变化".into(),
             read_at: None,
             created_at: "2026-11-21T00:00:00+00:00".into(),
         };

@@ -1,14 +1,10 @@
-//! AI model connections and analysis presets.
+//! AI model connections.
 use super::context::ModelSettingsContext;
 use crate::application::model_settings;
-use crate::models::{
-    analysis::AnalysisSettings,
-    connection::{
-        AccountModelCatalog, AccountModelCatalogInput, ModelConfig, ModelConfigInput,
-        ModelConnectionTest,
-    },
+use crate::models::connection::{
+    AccountModelCatalog, AccountModelCatalogInput, ModelConfig, ModelConfigInput,
+    ModelConnectionTest,
 };
-use crate::ports::ai_records::AnalysisPresets;
 use crate::AppResult;
 use axum::{
     routing::{get, post},
@@ -27,10 +23,6 @@ pub(super) fn router() -> Router {
             get(server_models).post(account_models),
         )
         .route("/api/model-key", axum::routing::delete(delete_model_key))
-        .route(
-            "/api/analysis-settings",
-            get(analysis_settings).put(save_analysis_settings),
-        )
 }
 
 async fn model_config(state: ModelSettingsContext) -> AppResult<Json<ModelConfig>> {
@@ -82,15 +74,4 @@ async fn delete_model_key(state: ModelSettingsContext) -> AppResult<Json<ModelCo
         state.account(),
         state.services().server.as_ref(),
     )?))
-}
-
-async fn analysis_settings(state: ModelSettingsContext) -> AppResult<Json<AnalysisSettings>> {
-    Ok(Json(state.presets().analysis_settings()?))
-}
-
-async fn save_analysis_settings(
-    state: ModelSettingsContext,
-    Json(settings): Json<AnalysisSettings>,
-) -> AppResult<Json<AnalysisSettings>> {
-    Ok(Json(state.presets().save_analysis_settings(settings)?))
 }

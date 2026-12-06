@@ -1,8 +1,5 @@
-//! AI model destinations, bound credentials and analysis presets.
-use crate::models::{
-    analysis::AnalysisSettings,
-    provider::{model_key_binding, ModelProviderKind},
-};
+//! AI model destinations and bound credentials.
+use crate::models::provider::{model_key_binding, ModelProviderKind};
 use {
     super::settings::ai::AiSetting,
     crate::{
@@ -14,26 +11,6 @@ use {
 };
 
 impl Database {
-    pub fn analysis_settings(&self) -> AppResult<AnalysisSettings> {
-        let settings = self
-            .ai_setting(AiSetting::Presets)?
-            .map(|value| serde_json::from_str(&value).map_err(AppError::from))
-            .unwrap_or_else(|| Ok(AnalysisSettings::default()))?;
-        Ok(normalize_analysis_settings(settings))
-    }
-
-    pub fn save_analysis_settings(
-        &self,
-        settings: AnalysisSettings,
-    ) -> AppResult<AnalysisSettings> {
-        if settings.workflow != crate::models::analysis::ANALYSIS_WORKFLOW {
-            return Err(AppError::Validation("分析方式无效".into()));
-        }
-        let settings = normalize_analysis_settings(settings);
-        self.set_ai_setting(AiSetting::Presets, &serde_json::to_string(&settings)?)?;
-        Ok(settings)
-    }
-
     pub fn model_config(&self) -> AppResult<ModelConfig> {
         let has_key = self.model_secret().is_ok();
         let conn = self.conn()?;
@@ -139,105 +116,9 @@ impl Database {
     }
 }
 
-// Keep legacy presets compatible while excluding data no longer offered in settings.
-fn normalize_analysis_settings(mut settings: AnalysisSettings) -> AnalysisSettings {
-    settings.workflow = crate::models::analysis::ANALYSIS_WORKFLOW.into();
-    settings
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn web_search_defaults_on_but_saved_false_is_preserved() {
-        assert!(AnalysisSettings::default().web_search);
-        let request: crate::models::analysis::AnalysisRequest = serde_json::from_value(
-            serde_json::json!({"question":"当前状态", "workflow":"council"}),
-        )
-        .unwrap();
-        assert!(request.web_search);
-        let request: crate::models::analysis::AnalysisRequest = serde_json::from_value(
-            serde_json::json!({"question":"当前状态", "workflow":"council", "webSearch":false}),
-        )
-        .unwrap();
-        assert!(!request.web_search);
-        let account = crate::db::TestAccount::new();
-        let db = account.open();
-        assert!(db.analysis_settings().unwrap().web_search);
-        db.save_analysis_settings(AnalysisSettings {
-            web_search: false,
-            ..Default::default()
-        })
-        .unwrap();
-        drop(db);
-        assert!(!account.open().analysis_settings().unwrap().web_search);
-    }
-
-    #[test]
-    fn rejects_retired_preset_options_and_legacy_workflows() {
-        let db = Database::test();
-        let mut legacy = AnalysisSettings {
-            workflow: "deep".into(),
-            web_search: true,
-            context_selection: crate::models::analysis::ContextSelection::default(),
-        };
-        legacy.context_selection.include_holdings = false;
-        let mut stored = serde_json::to_value(&legacy).unwrap();
-        stored["reflect"] = true.into();
-        stored["exploreAlternatives"] = true.into();
-        stored["useMemory"] = true.into();
-        stored["contextSelection"]["includeRules"] = true.into();
-
-        // Older clients must not re-enable removed options or legacy workflows when saving.
-        assert!(db.save_analysis_settings(legacy).is_err());
-        assert!(serde_json::from_value::<AnalysisSettings>(stored).is_err());
-
-        let current = AnalysisSettings {
-            workflow: crate::models::analysis::ANALYSIS_WORKFLOW.into(),
-            web_search: true,
-            context_selection: crate::models::analysis::ContextSelection {
-                include_holdings: false,
-                ..Default::default()
-            },
-        };
-        let saved = db.save_analysis_settings(current.clone()).unwrap();
-        let expected = serde_json::to_value(current).unwrap();
-        assert_eq!(serde_json::to_value(saved).unwrap(), expected);
-        let persisted = db.setting("analysis.settings").unwrap().unwrap();
-        assert_eq!(
-            serde_json::from_str::<serde_json::Value>(&persisted).unwrap(),
-            expected
-        );
-    }
-
-    #[test]
-    fn analysis_defaults_persist_across_restarts_and_reject_invalid_workflows() {
-        let account = crate::db::TestAccount::new();
-        let db = account.open();
-        let mut settings = db.analysis_settings().unwrap();
-        assert_eq!(
-            settings.workflow,
-            crate::models::analysis::ANALYSIS_WORKFLOW
-        );
-        assert!(settings.context_selection.include_profile);
-        settings.web_search = false;
-        settings.context_selection.include_profile = false;
-        settings.context_selection.include_evidence = false;
-        db.save_analysis_settings(settings).unwrap();
-        drop(db);
-        let db = account.open();
-        let mut restored = db.analysis_settings().unwrap();
-        assert!(!restored.web_search);
-        assert!(!restored.context_selection.include_profile);
-        assert!(!restored.context_selection.include_evidence);
-        restored.workflow = "invalid".into();
-        assert!(db.save_analysis_settings(restored).is_err());
-        assert_eq!(
-            db.analysis_settings().unwrap().workflow,
-            crate::models::analysis::ANALYSIS_WORKFLOW
-        );
-    }
 
     #[test]
     fn a_failed_save_keeps_the_previous_configuration_and_credential() {

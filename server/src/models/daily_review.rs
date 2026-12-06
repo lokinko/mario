@@ -211,8 +211,6 @@ pub struct DailyReviewFeedItem {
     #[serde(default)]
     pub tags: Vec<String>,
     #[serde(default)]
-    pub ask_prompt: String,
-    #[serde(default)]
     pub read_at: Option<String>,
     pub created_at: String,
 }
@@ -336,14 +334,6 @@ pub struct ReviewWatchSignal {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct ReviewRuleBrief {
-    pub category: String,
-    pub statement: String,
-    pub trigger: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
 pub struct DailyReviewPortfolioSummary {
     pub review_day: String,
     pub base_currency: String,
@@ -364,8 +354,6 @@ pub struct DailyReviewUserContext {
     pub portfolio: Option<DailyReviewPortfolioSummary>,
     pub tracked_assets: Vec<ReviewTrackedAsset>,
     pub watch_signals: Vec<ReviewWatchSignal>,
-    pub active_rules: Vec<ReviewRuleBrief>,
-    pub methodology_prompt: String,
 }
 
 // --- Frozen input & structured output for AI daily review execution ---
@@ -405,8 +393,6 @@ pub struct DailyReviewPromptInput {
     pub announcements: Vec<ReviewAnnouncementBrief>,
     pub dividend_plans: Vec<ReviewDividendPlanBrief>,
     pub watch_signals: Vec<ReviewWatchSignal>,
-    pub active_rules: Vec<ReviewRuleBrief>,
-    pub methodology_prompt: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -423,8 +409,6 @@ pub struct AiReviewPostDraft {
     pub asset_name: Option<String>,
     #[serde(default)]
     pub tags: Vec<String>,
-    #[serde(default)]
-    pub ask_prompt: String,
     #[serde(default)]
     pub sources: Vec<DailyReviewSource>,
 }

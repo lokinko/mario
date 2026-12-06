@@ -216,6 +216,22 @@ pub(crate) fn configured_model_key(
     db.model_credential()
 }
 
+/// Freeze credentials and their destination under the account lock; another device
+/// may change its model settings while the model runs without the lock.
+pub(super) fn frozen_credentials(
+    db: &impl ModelConfiguration,
+    server: Option<&ServerOpenAi>,
+    config: &ModelConfig,
+) -> AppResult<Option<String>> {
+    if config.provider != ModelProviderKind::CodexBridge {
+        crate::models::endpoint::validate_endpoint(&config.base_url)?;
+    }
+    Ok(Some(match config.provider {
+        ModelProviderKind::CodexBridge => super::codex_bridge::id(db)?,
+        _ => configured_model_key(db, config, server)?,
+    }))
+}
+
 pub(crate) async fn save(
     db: &impl ModelSettingsStore,
     input: ModelConfigInput,

@@ -27,33 +27,26 @@ fn remove(db: &Database, key: &str) -> AppResult<()> {
     Ok(())
 }
 
-/// Shared backup coordination includes user facts and memory progress, excluding model setup.
+/// Shared backup coordination includes user facts and daily review preferences, excluding model setup.
 pub(super) fn backup_predicate() -> String {
     format!(
-        "key LIKE '{}%' OR key LIKE '{}%' OR key='{}' OR key='{}' OR key='{}' OR key='{}'",
+        "key LIKE '{}%' OR key LIKE '{}%' OR key='{}' OR key='{}'",
         UserSetting::FX_BOOK_PREFIX,
         UserSetting::FX_QUOTE_PREFIX,
-        UserSetting::Methodology.key(),
         UserSetting::WatchRules.key(),
-        AiSetting::DreamState.key(),
         AiSetting::DailyReviewSettings.key()
     )
 }
 pub(super) fn is_backup_setting(key: &str) -> bool {
     key.starts_with(UserSetting::FX_BOOK_PREFIX)
         || key.starts_with(UserSetting::FX_QUOTE_PREFIX)
-        || key == UserSetting::Methodology.key()
         || key == UserSetting::WatchRules.key()
-        || key == AiSetting::DreamState.key()
         || key == AiSetting::DailyReviewSettings.key()
 }
 
 impl Database {
     pub(super) fn user_setting(&self, key: UserSetting<'_>) -> AppResult<Option<String>> {
         read(self, &key.key())
-    }
-    pub(super) fn set_user_setting(&self, key: UserSetting<'_>, value: &str) -> AppResult<()> {
-        write(self, &key.key(), value)
     }
     pub(super) fn ai_setting(&self, key: AiSetting) -> AppResult<Option<String>> {
         read(self, key.key())
@@ -86,12 +79,13 @@ impl Database {
 mod tests {
     use super::*;
     use crate::models::{
-        analysis::AnalysisSettings, fx::FxOverrideInput, methodology::InvestmentMethodologyInput,
+        daily_review::{DailyReviewScope, DailyReviewSettings},
+        fx::FxOverrideInput,
         provider::ModelProviderKind,
     };
 
     #[test]
-    fn user_settings_restore_without_overwriting_ai_choices_or_account_bound_credentials() {
+    fn user_settings_restore_without_overwriting_model_connection_or_account_bound_credentials() {
         crate::secrets::use_test_master_key();
         let account = crate::db::TestAccount::new();
         let db = account.open();
@@ -102,13 +96,11 @@ mod tests {
             Some("source-key"),
         )
         .unwrap();
-        db.save_analysis_settings(AnalysisSettings {
+        db.save_daily_review_settings(&DailyReviewSettings {
+            enabled: true,
+            schedule_time: "08:15".into(),
+            scope: DailyReviewScope::HoldingsOnly,
             web_search: false,
-            ..Default::default()
-        })
-        .unwrap();
-        db.save_investment_methodology(InvestmentMethodologyInput {
-            prompt: "保留我的用户方法论".into(),
         })
         .unwrap();
         db.set_fx_override(&FxOverrideInput {
@@ -122,10 +114,9 @@ mod tests {
 
         let reopened = account.open();
         assert_eq!(reopened.model_secret().unwrap(), "source-key");
-        assert!(!reopened.analysis_settings().unwrap().web_search);
         assert_eq!(
-            reopened.investment_methodology().unwrap().prompt,
-            "保留我的用户方法论"
+            reopened.daily_review_settings().unwrap().schedule_time,
+            "08:15"
         );
         let recipient = Database::test();
         recipient
@@ -136,13 +127,10 @@ mod tests {
                 Some("recipient-key"),
             )
             .unwrap();
-        recipient
-            .save_analysis_settings(AnalysisSettings::default())
-            .unwrap();
         recipient.import_sync_data(&backup).unwrap();
         assert_eq!(
-            recipient.investment_methodology().unwrap().prompt,
-            "保留我的用户方法论"
+            recipient.daily_review_settings().unwrap().schedule_time,
+            "08:15"
         );
         assert_eq!(
             recipient.fx_book("CNY").unwrap().manual["USD"]
@@ -152,7 +140,6 @@ mod tests {
         );
         assert_eq!(recipient.model_config().unwrap().model, "recipient-model");
         assert_eq!(recipient.model_secret().unwrap(), "recipient-key");
-        assert!(recipient.analysis_settings().unwrap().web_search);
 
         let before = reopened.export_sync_data().unwrap().content_hash().unwrap();
         reopened.remove_model_secret().unwrap();
@@ -161,6 +148,9 @@ mod tests {
             reopened.export_sync_data().unwrap().content_hash().unwrap(),
             before
         );
-        assert!(!reopened.analysis_settings().unwrap().web_search);
+        assert_eq!(
+            reopened.daily_review_settings().unwrap().schedule_time,
+            "08:15"
+        );
     }
 }

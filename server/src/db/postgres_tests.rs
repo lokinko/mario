@@ -36,7 +36,7 @@ impl Tenant {
             .unwrap();
         drop(db);
         tenant.sql(
-            "DROP TABLE research_attachments;
+            "DROP TABLE daily_review_items;
              ALTER TABLE data_revision DROP COLUMN schema_version;",
         );
         tenant
@@ -90,7 +90,7 @@ fn postgres_migrations_upgrade_existing_tenant_once_across_replicas() {
                 );
                 db.conn()
                     .unwrap()
-                    .prepare("SELECT evidence_id, id, name, byte_size, extracted_text, extraction_note FROM research_attachments ORDER BY id")
+                    .prepare("SELECT id, run_id, review_day, kind, symbol, importance FROM daily_review_items ORDER BY id")
                     .unwrap()
                     .query_map([], |_| Ok(()))
                     .unwrap()
@@ -106,7 +106,7 @@ fn postgres_migrations_upgrade_existing_tenant_once_across_replicas() {
         "SELECT schema_version={} FROM data_revision WHERE id=1",
         schema::POSTGRES_SCHEMA_VERSION
     )));
-    assert!(tenant.check("SELECT EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid='research_attachments'::regclass AND tgname='data_changed')"));
+    assert!(tenant.check("SELECT EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid='daily_review_items'::regclass AND tgname='data_changed')"));
     // Opening a current schema must skip DDL entirely.
     tenant.sql(
         "CREATE FUNCTION reject_repeat_migration() RETURNS trigger LANGUAGE plpgsql AS $$
@@ -132,7 +132,7 @@ fn postgres_migrations_roll_back_failed_upgrade_and_allow_retry() {
         .err()
         .expect("upgrade must fail");
     assert!(format!("{error:?}").contains("test migration failure"));
-    assert!(tenant.check("SELECT to_regclass('research_attachments') IS NULL"));
+    assert!(tenant.check("SELECT to_regclass('daily_review_items') IS NULL"));
     assert!(!tenant.check("SELECT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid='data_revision'::regclass AND attname='schema_version' AND NOT attisdropped)"));
     tenant.sql(
         "DROP TRIGGER reject_schema_stamp ON data_revision; DROP FUNCTION reject_schema_stamp();",
@@ -176,5 +176,88 @@ fn postgres_persists_manual_unit_prices_across_backup_and_reopen() {
             .holdings[0]
             .current_price,
         Some(1.4567)
+    );
+}
+
+#[test]
+fn postgres_v23_to_v24_migration_drops_retired_tables_and_settings_and_preserves_retained_data() {
+    let url = std::env::var("MARIO_TEST_DATABASE_URL")
+        .expect("set MARIO_TEST_DATABASE_URL to a disposable PostgreSQL database");
+    let id = Uuid::new_v4();
+    let user = id.to_string();
+    let schema_name = format!("user_{}", id.simple());
+    let mut tenant = Tenant {
+        url: url.clone(),
+        user: user.clone(),
+        schema: schema_name,
+        admin: postgres::Client::connect(&url, postgres::NoTls).unwrap(),
+    };
+    let db = Database::postgres(&tenant.url, &tenant.user).unwrap();
+    db.save_profile(&FinancialProfile {
+        monthly_income: 24680.0,
+        ..Default::default()
+    })
+    .unwrap();
+    db.save_watch(crate::models::watch::WatchInput {
+        symbol: "600519.SS".into(),
+        name: "贵州茅台".into(),
+        thesis: "长期关注".into(),
+    })
+    .unwrap();
+    db.save_daily_review_settings(&crate::models::daily_review::DailyReviewSettings {
+        enabled: true,
+        schedule_time: "08:30".into(),
+        scope: crate::models::daily_review::DailyReviewScope::HoldingsOnly,
+        web_search: false,
+    })
+    .unwrap();
+    drop(db);
+
+    // Seed retired v23 tables and settings, and roll schema_version back to 23.
+    tenant.sql(
+        "CREATE TABLE analyses (id TEXT PRIMARY KEY, question TEXT NOT NULL, answer TEXT NOT NULL, created_at TEXT NOT NULL);
+         INSERT INTO analyses VALUES ('a1', '旧问题', '旧回答', '2026-01-01T00:00:00Z');
+         CREATE TABLE research_evidence (id TEXT PRIMARY KEY, claim TEXT NOT NULL);
+         INSERT INTO research_evidence VALUES ('e1', '旧资料');
+         CREATE TABLE research_attachments (id TEXT PRIMARY KEY, evidence_id TEXT NOT NULL REFERENCES research_evidence(id));
+         INSERT INTO research_attachments VALUES ('att1', 'e1');
+         CREATE TABLE analysis_memories (id TEXT PRIMARY KEY, statement TEXT NOT NULL);
+         INSERT INTO analysis_memories VALUES ('m1', '旧记忆');
+         INSERT INTO settings(key, value) VALUES
+           ('investment.methodology', '旧方法论'),
+           ('analysis.settings', '{\"workflow\":\"council\"}'),
+           ('memory.dream_state', '{}')
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value;
+         UPDATE data_revision SET schema_version = 23 WHERE id = 1;",
+    );
+
+    let upgraded = Database::postgres(&tenant.url, &tenant.user).unwrap();
+    assert!(tenant.check("SELECT schema_version = 24 FROM data_revision WHERE id = 1"));
+    for table in [
+        "research_attachments",
+        "research_evidence",
+        "analyses",
+        "analysis_memories",
+    ] {
+        assert!(
+            tenant.check(&format!("SELECT to_regclass('{table}') IS NULL")),
+            "retired table {table} should be dropped in v24"
+        );
+    }
+    for key in [
+        "investment.methodology",
+        "analysis.settings",
+        "memory.dream_state",
+    ] {
+        assert!(
+            upgraded.setting(key).unwrap().is_none(),
+            "retired setting {key} should be deleted in v24"
+        );
+    }
+    assert_eq!(upgraded.snapshot().unwrap().profile.monthly_income, 24680.0);
+    assert_eq!(upgraded.watch_entries().unwrap().len(), 1);
+    assert_eq!(
+        upgraded.daily_review_settings().unwrap().schedule_time,
+        "08:30"
     );
 }

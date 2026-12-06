@@ -3,16 +3,11 @@ use super::user_account::{PortfolioAccount, WatchAccount};
 use crate::{
     models::{
         daily::{AmountInput, CompareQuery, DailyComparison},
-        methodology::{InvestmentMethodology, InvestmentMethodologyInput},
         options::OptionPriceInput,
         portfolio::{
             ConfirmCorporateActionInput, FinancialProfile, HoldingDeleteInput,
             HoldingTradeDeleteInput, HoldingTradeInput, HoldingTradeSummary,
             HoldingTradeUpdateInput, ManualCorporateActionInput, Snapshot, TradeRepairInput,
-        },
-        research::{
-            ResearchAttachmentDownload, ResearchEvidence, ResearchEvidenceInput,
-            ResearchEvidenceTagsInput,
         },
         watch::{grid::GridPlan, rules::WatchRules, WatchEntry, WatchInput, WatchRow},
     },
@@ -73,31 +68,4 @@ pub(crate) trait WatchManagement: WatchAccount {
     fn read_watch_alerts(&self, symbol: &str) -> AppResult<()>;
     fn set_watch_pinned(&self, symbol: &str, pinned: bool) -> AppResult<WatchEntry>;
     fn set_watch_grid(&self, symbol: &str, plan: Option<GridPlan>) -> AppResult<()>;
-}
-
-pub(crate) trait EvidenceAccount: Send + Sync {
-    fn research_evidence(&self) -> AppResult<Vec<ResearchEvidence>>;
-    fn research_evidence_summary(&self) -> AppResult<Vec<ResearchEvidence>> {
-        self.research_evidence()
-    }
-    fn add_research_evidence(&self, input: &ResearchEvidenceInput) -> AppResult<ResearchEvidence>;
-    fn research_attachment(
-        &self,
-        id: &str,
-        attachment_id: &str,
-    ) -> AppResult<ResearchAttachmentDownload>;
-    fn set_research_evidence_status(&self, id: &str, active: bool) -> AppResult<ResearchEvidence>;
-    fn set_research_evidence_tags(
-        &self,
-        id: &str,
-        input: &ResearchEvidenceTagsInput,
-    ) -> AppResult<ResearchEvidence>;
-}
-
-pub(crate) trait MethodologyAccount: Send + Sync {
-    fn investment_methodology(&self) -> AppResult<InvestmentMethodology>;
-    fn save_investment_methodology(
-        &self,
-        input: InvestmentMethodologyInput,
-    ) -> AppResult<InvestmentMethodology>;
 }

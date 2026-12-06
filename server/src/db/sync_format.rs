@@ -64,31 +64,6 @@ pub(super) const SYNC_TABLES: &[SyncTableSpec] = &[
         order_by: "id",
     },
     SyncTableSpec {
-        name: "analyses",
-        columns: &["id", "question", "answer", "audit", "trace", "created_at"],
-        order_by: "id",
-    },
-    SyncTableSpec {
-        name: "research_evidence",
-        columns: &[
-            "id",
-            "asset_name",
-            "title",
-            "publisher",
-            "source_url",
-            "source_tier",
-            "evidence_type",
-            "stance",
-            "as_of_date",
-            "claim",
-            "notes",
-            "active",
-            "captured_at",
-            "category",
-        ],
-        order_by: "id",
-    },
-    SyncTableSpec {
         name: "holding_valuations",
         columns: &[
             "holding_id",
@@ -127,19 +102,6 @@ pub(super) const SYNC_TABLES: &[SyncTableSpec] = &[
         name: "settings",
         columns: &["key", "value"],
         order_by: "key",
-    },
-    SyncTableSpec {
-        name: "research_attachments",
-        columns: &[
-            "id",
-            "evidence_id",
-            "name",
-            "byte_size",
-            "data_base64",
-            "extracted_text",
-            "extraction_note",
-        ],
-        order_by: "id",
     },
     SyncTableSpec {
         name: "holding_trades",
@@ -221,22 +183,6 @@ pub(super) const SYNC_TABLES: &[SyncTableSpec] = &[
         order_by: "symbol",
     },
     SyncTableSpec {
-        name: "analysis_memories",
-        columns: &[
-            "id",
-            "kind",
-            "origin",
-            "statement",
-            "rationale",
-            "source_analysis_ids",
-            "quote",
-            "active",
-            "created_at",
-            "updated_at",
-        ],
-        order_by: "id",
-    },
-    SyncTableSpec {
         name: "daily_review_runs",
         columns: &[
             "id",
@@ -265,7 +211,7 @@ pub(super) const SYNC_TABLES: &[SyncTableSpec] = &[
     },
 ];
 
-pub const SYNC_DATASET_SCHEMA_VERSION: u32 = 34;
+pub const SYNC_DATASET_SCHEMA_VERSION: u32 = 35;
 
 impl SyncDataset {
     #[cfg(test)]
@@ -315,19 +261,12 @@ impl SyncDataset {
                         spec.name
                     )));
                 }
-                for (index, value) in row.iter().enumerate() {
+                for value in row {
                     match value {
                         SyncValue::Real(number) if !number.is_finite() => {
                             return Err(AppError::Validation("同步数据包含无效数字".into()));
                         }
-                        SyncValue::Text(text)
-                            if text.len()
-                                > if spec.name == "research_attachments" && index == 4 {
-                                    crate::attachments::MAX_BYTES.div_ceil(3) * 4
-                                } else {
-                                    2 * 1024 * 1024
-                                } =>
-                        {
+                        SyncValue::Text(text) if text.len() > 2 * 1024 * 1024 => {
                             return Err(AppError::Validation("同步字段超过大小上限".into()));
                         }
                         _ => {}
@@ -337,7 +276,6 @@ impl SyncDataset {
         }
         super::sync_validation::validate_synced_settings(self)?;
         super::fx::validate_sync(self)?;
-        super::sync_validation::validate_synced_attachments(self)?;
         Ok(())
     }
 }

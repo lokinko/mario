@@ -16,7 +16,6 @@ pub(crate) use cash::fund as fund_cash;
 mod daily;
 mod daily_review;
 mod fx;
-mod memory;
 mod portfolio;
 mod public_announcements;
 mod public_dividend_plans;
@@ -28,10 +27,6 @@ mod public_watch;
 pub(crate) use public_prices::PublicPrices;
 mod account_access;
 mod ai_access;
-mod ai_records;
-mod analysis_history;
-mod evidence;
-mod methodology;
 mod model_settings;
 mod secrets;
 mod settings;
@@ -56,10 +51,8 @@ use uuid::Uuid;
 
 #[cfg(test)]
 use crate::models::{
-    analysis::AnalysisResult,
     market::quotes::SecurityPriceQuote,
     portfolio::{FinancialProfile, HoldingInput, Snapshot},
-    research::ResearchEvidenceInput,
 };
 use crate::{AppError, AppResult};
 

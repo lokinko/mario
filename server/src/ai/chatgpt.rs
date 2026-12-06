@@ -62,7 +62,7 @@ impl ChatGptProvider {
         &self,
         messages: Vec<ChatMessage>,
         search: bool,
-        on_delta: Option<super::streaming::DeltaCallback>,
+        on_delta: Option<super::provider::DeltaCallback>,
     ) -> AppResult<SearchCompletion> {
         tokio::time::timeout(MODEL_CALL_TIMEOUT, async {
             let body = request_body(&self.model, messages, search)?;

@@ -1,8 +1,6 @@
 //! Persistence adapters for the narrow capabilities consumed by AI use cases.
 use crate::{
     models::{
-        accounting::analysis::AuthorizedFinancialContext,
-        analysis::{AnalysisResult, AnalysisSettings, ContextSelection},
         connection::ModelConfig,
         daily::HistoryQuery,
         daily_review::{
@@ -10,19 +8,9 @@ use crate::{
             DailyReviewScope, DailyReviewSettings, DailyReviewUserContext, ReviewTrackedAsset,
             ReviewWatchSignal,
         },
-        memory::{
-            AcceptedOperation, DreamInput, DreamSourceAnalysis, DreamState, DreamSummary,
-            MemoryNote,
-        },
-        methodology::InvestmentMethodology,
         provider::ModelProviderKind,
-        research::ResearchEvidence,
-        watch::WatchBoard,
     },
-    ports::ai_account::{
-        AnalysisAccount, DailyReviewAccount, MemoryAccount, ModelConfiguration, ModelSettingsStore,
-        UserAnalysisSources,
-    },
+    ports::ai_account::{DailyReviewAccount, ModelConfiguration, ModelSettingsStore},
     AppResult,
 };
 use {super::settings::ai::AiSetting, crate::db::Database};
@@ -71,69 +59,6 @@ impl ModelSettingsStore for Database {
     }
     fn remove_model_credential(&self) -> AppResult<()> {
         self.remove_model_secret()
-    }
-}
-impl UserAnalysisSources for Database {
-    fn investment_methodology(&self) -> AppResult<InvestmentMethodology> {
-        Database::investment_methodology(self)
-    }
-    fn financial_context(
-        &self,
-        selection: &ContextSelection,
-    ) -> AppResult<AuthorizedFinancialContext> {
-        Ok(AuthorizedFinancialContext::from_snapshot(
-            &Database::snapshot(self)?,
-            selection.include_profile,
-            selection.include_holdings,
-        ))
-    }
-    fn research_evidence(&self) -> AppResult<Vec<ResearchEvidence>> {
-        Database::research_evidence(self)
-    }
-    fn watch_board(&self, day: chrono::NaiveDate) -> AppResult<WatchBoard> {
-        Database::watch_board(self, day)
-    }
-}
-impl AnalysisAccount for Database {
-    fn active_memory_notes(&self) -> AppResult<Vec<MemoryNote>> {
-        Database::active_memory_notes(self)
-    }
-    fn automatic_research_evidence(&self) -> AppResult<Vec<ResearchEvidence>> {
-        Database::automatic_research_evidence(self)
-    }
-    fn save_analysis(&self, result: &AnalysisResult, question: &str) -> AppResult<()> {
-        Database::save_analysis(self, result, question)
-    }
-}
-impl MemoryAccount for Database {
-    fn analysis_settings(&self) -> AppResult<AnalysisSettings> {
-        Database::analysis_settings(self)
-    }
-    fn undreamed_analyses(&self) -> AppResult<(Vec<DreamSourceAnalysis>, usize)> {
-        Database::undreamed_analyses(self)
-    }
-    fn memory_notes(&self) -> AppResult<Vec<MemoryNote>> {
-        Database::memory_notes(self)
-    }
-    fn active_memory_notes(&self) -> AppResult<Vec<MemoryNote>> {
-        Database::active_memory_notes(self)
-    }
-    fn dream_state(&self) -> AppResult<DreamState> {
-        Database::dream_state(self)
-    }
-    fn set_memory_status(&self, id: &str, active: bool) -> AppResult<MemoryNote> {
-        Database::set_memory_status(self, id, active)
-    }
-    fn delete_memory(&self, id: &str) -> AppResult<()> {
-        Database::delete_memory(self, id)
-    }
-    fn apply_dream(
-        &self,
-        input: &DreamInput,
-        operations: &[AcceptedOperation],
-        rejected: Vec<String>,
-    ) -> AppResult<DreamSummary> {
-        Database::apply_dream(self, input, operations, rejected)
     }
 }
 
@@ -417,8 +342,6 @@ impl DailyReviewAccount for Database {
                 .then_with(|| a.symbol.cmp(&b.symbol))
         });
 
-        let methodology_prompt = Database::investment_methodology(self)?.prompt;
-
         Ok(DailyReviewUserContext {
             timezone: history.timezone,
             today: history.today,
@@ -426,8 +349,6 @@ impl DailyReviewAccount for Database {
             portfolio,
             tracked_assets,
             watch_signals,
-            active_rules: Vec::new(),
-            methodology_prompt,
         })
     }
 }
