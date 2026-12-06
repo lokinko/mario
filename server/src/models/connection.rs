@@ -100,3 +100,24 @@ pub struct ModelConnectionTest {
     pub model: String,
     pub latency_ms: u128,
 }
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct AntigravityModel {
+    pub model: String,
+    pub display_name: String,
+    #[serde(default)]
+    pub is_default: bool,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct AntigravityStatus {
+    pub available: bool,
+    #[serde(default)]
+    pub default_model: Option<String>,
+    #[serde(default)]
+    pub models: Vec<AntigravityModel>,
+    #[serde(default)]
+    pub error: Option<String>,
+}
