@@ -1,8 +1,4 @@
-<<<<<<< HEAD
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-=======
-import { useEffect, useMemo, useState } from "react";
->>>>>>> main
 import { Button, Segmented } from "antd";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import {
@@ -319,30 +315,10 @@ export function DividendCalendar({
       window.clearInterval(interval);
       guard.invalidate();
     };
-<<<<<<< HEAD
   }, [active, scope, from, invalidationTick, load, guard, session]);
+  const boardStart = board?.start;
   const eventsByDate = useMemo(() => {
     const map = new Map<string, CalendarDayEvent[]>();
-=======
-  }, [scope, from]);
-  const days = useMemo(
-    () =>
-      board
-        ? Array.from({ length: 30 }, (_, i) => addDays(board.start, i))
-        : [],
-    [board?.start],
-  );
-  const eventsByDay = useMemo(() => {
-    const map = new Map<
-      string,
-      {
-        date: string;
-        label: string;
-        kind: string;
-        row: DividendCalendarEntry;
-      }[]
-    >();
->>>>>>> main
     for (const row of board?.entries ?? []) {
       for (const item of dates(row)) {
         const list = map.get(item.date);
@@ -353,18 +329,19 @@ export function DividendCalendar({
     }
     return map;
   }, [board?.entries]);
-<<<<<<< HEAD
   const days = useMemo(
     () =>
-      board
-        ? Array.from({ length: 30 }, (_, i) => addDays(board.start, i))
+      boardStart
+        ? Array.from({ length: 30 }, (_, i) => addDays(boardStart, i))
         : [],
-    [board],
+    [boardStart],
   );
   const offset = useMemo(
     () =>
-      board ? (new Date(`${board.start}T00:00:00Z`).getUTCDay() + 6) % 7 : 0,
-    [board],
+      boardStart
+        ? (new Date(`${boardStart}T00:00:00Z`).getUTCDay() + 6) % 7
+        : 0,
+    [boardStart],
   );
   const relevant = useMemo(() => {
     if (!board) return [];
@@ -381,18 +358,6 @@ export function DividendCalendar({
     }
     return rows;
   }, [board, selected, eventsByDate]);
-=======
-  const offset = board
-    ? (new Date(`${board.start}T00:00:00Z`).getUTCDay() + 6) % 7
-    : 0;
-  const relevant = useMemo(
-    () =>
-      board?.entries.filter(
-        (row) => !selected || dates(row).some((item) => item.date === selected),
-      ) ?? [],
-    [board?.entries, selected],
-  );
->>>>>>> main
   return (
     <div
       className={
@@ -476,11 +441,7 @@ export function DividendCalendar({
                   <span key={`empty-${i}`} aria-hidden="true" />
                 ))}
                 {days.map((day) => {
-<<<<<<< HEAD
                   const events = eventsByDate.get(day) ?? [];
-=======
-                  const events = eventsByDay.get(day) ?? [];
->>>>>>> main
                   return (
                     <button
                       type="button"

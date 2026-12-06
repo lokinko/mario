@@ -1,4 +1,3 @@
-<<<<<<< HEAD
 import {
   useCallback,
   useDeferredValue,
@@ -7,9 +6,6 @@ import {
   useRef,
   useState,
 } from "react";
-=======
-import { useEffect, useMemo, useState } from "react";
->>>>>>> main
 import { Button, Input, Segmented, Tabs } from "antd";
 import { Plus, RefreshCw, Search, SlidersHorizontal } from "lucide-react";
 import {
@@ -59,12 +55,9 @@ import {
 } from "./presentation";
 
 const empty: WatchInput = { symbol: "", name: "", thesis: "" };
-<<<<<<< HEAD
+const emptyRows: WatchRow[] = [];
 const WATCH_BOARD_STALE_MS = 30_000;
 const WATCH_CATALOG_STALE_MS = 60_000;
-=======
-const emptyRows: WatchRow[] = [];
->>>>>>> main
 
 export function BuyWatch({
   snapshot,
@@ -275,29 +268,20 @@ export function BuyWatch({
     board?.rules ??
     catalog?.rules;
 
-<<<<<<< HEAD
-  const rows = useMemo(() => board?.rows ?? [], [board?.rows]);
-=======
   const rows = board?.rows ?? emptyRows;
->>>>>>> main
   const own = group === "favorites";
   const favorites = useMemo(
     () => new Set(rows.map((row) => row.entry.symbol)),
     [rows],
   );
-<<<<<<< HEAD
   const canAdd = Boolean(board) && rows.length < 50;
   const currentRows = useMemo<WatchDisplayRow[]>(
-=======
-  const currentRows: WatchDisplayRow[] = useMemo(
->>>>>>> main
     () =>
       own
         ? rows.map(displayWatch)
         : (catalog?.rows.filter((row) => row.industryId === group) ?? []),
     [own, rows, catalog?.rows, group],
   );
-<<<<<<< HEAD
   const publicActive = useMemo(
     () =>
       !own
@@ -305,8 +289,6 @@ export function BuyWatch({
         : undefined,
     [own, catalog?.rows, expanded],
   );
-=======
->>>>>>> main
   const holdings = useMemo(
     () =>
       snapshot.holdings.filter((h) =>
@@ -331,7 +313,6 @@ export function BuyWatch({
     [holdings, snapshot.accounting?.holdings],
   );
   const visible = useMemo(
-<<<<<<< HEAD
     () => selectRows(currentRows, deferredQuery, sort, held, ownership),
     [currentRows, deferredQuery, sort, held, ownership],
   );
@@ -428,10 +409,6 @@ export function BuyWatch({
       });
     },
     [run],
-=======
-    () => selectRows(currentRows, query, sort, held, ownership),
-    [currentRows, query, sort, held, ownership],
->>>>>>> main
   );
 
   const modeSwitcher = (
@@ -489,35 +466,6 @@ export function BuyWatch({
       `请讨论买点观察名单中的${entry.name}（${entry.symbol}）。我的关注理由：${entry.thesis || "尚未补充，请帮助核查"}。观察规则是${rulesSummary(activeRules)}。${latest ? `最近观察日期是${latest.observedOn}，状态为${statuses[latest.status]}。` : "尚无行情观察结果。"}请结合授权的当前持仓、现金和最近真实交易，讨论现在是否值得进一步研究买入或加仓；核查分红持续性和公司经营的支持与反方证据，区分已知事实和待核查项。不要仅由BOLL位置断言低估，也不要给出未经约定的精确买入数量。`,
     );
   };
-<<<<<<< HEAD
-=======
-  const canAdd = Boolean(board) && rows.length < 50;
-  const publicActive = !own
-    ? catalog?.rows.find((row) => row.company.symbol === expanded)
-    : undefined;
-  const refresh = () => run(refreshWatch);
-  const add = (row: WatchDisplayRow) => {
-    if (!board || favorites.has(row.company.symbol) || !canAdd || busy) return;
-    void run(async () => {
-      await saveWatch(
-        {
-          symbol: row.company.symbol,
-          name: row.company.name,
-          thesis: "",
-        },
-        true,
-      );
-      flash(
-        `已将${row.company.name}加入自选，收盘后自动检查，也可在自选中立即检查。`,
-      );
-      return getWatchBoard();
-    });
-  };
-  const rules = activeRules;
-  const active = own
-    ? rows.find((r) => r.entry.symbol === expanded)
-    : undefined;
->>>>>>> main
   const reset = () => {
     setQuery("");
     setOwnership("all");
@@ -573,7 +521,6 @@ export function BuyWatch({
           </>
         }
       />
-<<<<<<< HEAD
       <div hidden={mode !== "watch"}>
         {!activeRules ? (
           error || catalogError ? (
@@ -630,220 +577,6 @@ export function BuyWatch({
                   label: `${industry.name} ${industry.companies.length}`,
                 })) ?? []),
               ]}
-=======
-      {catalogEditing && catalog && (
-        <WatchCatalogEditor
-          board={catalog}
-          initialIndustry={
-            group === "favorites" ? catalog.catalog.industries[0].id : group
-          }
-          onClose={() => {
-            setCatalogEditing(false);
-            onSaved();
-          }}
-          onEdited={onEdited}
-          onSaved={(data) => {
-            catalogGuard.begin();
-            setCatalog(data);
-            setCatalogEditing(false);
-            onSaved();
-            flash("公共公司目录已更新，所有账号可见");
-          }}
-        />
-      )}
-      <Tabs
-        className="watch-industry-tabs"
-        aria-label="公司分组"
-        activeKey={group}
-        onChange={changeGroup}
-        items={[
-          { key: "favorites", label: board ? `自选 ${rows.length}` : "自选" },
-          ...(catalog?.catalog.industries.map((industry) => ({
-            key: industry.id,
-            label: `${industry.name} ${industry.companies.length}`,
-          })) ?? []),
-        ]}
-      />
-      <section className="panel watch-intro">
-        <WatchRuleStrip
-          rules={board?.rules ?? rules}
-          defaults={board?.defaultRules}
-          disabled={busy || !board || open || !!expanded || catalogEditing}
-          onEdited={onEdited}
-          onClosed={onSaved}
-          onReload={(next) => {
-            guard.invalidate();
-            setBoard(next);
-            onSaved();
-            void loadCatalog();
-          }}
-          onSaved={(next) => {
-            guard.invalidate();
-            catalogGuard.invalidate();
-            setBoard(next);
-            setCatalog((previous) =>
-              previous
-                ? {
-                    ...previous,
-                    rules: next.rules,
-                    rows: previous.rows.map((row) => ({
-                      ...row,
-                      latest: null,
-                      dividendPrices: [],
-                    })),
-                  }
-                : previous,
-            );
-            onSaved();
-            flash("观察规则已保存，自选与行业列表按新规则计算");
-            void loadCatalog();
-          }}
-        />
-        <details className="watch-method">
-          <summary>计算口径与检查时间</summary>
-          <p>
-            北京时间 19:00 后检查当日收盘。BOLL(20,2)
-            使用总体标准差，日线与周线分别计算；本周未结束时使用截至观察日的最后收盘。距离
-            =（收盘价 ÷ 所选参考轨价格 −
-            1）×100%，按轨道价格衡量。附近使用上下偏离范围；不高于／不低于先将参考轨乘以（1
-            + 偏移百分比）再比较，均包含边界。
-          </p>
-          <p>
-            TTM 为过去 365
-            天已实施的税前现金分红，包含特别分红并按送转归一到当前股数；参考价只对应股息率条件。基本面与分红持续性在讨论中核查。
-          </p>
-        </details>
-      </section>
-      {error && !open && !active && !publicActive && (
-        <Callout tone="danger">
-          <span>{!board ? `自选读取失败：${error}` : error}</span>
-          <button disabled={busy} onClick={() => void load()}>
-            重新读取
-          </button>
-        </Callout>
-      )}
-      {catalogError && !open && !publicActive && (
-        <Callout tone="danger">
-          <span>行业目录读取失败：{catalogError}</span>
-          <button disabled={busy} onClick={() => void loadCatalog()}>
-            重新读取行业目录
-          </button>
-        </Callout>
-      )}
-      {!catalog && !catalogError && <p role="status">正在读取行业目录…</p>}
-      {!board && !error && <p role="status">正在读取观察名单…</p>}
-      {(own ? board : catalog) && (
-        <>
-          {currentRows.length > 0 && (
-            <div className="watch-toolbar" data-presentation>
-              <div className="watch-search">
-                <Input
-                  prefix={<Search size={16} />}
-                  aria-label="搜索观察公司"
-                  placeholder={
-                    own ? "搜索名称、代码或关注理由" : "搜索名称或代码"
-                  }
-                  value={query}
-                  onChange={(e) => setQuery(e.target.value)}
-                />
-              </div>
-              <label className="watch-select">
-                <SlidersHorizontal size={15} />
-                <select
-                  aria-label="持仓筛选"
-                  value={ownership}
-                  onChange={(e) => setOwnership(e.target.value)}
-                >
-                  <option value="all">全部持仓状态</option>
-                  <option value="held">已持有</option>
-                  <option value="unheld">未持有</option>
-                </select>
-              </label>
-              <label className="watch-sort">
-                排序
-                <select
-                  aria-label="观察排序"
-                  value={sort}
-                  onChange={(e) => setSort(e.target.value as WatchSort)}
-                >
-                  {Object.entries(sortOptions).map(([value, label]) => (
-                    <option key={value} value={value}>
-                      {label}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <span className="sr-only" aria-live="polite">
-                显示 {visible.length} / {currentRows.length} 家
-              </span>
-              {(query || ownership !== "all") && (
-                <button
-                  type="button"
-                  className="text-button watch-clear-filter"
-                  onClick={reset}
-                >
-                  清除筛选
-                </button>
-              )}
-            </div>
-          )}
-          {own && !rows.length && (
-            <section className="panel watch-empty-start">
-              <h3>暂无观察公司</h3>
-              <div className="watch-empty-actions">
-                <button className="primary" onClick={() => edit()}>
-                  加入第一家公司
-                </button>
-                {catalog && (
-                  <button
-                    className="text-button"
-                    onClick={() =>
-                      changeGroup(catalog.catalog.industries[0].id)
-                    }
-                  >
-                    按行业浏览公司
-                  </button>
-                )}
-              </div>
-            </section>
-          )}
-          {visible.length > 0 && (
-            <WatchList
-              rows={visible}
-              held={held}
-              busy={busy}
-              rules={rules}
-              sort={sort}
-              onSort={setSort}
-              onPin={(row) => {
-                if (!board) return;
-                void run(async () => {
-                  const entry = await setWatchPinned(
-                    row.entry.symbol,
-                    !row.entry.pinned,
-                  );
-                  return {
-                    ...board,
-                    rows: board.rows.map((item) =>
-                      item.entry.symbol === entry.symbol
-                        ? { ...item, entry }
-                        : item,
-                    ),
-                  };
-                });
-              }}
-              favorites={favorites}
-              canAdd={canAdd}
-              onAdd={add}
-              onDetails={(row) => setExpanded(row.company.symbol)}
-              onRetry={() => void refresh()}
-              onRead={(row) =>
-                void run(async () => {
-                  await readWatchAlerts(row.entry.symbol);
-                  return getWatchBoard();
-                })
-              }
->>>>>>> main
             />
             <section className="panel watch-intro">
               <WatchRuleStrip
@@ -958,15 +691,15 @@ export function BuyWatch({
                         ))}
                       </select>
                     </label>
-                  </div>
-                )}
-                {currentRows.length > 0 && (
-                  <div className="watch-result-meta">
                     <span className="sr-only" aria-live="polite">
                       显示 {visible.length} / {currentRows.length} 家
                     </span>
                     {(query || ownership !== "all") && (
-                      <button className="text-button" onClick={reset}>
+                      <button
+                        type="button"
+                        className="text-button watch-clear-filter"
+                        onClick={reset}
+                      >
                         清除筛选
                       </button>
                     )}

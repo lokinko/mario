@@ -630,7 +630,6 @@ export function DailyReviewPage({
                 item.body.trim().length > 0 &&
                 item.body.trim() !== item.summary.trim();
 
-<<<<<<< HEAD
               return (
                 <div key={item.id}>
                   {showDayHeader && (
@@ -644,94 +643,40 @@ export function DailyReviewPage({
                         <span className={`feed-avatar kind-${item.kind}`}>
                           {kindIcon(item.kind)}
                         </span>
-                        <div className="feed-author-meta">
-                          <div className="feed-author-line">
-                            <span className="feed-author-name">
-                              {meta.author}
-                            </span>
-                            <Badge
-                              tone={
-                                item.importance === "high"
-                                  ? "warning"
-                                  : item.origin === "officialFiling"
-                                    ? "info"
-                                    : "neutral"
-                              }
-                            >
-                              {meta.badge}
-                            </Badge>
-                            {item.importance === "high" && (
-                              <Badge tone="warning">重要</Badge>
-                            )}
-                            {isUnread && (
-                              <span
-                                className="feed-unread-dot"
-                                aria-label="未读动态"
-                              />
-                            )}
-                          </div>
-                          <span className="feed-time">
-                            复盘日 {item.reviewDay} ·{" "}
-                            {formatClock(item.createdAt)}
-                          </span>
-                        </div>
+                        <span className="feed-author-name">{meta.author}</span>
+                        <Badge
+                          tone={
+                            item.importance === "high"
+                              ? "warning"
+                              : item.origin === "officialFiling"
+                                ? "info"
+                                : "neutral"
+                          }
+                        >
+                          {meta.badge}
+                        </Badge>
+                        {item.importance === "high" && (
+                          <Badge tone="warning">重要</Badge>
+                        )}
+                        {isUnread && (
+                          <span
+                            className="feed-unread-dot"
+                            aria-label="未读动态"
+                          />
+                        )}
+                        <span className="feed-time">
+                          {formatClock(item.createdAt)}
+                        </span>
                       </div>
-                      <div className="feed-head-badges">
-                        {item.assetName && (
+                      {item.assetName && (
+                        <div className="feed-head-badges">
                           <Badge>
                             {item.assetName}
                             {item.symbol ? ` (${item.symbol})` : ""}
                           </Badge>
-                        )}
-                      </div>
-                    </div>
-=======
-            return (
-              <div key={item.id}>
-                {showDayHeader && (
-                  <div className="feed-day-divider">{item.reviewDay} 复盘</div>
-                )}
-                <article className={`feed-card ${isUnread ? "unread" : ""}`}>
-                  <div className="feed-card-head">
-                    <div className="feed-author">
-                      <span className={`feed-avatar kind-${item.kind}`}>
-                        {kindIcon(item.kind)}
-                      </span>
-                      <span className="feed-author-name">{meta.author}</span>
-                      <Badge
-                        tone={
-                          item.importance === "high"
-                            ? "warning"
-                            : item.origin === "officialFiling"
-                              ? "info"
-                              : "neutral"
-                        }
-                      >
-                        {meta.badge}
-                      </Badge>
-                      {item.importance === "high" && (
-                        <Badge tone="warning">重要</Badge>
+                        </div>
                       )}
-                      {isUnread && (
-                        <span
-                          className="feed-unread-dot"
-                          aria-label="未读动态"
-                        />
-                      )}
-                      <span className="feed-time">
-                        {formatClock(item.createdAt)}
-                      </span>
                     </div>
-                    {item.assetName && (
-                      <div className="feed-head-badges">
-                        <Badge>
-                          {item.assetName}
-                          {item.symbol ? ` (${item.symbol})` : ""}
-                        </Badge>
-                      </div>
-                    )}
-                  </div>
->>>>>>> main
 
                     <h3 className="feed-card-title">{item.title}</h3>
                     <p className="feed-card-summary">{item.summary}</p>

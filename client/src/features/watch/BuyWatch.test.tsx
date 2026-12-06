@@ -911,7 +911,6 @@ it("shows personal summaries before the catalogue finishes and reads full eviden
   );
 });
 
-<<<<<<< HEAD
 it("keeps watch and calendar subviews alive across mode switches and pauses polling when hidden", async () => {
   vi.useFakeTimers();
   vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
@@ -943,7 +942,8 @@ it("keeps watch and calendar subviews alive across mode switches and pauses poll
   } finally {
     vi.useRealTimers();
   }
-=======
+});
+
 it("keeps clear-filter inline inside the toolbar without an empty meta row and compacts row dates", async () => {
   vi.mocked(api.getWatchBoard).mockResolvedValue({
     ...empty,
@@ -965,5 +965,4 @@ it("keeps clear-filter inline inside the toolbar without an empty meta row and c
   expect(
     within(toolbar).getByRole("button", { name: "清除筛选" }),
   ).toBeTruthy();
->>>>>>> main
 });

@@ -209,7 +209,6 @@ it("saves schedule settings", async () => {
   );
 });
 
-<<<<<<< HEAD
 it("paginates initial feed cards to 20 and serves cached feed across remounts until invalidated", async () => {
   const manyItems = Array.from({ length: 25 }, (_, idx) => ({
     ...sampleFeed.items[0],
@@ -263,7 +262,8 @@ it("paginates initial feed cards to 20 and serves cached feed across remounts un
     localStorage.clear();
     sessionStorage.clear();
   }
-=======
+});
+
 it("uses compact selects for symbols and multi-day filters, hides redundant controls, and resets filtered empty state", async () => {
   render(
     <DailyReviewPage
@@ -348,5 +348,4 @@ it("hides the filter toolbar when there are no feed items yet", async () => {
   await screen.findByText("还没有每日复盘动态");
   expect(screen.queryByRole("group", { name: "动态类型筛选" })).toBeNull();
   expect(screen.queryByRole("combobox", { name: "按标的筛选" })).toBeNull();
->>>>>>> main
 });
