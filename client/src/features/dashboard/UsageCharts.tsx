@@ -4,10 +4,7 @@ import type { UsageDashboard } from "../../api/activity";
 const pageLabels: Record<string, string> = {
   watch: "买点观察",
   facts: "我的情况",
-  evidence: "研究资料",
   review: "每日复盘",
-  advisor: "问答",
-  methodology: "投资方法论",
   settings: "设置",
 };
 

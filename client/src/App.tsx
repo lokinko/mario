@@ -31,15 +31,8 @@ import { DisplayPreferences } from "./components/DisplayPreferences";
 import { ApplicationSkeleton } from "./components/Skeleton";
 import { useActivityTracking } from "./app/useActivityTracking";
 import {
-  dividendQuestionParam,
-  dividendQuestionSymbol,
-} from "./features/watch/dividend-preview/route";
-import {
-  loadAdvisor,
   loadBuyWatch,
   loadDailyReview,
-  loadEvidenceWorkbench,
-  loadInvestmentMethodology,
   loadModelSettings,
   loadMyFacts,
   loadServerData,
@@ -48,10 +41,7 @@ import {
 
 const BuyWatch = lazy(loadBuyWatch);
 const DailyReviewPage = lazy(loadDailyReview);
-const EvidenceWorkbench = lazy(loadEvidenceWorkbench);
 const MyFacts = lazy(loadMyFacts);
-const Advisor = lazy(loadAdvisor);
-const InvestmentMethodology = lazy(loadInvestmentMethodology);
 const ModelSettings = lazy(loadModelSettings);
 const ServerData = lazy(loadServerData);
 
@@ -68,9 +58,6 @@ function App() {
   const display = useDisplayPreferences();
   const [view, setView] = useState<View>(initialView);
   useActivityTracking(view === "dailyReview" ? "review" : view);
-  const [advisorVisited, setAdvisorVisited] = useState(
-    () => initialView() === "advisor",
-  );
   const {
     snapshot,
     setSnapshot,
@@ -81,7 +68,6 @@ function App() {
     startupError,
     remotePending,
     remoteViewRevision,
-    dataRevision,
     syncState,
     loadApplication,
     loadRemoteData,
@@ -96,26 +82,6 @@ function App() {
     () => ({ markEdited, clearDraft }),
     [markEdited, clearDraft],
   );
-  const [pendingQuestion, setPendingQuestion] = useState<
-    { id: number; question: string } | undefined
-  >(() => {
-    const symbol = dividendQuestionSymbol(window.location.search);
-    if (!symbol || view !== "advisor") return undefined;
-    return {
-      id: 0,
-      question: `请研究 A 股 ${symbol} 的现金分红。核对最新公司公告，分别列出已实施分红和仍在预案阶段的分红。按同一报告期比较每 10 股税前派息，并结合财报查分红变化的原因、现金来源和可持续性。注明数据日期、出处和尚待核查的问题。`,
-    };
-  });
-  const questionId = useRef(0);
-  const acceptQuestion = useCallback((id: number) => {
-    if (id === 0) {
-      const url = new URL(window.location.href);
-      url.searchParams.delete(dividendQuestionParam);
-      url.hash = "advisor";
-      window.history.replaceState(null, "", url);
-    }
-    setPendingQuestion((current) => (current?.id === id ? undefined : current));
-  }, []);
   const [notice, setNotice] = useState("");
   const [noticeTone, setNoticeTone] = useState<"success" | "danger">("success");
   const noticeTimer = useRef<ReturnType<typeof window.setTimeout> | undefined>(
@@ -189,7 +155,6 @@ function App() {
     (nextView: View) => {
       if (nextView === currentView.current) return true;
       if (
-        currentView.current !== "advisor" &&
         hasDraft() &&
         !window.confirm("有未保存的修改，离开当前页面会丢弃输入。确认离开？")
       )
@@ -199,7 +164,6 @@ function App() {
       currentView.current = nextView;
       focusAfterNavigation.current = true;
       setView(nextView);
-      if (nextView === "advisor") setAdvisorVisited(true);
       setMobileNavOpen(false);
       window.scrollTo({ top: 0, behavior: "auto" });
       return true;
@@ -213,11 +177,6 @@ function App() {
     setMobileNavOpen(false);
     if (changed) window.history.pushState(null, "", `#${nextView}`);
     return true;
-  };
-
-  const startAnalysis = (question: string) => {
-    if (!navigate("advisor")) return;
-    setPendingQuestion({ id: ++questionId.current, question });
   };
 
   useEffect(() => {
@@ -449,126 +408,87 @@ function App() {
             </button>
           </div>
         )}
-        {modelError && (view === "advisor" || view === "settings") && (
+        {modelError && view === "settings" && (
           <Callout tone="danger">
             模型配置暂时不可用，资料与复盘不受影响。
             <button onClick={loadApplication}>重试</button>
           </Callout>
         )}
-        {view !== "advisor" && (
-          <DeferredPage key={view}>
-            {view === "dailyReview" && (
-              <DailyReviewPage
-                key={remoteViewRevision}
-                snapshot={snapshot}
-                onAsk={startAnalysis}
-                onOpenSettings={() => navigate("settings")}
-                flash={flash}
-              />
-            )}
-            {view === "watch" && (
-              <BuyWatch
-                key={remoteViewRevision}
-                snapshot={snapshot}
-                onAsk={startAnalysis}
-                flash={flash}
-                onEdited={markEdited}
-                onSaved={clearDraft}
-              />
-            )}
-            {view === "facts" && (
-              <MyFacts
-                key={remoteViewRevision}
-                snapshot={snapshot}
-                onUpdate={setSnapshot}
-                flash={flash}
-                section={factsSection}
-                onSectionChange={setFactsSection}
-                onSaved={clearDraft}
-              />
-            )}
-            {view === "evidence" && (
-              <EvidenceWorkbench
-                key={remoteViewRevision}
-                snapshot={snapshot}
-                onAsk={startAnalysis}
-                flash={flash}
-              />
-            )}
-            {view === "methodology" && (
-              <InvestmentMethodology
-                key={remoteViewRevision}
-                flash={flash}
-                onSaved={clearDraft}
-                onEdited={markEdited}
-              />
-            )}
-            {view === "settings" && model && (
-              <ModelSettings
-                displaySettings={<DisplayPreferences {...display} />}
-                accountSettings={
-                  <ServerData
-                    flash={flash}
-                    onRestore={refreshInvestmentData}
-                    autoState={syncState}
-                    onRetryAuto={retrySync}
-                  />
-                }
-                key={remoteViewRevision}
-                model={model}
-                onUpdate={setModel}
-                onSaved={clearDraft}
-                flash={flash}
-              />
-            )}
-            {view === "settings" && !model && (
-              <div className="page narrow settings-page">
-                <PageHeader title="设置" />
-                <Tabs
-                  aria-label="设置分区"
-                  items={[
-                    {
-                      key: "account",
-                      label: "账号与数据",
-                      children: (
-                        <ServerData
-                          flash={flash}
-                          onRestore={refreshInvestmentData}
-                          autoState={syncState}
-                          onRetryAuto={retrySync}
-                        />
-                      ),
-                    },
-                    {
-                      key: "display",
-                      label: "显示偏好",
-                      children: <DisplayPreferences {...display} />,
-                    },
-                  ]}
+        <DeferredPage key={view}>
+          {view === "dailyReview" && (
+            <DailyReviewPage
+              key={remoteViewRevision}
+              snapshot={snapshot}
+              onOpenSettings={() => navigate("settings")}
+              flash={flash}
+            />
+          )}
+          {view === "watch" && (
+            <BuyWatch
+              key={remoteViewRevision}
+              snapshot={snapshot}
+              flash={flash}
+              onEdited={markEdited}
+              onSaved={clearDraft}
+            />
+          )}
+          {view === "facts" && (
+            <MyFacts
+              key={remoteViewRevision}
+              snapshot={snapshot}
+              onUpdate={setSnapshot}
+              flash={flash}
+              section={factsSection}
+              onSectionChange={setFactsSection}
+              onSaved={clearDraft}
+            />
+          )}
+          {view === "settings" && model && (
+            <ModelSettings
+              displaySettings={<DisplayPreferences {...display} />}
+              accountSettings={
+                <ServerData
+                  flash={flash}
+                  onRestore={refreshInvestmentData}
+                  autoState={syncState}
+                  onRetryAuto={retrySync}
                 />
-              </div>
-            )}
-          </DeferredPage>
-        )}
-        {model && advisorVisited && (
-          <div hidden={view !== "advisor"}>
-            <DeferredPage>
-              <Advisor
-                key={dataRevision}
-                active={view === "advisor"}
-                model={model}
-                onOpenSettings={() => navigate("settings")}
-                pendingQuestion={pendingQuestion}
-                onQuestionAccepted={acceptQuestion}
+              }
+              key={remoteViewRevision}
+              model={model}
+              onUpdate={setModel}
+              onSaved={clearDraft}
+              flash={flash}
+            />
+          )}
+          {view === "settings" && !model && (
+            <div className="page narrow settings-page">
+              <PageHeader title="设置" />
+              <Tabs
+                aria-label="设置分区"
+                items={[
+                  {
+                    key: "account",
+                    label: "账号与数据",
+                    children: (
+                      <ServerData
+                        flash={flash}
+                        onRestore={refreshInvestmentData}
+                        autoState={syncState}
+                        onRetryAuto={retrySync}
+                      />
+                    ),
+                  },
+                  {
+                    key: "display",
+                    label: "显示偏好",
+                    children: <DisplayPreferences {...display} />,
+                  },
+                ]}
               />
-            </DeferredPage>
-          </div>
-        )}
-        {view === "advisor" && !model && !modelError && (
-          <div className="center-screen">
-            <p role="status">正在读取模型配置…</p>
-          </div>
-        )}
+            </div>
+          )}
+        </DeferredPage>
       </main>
       <nav
         className="mobile-tabbar"

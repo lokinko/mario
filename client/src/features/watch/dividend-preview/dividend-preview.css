@@ -150,9 +150,6 @@
   justify-content: flex-end;
   gap: var(--space-2) var(--space-3);
 }
-.dividend-ticket-actions .dividend-brief-link {
-  margin-inline-end: auto;
-}
 .dividend-brief {
   display: grid;
   gap: var(--space-3);
@@ -179,18 +176,6 @@
 .dividend-brief p {
   margin: var(--space-2) 0 0;
   color: var(--text-2);
-}
-.dividend-brief-link {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
-  min-height: 36px;
-  color: var(--info);
-  font-weight: 600;
-  text-decoration: none;
-}
-.dividend-brief-link:hover {
-  text-decoration: underline;
 }
 .dividend-share-qr > div {
   margin-inline: auto;

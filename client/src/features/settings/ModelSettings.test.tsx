@@ -18,8 +18,6 @@ vi.mock("../../api/settings", () => ({
   fetchAccountModels: vi.fn().mockResolvedValue({
     models: ["existing-model", "gpt-5.4"],
   }),
-  getAnalysisSettings: vi.fn().mockResolvedValue(null),
-  saveAnalysisSettings: vi.fn(),
   saveModelConfig: vi
     .fn()
     .mockImplementation(async (input) => ({ ...input, hasApiKey: true })),

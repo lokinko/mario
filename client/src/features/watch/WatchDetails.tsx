@@ -20,7 +20,6 @@ export function WatchDetails({
   onGridEdited,
   onGridClosed,
   onGridSave,
-  onAsk,
   onEdit,
   onRemove,
   onRetry,
@@ -34,7 +33,6 @@ export function WatchDetails({
   onGridEdited: () => void;
   onGridClosed: () => void;
   onGridSave: (plan: WatchGridPlan | null) => Promise<boolean>;
-  onAsk: () => void;
   onEdit: () => void;
   onRemove: () => void;
   onRetry: () => void;
@@ -162,9 +160,6 @@ export function WatchDetails({
               )}
             </section>
             <div className="watch-actions">
-              <button className="primary" onClick={onAsk}>
-                结合我的交易讨论
-              </button>
               <button className="secondary" disabled={busy} onClick={onEdit}>
                 编辑观察资料
               </button>

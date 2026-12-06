@@ -134,10 +134,10 @@ it("tracks all server mutations but not read-only previews or connection tests",
   for (const path of [
     "/profile",
     "/holdings/h/verified-valuation",
-    "/analysis",
+    "/daily-review/run",
   ])
     expect(isDataWrite(path, "POST")).toBe(true);
-  for (const path of ["/analysis/preview", "/model-config/test"])
+  for (const path of ["/watch/grid-preview", "/model-config/test"])
     expect(isDataWrite(path, "POST")).toBe(false);
   expect(isDataWrite("/holdings", "GET")).toBe(false);
 });

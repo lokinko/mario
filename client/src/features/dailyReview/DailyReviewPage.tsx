@@ -7,7 +7,6 @@ import {
   ExternalLink,
   FileText,
   Globe,
-  MessageSquare,
   Play,
   RefreshCw,
   Settings2,
@@ -110,12 +109,10 @@ function matchesFilter(
 
 export function DailyReviewPage({
   snapshot,
-  onAsk,
   onOpenSettings,
   flash,
 }: {
   snapshot: Snapshot;
-  onAsk: (question: string) => void;
   onOpenSettings: () => void;
   flash: (message: string, tone?: "success" | "danger") => void;
 }) {
@@ -632,18 +629,6 @@ export function DailyReviewPage({
                           已读
                         </button>
                       )}
-                      <button
-                        type="button"
-                        className="feed-action-btn primary-link"
-                        onClick={() =>
-                          onAsk(
-                            item.askPrompt ||
-                              `请结合我的持仓深入分析「${item.title}」：${item.summary}`,
-                          )
-                        }
-                      >
-                        <MessageSquare size={14} />问 AI 深聊
-                      </button>
                     </div>
                   </div>
                 </article>

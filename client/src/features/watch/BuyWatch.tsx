@@ -13,7 +13,6 @@ import {
   refreshWatch,
   type WatchBoard,
   type WatchInput,
-  type WatchRow,
 } from "../../api/watch";
 import type { Snapshot } from "../../types/user";
 import { PageHeader } from "../../components/PageHeader";
@@ -29,7 +28,6 @@ import {
 import "./watch.css";
 
 import { WatchRuleStrip } from "./WatchRuleStrip";
-import { rulesSummary } from "./rules";
 import { WatchCatalogEditor } from "./WatchCatalogEditor";
 import { WatchList } from "./WatchList";
 import { WatchCatalogDetails } from "./WatchCatalogDetails";
@@ -39,7 +37,6 @@ import {
   canonical,
   displayWatch,
   type WatchDisplayRow,
-  statuses,
   selectRows,
   sortOptions,
   type WatchSort,
@@ -49,13 +46,11 @@ const empty: WatchInput = { symbol: "", name: "", thesis: "" };
 
 export function BuyWatch({
   snapshot,
-  onAsk,
   flash,
   onEdited,
   onSaved,
 }: {
   snapshot: Snapshot;
-  onAsk: (question: string) => void;
   flash: (message: string) => void;
   onEdited: () => void;
   onSaved: () => void;
@@ -187,11 +182,7 @@ export function BuyWatch({
     return (
       <div className="page watch-page">
         <PageHeader title="买点观察" action={modeSwitcher} />
-        <DividendCalendar
-          embedded
-          onAsk={onAsk}
-          onInspectWatch={inspectFromCalendar}
-        />
+        <DividendCalendar embedded onInspectWatch={inspectFromCalendar} />
       </div>
     );
   }
@@ -264,12 +255,6 @@ export function BuyWatch({
       flash("已保存观察公司，交易日收盘后自动检查，也可现在检查。");
       return getWatchBoard();
     });
-  const ask = (row: WatchRow) => {
-    const { entry, latest } = row;
-    onAsk(
-      `请讨论买点观察名单中的${entry.name}（${entry.symbol}）。我的关注理由：${entry.thesis || "尚未补充，请帮助核查"}。观察规则是${rulesSummary(rules)}。${latest ? `最近观察日期是${latest.observedOn}，状态为${statuses[latest.status]}。` : "尚无行情观察结果。"}请结合授权的当前持仓、现金和最近真实交易，讨论现在是否值得进一步研究买入或加仓；核查分红持续性和公司经营的支持与反方证据，区分已知事实和待核查项。不要仅由BOLL位置断言低估，也不要给出未经约定的精确买入数量。`,
-    );
-  };
   const rows = board?.rows ?? [];
   const own = group === "favorites";
   const favorites = new Set(rows.map((row) => row.entry.symbol));
@@ -619,10 +604,6 @@ export function BuyWatch({
           onGridSave={(plan) =>
             run(() => saveWatchGrid(active.entry.symbol, plan))
           }
-          onAsk={() => {
-            setExpanded(null);
-            ask(active);
-          }}
           onEdit={() => {
             setExpanded(null);
             edit(active.entry);

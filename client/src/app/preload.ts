@@ -9,15 +9,6 @@ let buyWatchPromise: Promise<{
 let myFactsPromise: Promise<{
   default: typeof import("../features/portfolio/MyFacts").MyFacts;
 }> | null = null;
-let evidencePromise: Promise<{
-  default: typeof import("../features/evidence/EvidenceWorkbench").EvidenceWorkbench;
-}> | null = null;
-let advisorPromise: Promise<{
-  default: typeof import("../features/advisor/Advisor").Advisor;
-}> | null = null;
-let methodologyPromise: Promise<{
-  default: typeof import("../features/methodology/InvestmentMethodology").InvestmentMethodology;
-}> | null = null;
 let modelSettingsPromise: Promise<{
   default: typeof import("../features/settings/ModelSettings").ModelSettings;
 }> | null = null;
@@ -46,28 +37,6 @@ export function loadMyFacts() {
   return myFactsPromise;
 }
 
-export function loadEvidenceWorkbench() {
-  evidencePromise ??= import("../features/evidence/EvidenceWorkbench").then(
-    (m) => ({ default: m.EvidenceWorkbench }),
-  );
-  return evidencePromise;
-}
-
-export function loadAdvisor() {
-  advisorPromise ??= import("../features/advisor/Advisor").then((m) => ({
-    default: m.Advisor,
-  }));
-  return advisorPromise;
-}
-
-export function loadInvestmentMethodology() {
-  methodologyPromise ??=
-    import("../features/methodology/InvestmentMethodology").then((m) => ({
-      default: m.InvestmentMethodology,
-    }));
-  return methodologyPromise;
-}
-
 export function loadModelSettings() {
   modelSettingsPromise ??= import("../features/settings/ModelSettings").then(
     (m) => ({ default: m.ModelSettings }),
@@ -93,15 +62,6 @@ export function preloadView(view: View) {
       break;
     case "facts":
       void loadMyFacts();
-      break;
-    case "evidence":
-      void loadEvidenceWorkbench();
-      break;
-    case "advisor":
-      void loadAdvisor();
-      break;
-    case "methodology":
-      void loadInvestmentMethodology();
       break;
     case "settings":
       void loadModelSettings();

@@ -81,7 +81,6 @@ const sampleFeed: DailyReviewFeedResponse = {
         },
       ],
       tags: ["持仓标的", "分红派息"],
-      askPrompt: "请解读贵州茅台最新中期分红公告。",
       readAt: null,
       createdAt: "2026-11-20T10:30:00Z",
     },
@@ -107,7 +106,6 @@ const sampleFeed: DailyReviewFeedResponse = {
       ],
       sources: [],
       tags: ["AI复盘"],
-      askPrompt: "请结合持仓评估当前仓位。",
       readAt: null,
       createdAt: "2026-11-21T00:00:00Z",
     },
@@ -125,8 +123,7 @@ afterEach(() => {
   vi.resetAllMocks();
 });
 
-it("renders the microblog feed with official CNINFO links, supports filtering, mark-read, and ask AI", async () => {
-  const onAsk = vi.fn();
+it("renders the microblog feed with official CNINFO links, supports filtering and mark-read", async () => {
   const flash = vi.fn();
   vi.mocked(dailyReviewApi.markDailyReviewRead).mockResolvedValue({
     ok: true,
@@ -136,7 +133,6 @@ it("renders the microblog feed with official CNINFO links, supports filtering, m
   render(
     <DailyReviewPage
       snapshot={sampleSnapshot}
-      onAsk={onAsk}
       onOpenSettings={vi.fn()}
       flash={flash}
     />,
@@ -158,16 +154,14 @@ it("renders the microblog feed with official CNINFO links, supports filtering, m
     screen.getByText("贵州茅台：关于2026年中期利润分配方案的公告"),
   ).toBeTruthy();
 
-  // Mark item read and ask AI
+  // Mark item read
   fireEvent.click(screen.getByRole("button", { name: "已读" }));
   await waitFor(() =>
     expect(dailyReviewApi.markDailyReviewRead).toHaveBeenCalledWith({
       id: "filing:2026-11-20:cninfo:1",
     }),
   );
-
-  fireEvent.click(screen.getByRole("button", { name: "问 AI 深聊" }));
-  expect(onAsk).toHaveBeenCalledWith("请解读贵州茅台最新中期分红公告。");
+  expect(screen.queryByRole("button", { name: "问 AI 深聊" })).toBeNull();
 });
 
 it("saves schedule settings", async () => {
@@ -182,7 +176,6 @@ it("saves schedule settings", async () => {
   render(
     <DailyReviewPage
       snapshot={sampleSnapshot}
-      onAsk={vi.fn()}
       onOpenSettings={vi.fn()}
       flash={flash}
     />,

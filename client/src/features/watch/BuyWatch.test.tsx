@@ -91,7 +91,6 @@ const row: api.WatchRow = {
 };
 const props = () => ({
   snapshot: fixture as unknown as Snapshot,
-  onAsk: vi.fn(),
   flash: vi.fn(),
   onEdited: vi.fn(),
   onSaved: vi.fn(),
@@ -390,7 +389,7 @@ it("keeps the entry editable after save failure", async () => {
   expect(screen.getByRole("dialog")).toBeTruthy();
 });
 
-it("opens grounded discussion, acknowledges alerts and preserves missing-data status", async () => {
+it("opens watch details, acknowledges alerts and preserves missing-data status", async () => {
   vi.mocked(api.getWatchBoard).mockResolvedValue({
     ...empty,
     rows: [structuredClone(row)],
@@ -404,12 +403,9 @@ it("opens grounded discussion, acknowledges alerts and preserves missing-data st
       { name: /^测试公司/ },
     ),
   );
-  fireEvent.click(screen.getByRole("button", { name: "结合我的交易讨论" }));
-  expect(p.onAsk).toHaveBeenCalledWith(expect.stringContaining("600036.SS"));
-  expect(p.onAsk).toHaveBeenCalledWith(expect.stringContaining("最近真实交易"));
-  expect(p.onAsk).toHaveBeenCalledWith(
-    expect.stringContaining("周线BOLL(20,2)不高于中轨"),
-  );
+  expect(screen.getByRole("dialog")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "结合我的交易讨论" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "关闭详情" }));
   fireEvent.click(screen.getByRole("button", { name: "标为已读" }));
   await waitFor(() =>
     expect(api.readWatchAlerts).toHaveBeenCalledWith("600036.SS"),
@@ -870,19 +866,6 @@ it("applies saved account rules to summaries, reference prices, both periods and
   expect(screen.getByRole("columnheader", { name: /距日线上轨/ })).toBeTruthy();
   expect(screen.getByRole("columnheader", { name: /距周线下轨/ })).toBeTruthy();
   expect(screen.getByText("150.15")).toBeTruthy();
-  fireEvent.click(
-    within(screen.getByRole("table", { name: "观察公司对比" })).getByRole(
-      "button",
-      { name: /^测试公司/ },
-    ),
-  );
-  fireEvent.click(screen.getByRole("button", { name: "结合我的交易讨论" }));
-  expect(p.onAsk).toHaveBeenCalledWith(
-    expect.stringContaining("股息率至少3.33%"),
-  );
-  expect(p.onAsk).toHaveBeenCalledWith(
-    expect.stringContaining("日线BOLL(20,2)上轨 ±1.25%"),
-  );
 });
 
 it("shows personal summaries before the catalogue finishes and reads full evidence only on opening details", async () => {

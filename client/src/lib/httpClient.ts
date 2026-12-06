@@ -1,9 +1,4 @@
-import {
-  HttpError,
-  requestJson,
-  requestEvents,
-  type RequestOptions,
-} from "./transport";
+import { HttpError, requestJson, type RequestOptions } from "./transport";
 import { isDataWrite, requestPolicy } from "./requestPolicy";
 import { DATA_SAVED } from "./syncEvents";
 import { serviceUrl } from "./service";
@@ -68,20 +63,4 @@ export async function httpRequest<T>(
   } finally {
     release();
   }
-}
-
-export async function httpStreamRequest<T>(
-  path: string,
-  init: RequestInit,
-  onEvent: (event: unknown) => T | undefined,
-): Promise<T> {
-  const session = currentSession();
-  const account = { token: webToken(), baseUrl: serviceUrl() };
-  return httpRequest<T>(path, init, account, (url, options) =>
-    requestEvents(url, options, (event) => {
-      if (currentSession() !== session || session.signal.aborted)
-        throw new Error("账号已切换，请在当前账号中重新操作。");
-      return onEvent(event);
-    }),
-  );
 }

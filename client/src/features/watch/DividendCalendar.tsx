@@ -53,11 +53,9 @@ const stamp = (time: string | null) =>
     : "尚未获取";
 function PlanCard({
   row,
-  onAsk,
   onInspectWatch,
 }: {
   row: DividendCalendarEntry;
-  onAsk?: (question: string) => void;
   onInspectWatch?: (symbol: string, personal: boolean) => void;
 }) {
   const plan = row.plan;
@@ -123,19 +121,6 @@ function PlanCard({
               查看观察
             </button>
           )}
-          {onAsk && (
-            <button
-              type="button"
-              className="text-button"
-              onClick={() =>
-                onAsk(
-                  `请研究${row.name}（${row.symbol}）本次分红计划（${plan.profile || `每 10 股税前 ${plan.cashPerTen ?? "待核实"} 元`}，股权登记日 ${plan.recordDate ?? "待定"}，除权除息日 ${plan.exDate ?? "待定"}）。请核对最新公告、分红可持续性以及对我当前组合与观察计划的影响。`,
-                )
-              }
-            >
-              问 AI 分红
-            </button>
-          )}
           {plan.sources[0] && (
             <a href={plan.sources[0]} target="_blank" rel="noreferrer">
               分红计划来源 ↗
@@ -147,11 +132,9 @@ function PlanCard({
   );
 }
 export function DividendCalendar({
-  onAsk,
   onInspectWatch,
   embedded = false,
 }: {
-  onAsk?: (question: string) => void;
   onInspectWatch?: (symbol: string, personal: boolean) => void;
   embedded?: boolean;
 } = {}) {
@@ -362,7 +345,6 @@ export function DividendCalendar({
                   <PlanCard
                     key={row.plan.id}
                     row={row}
-                    onAsk={onAsk}
                     onInspectWatch={onInspectWatch}
                   />
                 ))}

@@ -15,7 +15,6 @@ vi.mock("../../api/settings", () => ({
   saveModelConfig: vi.fn(),
 }));
 vi.mock("../../api/portfolio", () => ({}));
-vi.mock("./AnalysisDefaults", () => ({ AnalysisDefaults: () => null }));
 const models = [
   {
     model: "model-a",

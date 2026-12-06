@@ -70,7 +70,7 @@ export function useApplicationData(view: View) {
     else edited.current.delete(scope);
   }, []);
   const protectDraft = useCallback(() => {
-    if (!edited.current.size || currentView.current === "advisor") return false;
+    if (!edited.current.size) return false;
     session.blockStaleWrites(true);
     setRemotePending(true);
     return true;
