@@ -1293,3 +1293,37 @@ it.each(["quarantinedTrades", "pendingCorporateAction"] as const)(
     );
   },
 );
+
+it("opens the formatted export drawer from both holdings and savings tabs with PDF as default", () => {
+  const data = structuredClone(snapshot);
+  data.holdings = [
+    {
+      ...emptyHolding("CNY"),
+      id: "fund-1",
+      name: "红利基金",
+      symbol: "510880.SS",
+      assetClass: "基金",
+      quantity: 100,
+      marketValue: 300,
+      costBasis: 250,
+    },
+    {
+      ...emptyHolding("CNY"),
+      id: "cash-1",
+      name: "建设银行",
+      assetClass: "现金",
+      marketValue: 5000,
+    },
+  ];
+  mount(data);
+  fireEvent.click(screen.getByRole("button", { name: "导出资产" }));
+  expect(screen.getByRole("dialog", { name: "导出资产清单" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "导出 PDF" })).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "取消" }));
+
+  fireEvent.click(screen.getByRole("tab", { name: "存款与收支" }));
+  fireEvent.click(screen.getByRole("button", { name: "导出资产" }));
+  const preview = screen.getByLabelText("导出内容预览");
+  expect(preview.textContent).toContain("红利基金");
+  expect(preview.textContent).toContain("建设银行");
+});

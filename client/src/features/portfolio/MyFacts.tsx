@@ -18,40 +18,15 @@ import { ProfileForm } from "./ProfileForm";
 import { sortInvestmentHoldings } from "./holdingMetrics";
 import { useHoldingRemoval } from "./useHoldingRemoval";
 import { useEffect, useRef, useState } from "react";
-import { Plus, RefreshCw } from "lucide-react";
+import { Download, Plus, RefreshCw } from "lucide-react";
 import { refreshSecurityPrices } from "../../api/portfolio";
 import type { DataIssue, Holding, Snapshot } from "../../types/user";
 import { PageHeader } from "../../components/PageHeader";
 import { formatAmount } from "../../lib/format";
 import { emptyHolding } from "./forms";
+import { PortfolioExportDrawer } from "./PortfolioExportDrawer";
+import { sumDecimalStrings } from "./portfolioExport";
 import "./portfolio.css";
-
-function sumDecimalStrings(values: string[]): string {
-  let maxScale = 0;
-  const parts = values.map((raw) => {
-    const text = raw.trim();
-    if (!/^-?\d+(?:\.\d+)?$/.test(text))
-      return { neg: false, whole: "0", frac: "" };
-    const neg = text.startsWith("-");
-    const [whole, frac = ""] = text.replace(/^-/, "").split(".");
-    if (frac.length > maxScale) maxScale = frac.length;
-    return { neg, whole, frac };
-  });
-  const factor = 10n ** BigInt(maxScale);
-  let total = 0n;
-  for (const { neg, whole, frac } of parts) {
-    const units =
-      BigInt(whole) * factor + BigInt(frac.padEnd(maxScale, "0") || "0");
-    total += neg ? -units : units;
-  }
-  if (total === 0n) return "0";
-  const neg = total < 0n;
-  const abs = (neg ? -total : total).toString().padStart(maxScale + 1, "0");
-  if (maxScale === 0) return (neg ? "-" : "") + abs;
-  const intPart = abs.slice(0, -maxScale);
-  const fracPart = abs.slice(-maxScale).replace(/0+$/, "");
-  return (neg ? "-" : "") + intPart + (fracPart ? "." + fracPart : "");
-}
 
 function withExactValues(snapshot: Snapshot, holding: Holding): Holding {
   const source = snapshot.accounting?.holdings[holding.id];
@@ -95,6 +70,7 @@ export function MyFacts({
   const [tradeHolding, setTradeHolding] = useState<Holding>();
   const [addingTrade, setAddingTrade] = useState(false);
   const [editingTrade, setEditingTrade] = useState(false);
+  const [exportOpen, setExportOpen] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const selectedRaw = snapshot.holdings.find((item) => item.id === selectedId);
   const selected = selectedRaw
@@ -441,6 +417,15 @@ export function MyFacts({
         action={
           <div className="trade-toolbar facts-heading-actions">
             <ExchangeRateAccess snapshot={snapshot} onUpdate={onUpdate} />
+            <Button
+              icon={<Download size={15} />}
+              disabled={
+                busy || Boolean(editing) || Boolean(selected) || addingTrade
+              }
+              onClick={() => setExportOpen(true)}
+            >
+              导出资产
+            </Button>
             {section === "holdings" && investments.length > 0 && (
               <Button
                 icon={<RefreshCw size={15} />}
@@ -579,6 +564,13 @@ export function MyFacts({
             />
           ) : null}
         </Drawer>
+      )}
+      {exportOpen && (
+        <PortfolioExportDrawer
+          snapshot={snapshot}
+          flash={flash}
+          onClose={() => setExportOpen(false)}
+        />
       )}
     </div>
   );
