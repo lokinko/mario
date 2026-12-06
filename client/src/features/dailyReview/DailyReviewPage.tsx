@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Bell,
   Check,
@@ -28,6 +28,14 @@ import { EmptyState } from "../../components/EmptyState";
 import { LoadState } from "../../components/LoadState";
 import { PageHeader } from "../../components/PageHeader";
 import { useRequestGuard } from "../../lib/useRequestGuard";
+import { currentSession } from "../../lib/webSession";
+import {
+  fetchSessionCache,
+  invalidateSessionCache,
+  readSessionCacheEntry,
+  writeSessionCache,
+} from "../../lib/sessionCache";
+import { SERVER_DATA_UPDATED } from "../../lib/syncEvents";
 import type {
   DailyReviewFeedItem,
   DailyReviewFeedResponse,
@@ -77,15 +85,23 @@ function kindIcon(kind: DailyReviewItemKind) {
   }
 }
 
+const DAILY_REVIEW_CACHE_KEY = "dailyReview:feed";
+const DAILY_REVIEW_STALE_MS = 60_000;
+const INITIAL_VISIBLE_COUNT = 20;
+const LOAD_MORE_STEP = 20;
+
+const clockFormatter = new Intl.DateTimeFormat("zh-CN", {
+  month: "2-digit",
+  day: "2-digit",
+  hour: "2-digit",
+  minute: "2-digit",
+  hour12: false,
+});
+
 function formatClock(iso: string): string {
   const parsed = new Date(iso);
   if (Number.isNaN(parsed.getTime())) return iso;
-  return parsed.toLocaleString("zh-CN", {
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
+  return clockFormatter.format(parsed);
 }
 
 function matchesFilter(
@@ -113,51 +129,142 @@ export function DailyReviewPage({
   onAsk,
   onOpenSettings,
   flash,
+  active = true,
 }: {
   snapshot: Snapshot;
   onAsk: (question: string) => void;
   onOpenSettings: () => void;
   flash: (message: string, tone?: "success" | "danger") => void;
+  active?: boolean;
 }) {
-  const [feed, setFeed] = useState<DailyReviewFeedResponse | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [loaded, setLoaded] = useState(false);
+  const [session] = useState(currentSession);
+  const initialCache = useRef(
+    readSessionCacheEntry<DailyReviewFeedResponse>(
+      session,
+      DAILY_REVIEW_CACHE_KEY,
+      { ttlMs: DAILY_REVIEW_STALE_MS },
+    ),
+  );
+  const [feed, setFeed] = useState<DailyReviewFeedResponse | null>(
+    () => initialCache.current?.value ?? null,
+  );
+  const [loading, setLoading] = useState(() => !initialCache.current);
+  const [loaded, setLoaded] = useState(() => Boolean(initialCache.current));
   const [error, setError] = useState("");
   const [running, setRunning] = useState(false);
   const [filter, setFilter] = useState<StreamFilter>("all");
   const [selectedDay, setSelectedDay] = useState("");
   const [selectedSymbol, setSelectedSymbol] = useState("");
+  const [visibleCount, setVisibleCount] = useState(INITIAL_VISIBLE_COUNT);
   const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [settingsDraft, setSettingsDraft] = useState<DailyReviewSettings>({
-    enabled: true,
-    scheduleTime: "07:30",
-    scope: "holdingsAndWatch",
-    webSearch: true,
-  });
+  const [settingsDraft, setSettingsDraft] = useState<DailyReviewSettings>(
+    () =>
+      initialCache.current?.value.settings ?? {
+        enabled: true,
+        scheduleTime: "07:30",
+        scope: "holdingsAndWatch",
+        webSearch: true,
+      },
+  );
   const [savingSettings, setSavingSettings] = useState(false);
+  const [invalidationTick, setInvalidationTick] = useState(0);
+  const loadedAtRef = useRef<number>(initialCache.current?.updatedAt ?? 0);
+  const staleRef = useRef<boolean>(initialCache.current?.stale ?? false);
+  const loadedRef = useRef<boolean>(Boolean(initialCache.current));
+  loadedRef.current = loaded;
   const requestGuard = useRequestGuard();
 
-  const refresh = useCallback(async () => {
-    const isCurrent = requestGuard.begin();
-    setLoading(true);
-    try {
-      const nextFeed = await getDailyReviewFeed({ limit: 80 });
-      if (!isCurrent()) return;
-      setFeed(nextFeed);
-      setSettingsDraft(nextFeed.settings);
-      setLoaded(true);
-      setError("");
-    } catch (nextError) {
-      if (isCurrent()) setError(String(nextError));
-    } finally {
-      if (isCurrent()) setLoading(false);
-    }
-  }, [requestGuard]);
+  const updateFeed = useCallback(
+    (
+      updater:
+        | DailyReviewFeedResponse
+        | ((
+            current: DailyReviewFeedResponse | null,
+          ) => DailyReviewFeedResponse | null),
+    ) => {
+      setFeed((current) => {
+        const next = typeof updater === "function" ? updater(current) : updater;
+        if (next) {
+          loadedAtRef.current = Date.now();
+          staleRef.current = false;
+          writeSessionCache(session, DAILY_REVIEW_CACHE_KEY, next, {
+            persist: "memory",
+          });
+        }
+        return next;
+      });
+    },
+    [session],
+  );
+
+  const refresh = useCallback(
+    async (silent = false) => {
+      const isCurrent = requestGuard.begin();
+      if (!silent && !loadedRef.current) setLoading(true);
+      try {
+        const nextFeed = await fetchSessionCache(
+          session,
+          DAILY_REVIEW_CACHE_KEY,
+          () => getDailyReviewFeed({ limit: 80 }),
+          { persist: "memory" },
+        );
+        if (!isCurrent()) return;
+        loadedAtRef.current = Date.now();
+        staleRef.current = false;
+        setFeed(nextFeed);
+        setSettingsDraft(nextFeed.settings);
+        setLoaded(true);
+        setError("");
+      } catch (nextError) {
+        if (isCurrent()) setError(String(nextError));
+      } finally {
+        if (isCurrent()) setLoading(false);
+      }
+    },
+    [requestGuard, session],
+  );
 
   useEffect(() => {
-    void refresh();
-  }, [refresh]);
+    const onRemoteUpdate = () => {
+      invalidateSessionCache(session, DAILY_REVIEW_CACHE_KEY);
+      staleRef.current = true;
+      setInvalidationTick((value) => value + 1);
+    };
+    window.addEventListener(SERVER_DATA_UPDATED, onRemoteUpdate);
+    return () =>
+      window.removeEventListener(SERVER_DATA_UPDATED, onRemoteUpdate);
+  }, [session]);
+
+  useEffect(() => {
+    if (!active) return;
+    const cached = readSessionCacheEntry<DailyReviewFeedResponse>(
+      session,
+      DAILY_REVIEW_CACHE_KEY,
+      { ttlMs: DAILY_REVIEW_STALE_MS },
+    );
+    const hasFreshInState =
+      loadedRef.current &&
+      !staleRef.current &&
+      Date.now() - loadedAtRef.current < DAILY_REVIEW_STALE_MS;
+    if (cached && !cached.stale && !staleRef.current) {
+      if (!loadedRef.current) {
+        setFeed(cached.value);
+        setSettingsDraft(cached.value.settings);
+        setLoaded(true);
+        setLoading(false);
+      }
+      loadedAtRef.current = cached.updatedAt;
+      return;
+    }
+    if (!hasFreshInState) {
+      void refresh(loadedRef.current || Boolean(cached));
+    }
+  }, [active, invalidationTick, refresh, session]);
+
+  useEffect(() => {
+    setVisibleCount(INITIAL_VISIBLE_COUNT);
+  }, [filter, selectedDay, selectedSymbol]);
 
   const handleRunNow = async () => {
     if (running) return;
@@ -165,7 +272,7 @@ export function DailyReviewPage({
     setError("");
     try {
       const result = await runDailyReviewNow(selectedDay || undefined);
-      setFeed(result.feed);
+      updateFeed(result.feed);
       setSettingsDraft(result.feed.settings);
       if (result.run.status === "degraded") {
         flash(
@@ -189,7 +296,7 @@ export function DailyReviewPage({
     try {
       const result = await markDailyReviewRead(all ? { all: true } : { id });
       const now = new Date().toISOString();
-      setFeed((current) =>
+      updateFeed((current) =>
         current
           ? {
               ...current,
@@ -213,7 +320,7 @@ export function DailyReviewPage({
     setSavingSettings(true);
     try {
       const saved = await saveDailyReviewSettings(settingsDraft);
-      setFeed((current) =>
+      updateFeed((current) =>
         current ? { ...current, settings: saved } : current,
       );
       setSettingsDraft(saved);
@@ -267,6 +374,12 @@ export function DailyReviewPage({
         return b.createdAt.localeCompare(a.createdAt);
       });
   }, [feed?.items, filter, selectedDay, selectedSymbol]);
+
+  const renderedItems = useMemo(
+    () => visibleItems.slice(0, visibleCount),
+    [visibleItems, visibleCount],
+  );
+  const remainingCount = visibleItems.length - renderedItems.length;
 
   const latestRun = feed?.runs[0];
 
@@ -473,183 +586,200 @@ export function DailyReviewPage({
               : "可切换筛选条件或点击「立即复盘」生成最新内容。"}
           </EmptyState>
         ) : (
-          visibleItems.map((item, index) => {
-            const showDayHeader =
-              index === 0 ||
-              visibleItems[index - 1].reviewDay !== item.reviewDay;
-            const meta = kindMeta[item.kind];
-            const isUnread = !item.readAt;
-            const expanded = Boolean(expandedIds[item.id]);
-            const hasLongBody =
-              item.body.trim().length > 0 &&
-              item.body.trim() !== item.summary.trim();
+          <>
+            {renderedItems.map((item, index) => {
+              const showDayHeader =
+                index === 0 ||
+                renderedItems[index - 1].reviewDay !== item.reviewDay;
+              const meta = kindMeta[item.kind];
+              const isUnread = !item.readAt;
+              const expanded = Boolean(expandedIds[item.id]);
+              const hasLongBody =
+                item.body.trim().length > 0 &&
+                item.body.trim() !== item.summary.trim();
 
-            return (
-              <div key={item.id}>
-                {showDayHeader && (
-                  <div className="feed-day-divider">{item.reviewDay} 复盘</div>
-                )}
-                <article className={`feed-card ${isUnread ? "unread" : ""}`}>
-                  <div className="feed-card-head">
-                    <div className="feed-author">
-                      <span className={`feed-avatar kind-${item.kind}`}>
-                        {kindIcon(item.kind)}
-                      </span>
-                      <div className="feed-author-meta">
-                        <div className="feed-author-line">
-                          <span className="feed-author-name">
-                            {meta.author}
-                          </span>
-                          <Badge
-                            tone={
-                              item.importance === "high"
-                                ? "warning"
-                                : item.origin === "officialFiling"
-                                  ? "info"
-                                  : "neutral"
-                            }
-                          >
-                            {meta.badge}
-                          </Badge>
-                          {item.importance === "high" && (
-                            <Badge tone="warning">重要</Badge>
-                          )}
-                          {isUnread && (
-                            <span
-                              className="feed-unread-dot"
-                              aria-label="未读动态"
-                            />
-                          )}
-                        </div>
-                        <span className="feed-time">
-                          复盘日 {item.reviewDay} ·{" "}
-                          {formatClock(item.createdAt)}
+              return (
+                <div key={item.id}>
+                  {showDayHeader && (
+                    <div className="feed-day-divider">
+                      {item.reviewDay} 复盘
+                    </div>
+                  )}
+                  <article className={`feed-card ${isUnread ? "unread" : ""}`}>
+                    <div className="feed-card-head">
+                      <div className="feed-author">
+                        <span className={`feed-avatar kind-${item.kind}`}>
+                          {kindIcon(item.kind)}
                         </span>
+                        <div className="feed-author-meta">
+                          <div className="feed-author-line">
+                            <span className="feed-author-name">
+                              {meta.author}
+                            </span>
+                            <Badge
+                              tone={
+                                item.importance === "high"
+                                  ? "warning"
+                                  : item.origin === "officialFiling"
+                                    ? "info"
+                                    : "neutral"
+                              }
+                            >
+                              {meta.badge}
+                            </Badge>
+                            {item.importance === "high" && (
+                              <Badge tone="warning">重要</Badge>
+                            )}
+                            {isUnread && (
+                              <span
+                                className="feed-unread-dot"
+                                aria-label="未读动态"
+                              />
+                            )}
+                          </div>
+                          <span className="feed-time">
+                            复盘日 {item.reviewDay} ·{" "}
+                            {formatClock(item.createdAt)}
+                          </span>
+                        </div>
+                      </div>
+                      <div className="feed-head-badges">
+                        {item.assetName && (
+                          <Badge>
+                            {item.assetName}
+                            {item.symbol ? ` (${item.symbol})` : ""}
+                          </Badge>
+                        )}
                       </div>
                     </div>
-                    <div className="feed-head-badges">
-                      {item.assetName && (
-                        <Badge>
-                          {item.assetName}
-                          {item.symbol ? ` (${item.symbol})` : ""}
-                        </Badge>
-                      )}
-                    </div>
-                  </div>
 
-                  <h3 className="feed-card-title">{item.title}</h3>
-                  <p className="feed-card-summary">{item.summary}</p>
+                    <h3 className="feed-card-title">{item.title}</h3>
+                    <p className="feed-card-summary">{item.summary}</p>
 
-                  {item.metrics.length > 0 && (
-                    <div className="feed-metrics">
-                      {item.metrics.map((metric, idx) => (
-                        <div
-                          key={`${metric.label}-${idx}`}
-                          className={`feed-metric tone-${metric.tone}`}
-                        >
-                          <span className="feed-metric-label">
-                            {metric.label}
-                          </span>
-                          {metric.sensitive ? (
-                            <Money className="feed-metric-value">
-                              {metric.value}
-                            </Money>
-                          ) : (
-                            <span className="feed-metric-value">
-                              {metric.value}
-                            </span>
-                          )}
-                        </div>
-                      ))}
-                    </div>
-                  )}
-
-                  {hasLongBody && expanded && (
-                    <p className="feed-card-body">{item.body}</p>
-                  )}
-
-                  {item.sources.length > 0 && (
-                    <div className="feed-sources">
-                      {item.sources.map((src, idx) =>
-                        src.url ? (
-                          <a
-                            key={`${src.url}-${idx}`}
-                            className="feed-source-link"
-                            href={src.url}
-                            target="_blank"
-                            rel="noopener noreferrer"
+                    {item.metrics.length > 0 && (
+                      <div className="feed-metrics">
+                        {item.metrics.map((metric, idx) => (
+                          <div
+                            key={`${metric.label}-${idx}`}
+                            className={`feed-metric tone-${metric.tone}`}
                           >
-                            <ExternalLink size={13} />
-                            <span>
+                            <span className="feed-metric-label">
+                              {metric.label}
+                            </span>
+                            {metric.sensitive ? (
+                              <Money className="feed-metric-value">
+                                {metric.value}
+                              </Money>
+                            ) : (
+                              <span className="feed-metric-value">
+                                {metric.value}
+                              </span>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+
+                    {hasLongBody && expanded && (
+                      <p className="feed-card-body">{item.body}</p>
+                    )}
+
+                    {item.sources.length > 0 && (
+                      <div className="feed-sources">
+                        {item.sources.map((src, idx) =>
+                          src.url ? (
+                            <a
+                              key={`${src.url}-${idx}`}
+                              className="feed-source-link"
+                              href={src.url}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                            >
+                              <ExternalLink size={13} />
+                              <span>
+                                {src.publisher ? `[${src.publisher}] ` : ""}
+                                {src.label}
+                                {src.publishedOn ? ` (${src.publishedOn})` : ""}
+                              </span>
+                            </a>
+                          ) : (
+                            <span
+                              key={`${src.label}-${idx}`}
+                              className="feed-time"
+                            >
                               {src.publisher ? `[${src.publisher}] ` : ""}
                               {src.label}
-                              {src.publishedOn ? ` (${src.publishedOn})` : ""}
                             </span>
-                          </a>
-                        ) : (
-                          <span
-                            key={`${src.label}-${idx}`}
-                            className="feed-time"
-                          >
-                            {src.publisher ? `[${src.publisher}] ` : ""}
-                            {src.label}
-                          </span>
-                        ),
-                      )}
-                    </div>
-                  )}
+                          ),
+                        )}
+                      </div>
+                    )}
 
-                  <div className="feed-card-footer">
-                    <div className="feed-tags">
-                      {item.tags.map((tag) => (
-                        <span key={tag} className="feed-tag">
-                          #{tag}
-                        </span>
-                      ))}
-                    </div>
-                    <div className="feed-footer-actions">
-                      {hasLongBody && (
+                    <div className="feed-card-footer">
+                      <div className="feed-tags">
+                        {item.tags.map((tag) => (
+                          <span key={tag} className="feed-tag">
+                            #{tag}
+                          </span>
+                        ))}
+                      </div>
+                      <div className="feed-footer-actions">
+                        {hasLongBody && (
+                          <button
+                            type="button"
+                            className="feed-action-btn"
+                            onClick={() =>
+                              setExpandedIds((prev) => ({
+                                ...prev,
+                                [item.id]: !prev[item.id],
+                              }))
+                            }
+                          >
+                            {expanded ? "收起详情" : "展开全文"}
+                          </button>
+                        )}
+                        {isUnread && (
+                          <button
+                            type="button"
+                            className="feed-action-btn"
+                            onClick={() => void handleMarkRead(item.id, false)}
+                          >
+                            <Check size={14} />
+                            已读
+                          </button>
+                        )}
                         <button
                           type="button"
-                          className="feed-action-btn"
+                          className="feed-action-btn primary-link"
                           onClick={() =>
-                            setExpandedIds((prev) => ({
-                              ...prev,
-                              [item.id]: !prev[item.id],
-                            }))
+                            onAsk(
+                              item.askPrompt ||
+                                `请结合我的持仓深入分析「${item.title}」：${item.summary}`,
+                            )
                           }
                         >
-                          {expanded ? "收起详情" : "展开全文"}
+                          <MessageSquare size={14} />问 AI 深聊
                         </button>
-                      )}
-                      {isUnread && (
-                        <button
-                          type="button"
-                          className="feed-action-btn"
-                          onClick={() => void handleMarkRead(item.id, false)}
-                        >
-                          <Check size={14} />
-                          已读
-                        </button>
-                      )}
-                      <button
-                        type="button"
-                        className="feed-action-btn primary-link"
-                        onClick={() =>
-                          onAsk(
-                            item.askPrompt ||
-                              `请结合我的持仓深入分析「${item.title}」：${item.summary}`,
-                          )
-                        }
-                      >
-                        <MessageSquare size={14} />问 AI 深聊
-                      </button>
+                      </div>
                     </div>
-                  </div>
-                </article>
+                  </article>
+                </div>
+              );
+            })}
+            {remainingCount > 0 && (
+              <div className="daily-review-load-more">
+                <button
+                  type="button"
+                  className="secondary"
+                  onClick={() =>
+                    setVisibleCount((count) => count + LOAD_MORE_STEP)
+                  }
+                >
+                  加载更多（剩余 {remainingCount} 条）
+                </button>
               </div>
-            );
-          })
+            )}
+          </>
         )}
       </section>
 

@@ -64,6 +64,13 @@ const syncLabels = {
   attention: "同步需处理",
 };
 
+const keepAliveViews = new Set<View>([
+  "watch",
+  "dailyReview",
+  "facts",
+  "settings",
+]);
+
 function App() {
   const display = useDisplayPreferences();
   const [view, setView] = useState<View>(initialView);
@@ -92,6 +99,22 @@ function App() {
     clearDraft,
     retrySync,
   } = useApplicationData(view);
+  const [visitedState, setVisitedState] = useState<{
+    revision: number;
+    views: Set<View>;
+  }>(() => ({
+    revision: remoteViewRevision,
+    views: new Set([initialView()]),
+  }));
+  const remoteViewRevisionRef = useRef(remoteViewRevision);
+  remoteViewRevisionRef.current = remoteViewRevision;
+  const visitedViews = useMemo(
+    () =>
+      visitedState.revision === remoteViewRevision
+        ? visitedState.views
+        : new Set<View>([view]),
+    [visitedState, remoteViewRevision, view],
+  );
   const draftProtection = useMemo(
     () => ({ markEdited, clearDraft }),
     [markEdited, clearDraft],
@@ -177,20 +200,24 @@ function App() {
     });
   }, [loadRemoteData]);
 
-  const flash = (message: string, tone: "success" | "danger" = "success") => {
-    setNoticeTone(tone);
-    window.clearTimeout(noticeTimer.current);
-    setNotice(message);
-    if (tone === "success")
-      noticeTimer.current = window.setTimeout(() => setNotice(""), 2400);
-  };
+  const flash = useCallback(
+    (message: string, tone: "success" | "danger" = "success") => {
+      setNoticeTone(tone);
+      window.clearTimeout(noticeTimer.current);
+      setNotice(message);
+      if (tone === "success")
+        noticeTimer.current = window.setTimeout(() => setNotice(""), 2400);
+    },
+    [],
+  );
 
   const changeView = useCallback(
     (nextView: View) => {
-      if (nextView === currentView.current) return true;
+      const leaving = currentView.current;
+      if (nextView === leaving) return true;
+      const hadDraft = leaving !== "advisor" && hasDraft();
       if (
-        currentView.current !== "advisor" &&
-        hasDraft() &&
+        hadDraft &&
         !window.confirm("有未保存的修改，离开当前页面会丢弃输入。确认离开？")
       )
         return false;
@@ -199,6 +226,16 @@ function App() {
       currentView.current = nextView;
       focusAfterNavigation.current = true;
       setView(nextView);
+      const revision = remoteViewRevisionRef.current;
+      setVisitedState((prev) => {
+        const next =
+          prev.revision === revision
+            ? new Set(prev.views)
+            : new Set<View>([leaving]);
+        if (hadDraft) next.delete(leaving);
+        if (keepAliveViews.has(nextView)) next.add(nextView);
+        return { revision, views: next };
+      });
       if (nextView === "advisor") setAdvisorVisited(true);
       setMobileNavOpen(false);
       window.scrollTo({ top: 0, behavior: "auto" });
@@ -207,18 +244,28 @@ function App() {
     [clearDraft, hasDraft],
   );
 
-  const navigate = (nextView: View) => {
-    const changed = currentView.current !== nextView;
-    if (!changeView(nextView)) return false;
-    setMobileNavOpen(false);
-    if (changed) window.history.pushState(null, "", `#${nextView}`);
-    return true;
-  };
+  const navigate = useCallback(
+    (nextView: View) => {
+      const changed = currentView.current !== nextView;
+      if (!changeView(nextView)) return false;
+      setMobileNavOpen(false);
+      if (changed) window.history.pushState(null, "", `#${nextView}`);
+      return true;
+    },
+    [changeView],
+  );
 
-  const startAnalysis = (question: string) => {
-    if (!navigate("advisor")) return;
-    setPendingQuestion({ id: ++questionId.current, question });
-  };
+  const openSettings = useCallback(() => {
+    navigate("settings");
+  }, [navigate]);
+
+  const startAnalysis = useCallback(
+    (question: string) => {
+      if (!navigate("advisor")) return;
+      setPendingQuestion({ id: ++questionId.current, question });
+    },
+    [navigate],
+  );
 
   useEffect(() => {
     const followLocation = () => {
@@ -455,30 +502,42 @@ function App() {
             <button onClick={loadApplication}>重试</button>
           </Callout>
         )}
-        {view !== "advisor" && (
-          <DeferredPage key={view}>
-            {view === "dailyReview" && (
+        {visitedViews.has("dailyReview") && (
+          <div hidden={view !== "dailyReview"}>
+            <DeferredPage>
               <DailyReviewPage
                 key={remoteViewRevision}
+                active={view === "dailyReview"}
                 snapshot={snapshot}
                 onAsk={startAnalysis}
-                onOpenSettings={() => navigate("settings")}
+                onOpenSettings={openSettings}
                 flash={flash}
               />
-            )}
-            {view === "watch" && (
+            </DeferredPage>
+          </div>
+        )}
+        {visitedViews.has("watch") && (
+          <div hidden={view !== "watch"}>
+            <DeferredPage>
               <BuyWatch
                 key={remoteViewRevision}
+                active={view === "watch"}
                 snapshot={snapshot}
                 onAsk={startAnalysis}
                 flash={flash}
                 onEdited={markEdited}
                 onSaved={clearDraft}
               />
-            )}
-            {view === "facts" && (
+            </DeferredPage>
+          </div>
+        )}
+        {visitedViews.has("facts") && (
+          <div hidden={view !== "facts"}>
+            <DeferredPage>
               <MyFacts
                 key={remoteViewRevision}
+                active={view === "facts"}
+                dataRevision={dataRevision}
                 snapshot={snapshot}
                 onUpdate={setSnapshot}
                 flash={flash}
@@ -486,7 +545,11 @@ function App() {
                 onSectionChange={setFactsSection}
                 onSaved={clearDraft}
               />
-            )}
+            </DeferredPage>
+          </div>
+        )}
+        {(view === "evidence" || view === "methodology") && (
+          <DeferredPage key={view}>
             {view === "evidence" && (
               <EvidenceWorkbench
                 key={remoteViewRevision}
@@ -503,52 +566,57 @@ function App() {
                 onEdited={markEdited}
               />
             )}
-            {view === "settings" && model && (
-              <ModelSettings
-                displaySettings={<DisplayPreferences {...display} />}
-                accountSettings={
-                  <ServerData
-                    flash={flash}
-                    onRestore={refreshInvestmentData}
-                    autoState={syncState}
-                    onRetryAuto={retrySync}
-                  />
-                }
-                key={remoteViewRevision}
-                model={model}
-                onUpdate={setModel}
-                onSaved={clearDraft}
-                flash={flash}
-              />
-            )}
-            {view === "settings" && !model && (
-              <div className="page narrow settings-page">
-                <PageHeader title="设置" />
-                <Tabs
-                  aria-label="设置分区"
-                  items={[
-                    {
-                      key: "account",
-                      label: "账号与数据",
-                      children: (
-                        <ServerData
-                          flash={flash}
-                          onRestore={refreshInvestmentData}
-                          autoState={syncState}
-                          onRetryAuto={retrySync}
-                        />
-                      ),
-                    },
-                    {
-                      key: "display",
-                      label: "显示偏好",
-                      children: <DisplayPreferences {...display} />,
-                    },
-                  ]}
-                />
-              </div>
-            )}
           </DeferredPage>
+        )}
+        {visitedViews.has("settings") && (
+          <div hidden={view !== "settings"}>
+            <DeferredPage>
+              {model ? (
+                <ModelSettings
+                  displaySettings={<DisplayPreferences {...display} />}
+                  accountSettings={
+                    <ServerData
+                      flash={flash}
+                      onRestore={refreshInvestmentData}
+                      autoState={syncState}
+                      onRetryAuto={retrySync}
+                    />
+                  }
+                  key={remoteViewRevision}
+                  model={model}
+                  onUpdate={setModel}
+                  onSaved={clearDraft}
+                  flash={flash}
+                />
+              ) : (
+                <div className="page narrow settings-page">
+                  <PageHeader title="设置" />
+                  <Tabs
+                    aria-label="设置分区"
+                    items={[
+                      {
+                        key: "account",
+                        label: "账号与数据",
+                        children: (
+                          <ServerData
+                            flash={flash}
+                            onRestore={refreshInvestmentData}
+                            autoState={syncState}
+                            onRetryAuto={retrySync}
+                          />
+                        ),
+                      },
+                      {
+                        key: "display",
+                        label: "显示偏好",
+                        children: <DisplayPreferences {...display} />,
+                      },
+                    ]}
+                  />
+                </div>
+              )}
+            </DeferredPage>
+          </div>
         )}
         {model && advisorVisited && (
           <div hidden={view !== "advisor"}>
@@ -557,7 +625,7 @@ function App() {
                 key={dataRevision}
                 active={view === "advisor"}
                 model={model}
-                onOpenSettings={() => navigate("settings")}
+                onOpenSettings={openSettings}
                 pendingQuestion={pendingQuestion}
                 onQuestionAccepted={acceptQuestion}
               />

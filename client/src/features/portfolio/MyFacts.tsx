@@ -17,7 +17,7 @@ import { InvestmentOverview } from "./InvestmentOverview";
 import { ProfileForm } from "./ProfileForm";
 import { sortInvestmentHoldings } from "./holdingMetrics";
 import { useHoldingRemoval } from "./useHoldingRemoval";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Download, Plus, RefreshCw } from "lucide-react";
 import { refreshSecurityPrices } from "../../api/portfolio";
 import type { DataIssue, Holding, Snapshot } from "../../types/user";
@@ -44,6 +44,8 @@ function withExactValues(snapshot: Snapshot, holding: Holding): Holding {
     : holding;
 }
 
+const EMPTY_ISSUES: DataIssue[] = [];
+
 export type FactsSection = "holdings" | "savings";
 
 export function MyFacts({
@@ -53,6 +55,8 @@ export function MyFacts({
   section: requestedSection,
   onSectionChange,
   onSaved,
+  active = true,
+  dataRevision = 0,
 }: {
   section?: FactsSection;
   onSectionChange?: (section: FactsSection) => void;
@@ -60,8 +64,10 @@ export function MyFacts({
   snapshot: Snapshot;
   onUpdate: (snapshot: Snapshot) => void;
   flash: (message: string) => void;
+  active?: boolean;
+  dataRevision?: number;
 }) {
-  const history = useAssetHistory(snapshot);
+  const history = useAssetHistory(snapshot, { active, dataRevision });
   const [fxCurrency, setFxCurrency] = useState<string | null>(null);
   const [issueTarget, setIssueTarget] = useState<string | null>(null);
   const [priceWarningDismissed, setPriceWarningDismissed] = useState(false);
@@ -96,29 +102,71 @@ export function MyFacts({
   const section = requestedSection ?? ownSection;
   const setSection = onSectionChange ?? setOwnSection;
   const currency = snapshot.profile.baseCurrency;
-  const cash = snapshot.holdings.filter((item) => item.assetClass === "现金");
-  const cashAmountOf = (item: Holding) =>
-    snapshot.cashBalances?.find((b) => b.holdingId === item.id)?.amount ??
-    snapshot.accounting?.holdings[item.id]?.marketValue ??
-    String(item.marketValue);
-  const cashGroups = Array.from(new Set(cash.map((item) => item.currency)))
-    .sort((a, b) =>
-      a === currency ? -1 : b === currency ? 1 : a.localeCompare(b),
-    )
-    .map((code) => {
-      const groupHoldings = cash
-        .filter((item) => item.currency === code)
-        .sort(
-          (a, b) =>
-            Number(cashAmountOf(b)) - Number(cashAmountOf(a)) ||
-            a.name.localeCompare(b.name, "zh-CN"),
-        );
-      return {
-        currency: code,
-        holdings: groupHoldings,
-        total: sumDecimalStrings(groupHoldings.map(cashAmountOf)),
-      };
-    });
+  const cashBalancesMap = useMemo(
+    () =>
+      new Map(
+        (snapshot.cashBalances ?? []).map((balance) => [
+          balance.holdingId,
+          balance,
+        ]),
+      ),
+    [snapshot.cashBalances],
+  );
+  const valuationsMap = useMemo(
+    () =>
+      new Map(
+        (snapshot.holdingValuations ?? []).map((valuation) => [
+          valuation.holdingId,
+          valuation,
+        ]),
+      ),
+    [snapshot.holdingValuations],
+  );
+  const issuesMap = useMemo(() => {
+    const map = new Map<string, DataIssue[]>();
+    for (const issue of snapshot.valuationStatus.issues) {
+      const targets = new Set<string>();
+      for (const id of issue.holdingIds) {
+        targets.add(id);
+        const underlying = snapshot.optionContracts?.[id]?.underlyingId;
+        if (underlying) targets.add(underlying);
+      }
+      for (const targetId of targets) {
+        const list = map.get(targetId);
+        if (list) list.push(issue);
+        else map.set(targetId, [issue]);
+      }
+    }
+    return map;
+  }, [snapshot.valuationStatus.issues, snapshot.optionContracts]);
+  const cash = useMemo(
+    () => snapshot.holdings.filter((item) => item.assetClass === "现金"),
+    [snapshot.holdings],
+  );
+  const cashGroups = useMemo(() => {
+    const cashAmountOf = (item: Holding) =>
+      cashBalancesMap.get(item.id)?.amount ??
+      snapshot.accounting?.holdings[item.id]?.marketValue ??
+      String(item.marketValue);
+    return Array.from(new Set(cash.map((item) => item.currency)))
+      .sort((a, b) =>
+        a === currency ? -1 : b === currency ? 1 : a.localeCompare(b),
+      )
+      .map((code) => {
+        const groupHoldings = cash
+          .filter((item) => item.currency === code)
+          .sort(
+            (a, b) =>
+              Number(cashAmountOf(b)) - Number(cashAmountOf(a)) ||
+              a.name.localeCompare(b.name, "zh-CN"),
+          );
+        return {
+          currency: code,
+          holdings: groupHoldings,
+          total: sumDecimalStrings(groupHoldings.map(cashAmountOf)),
+        };
+      });
+  }, [cash, cashBalancesMap, currency, snapshot.accounting?.holdings]);
   useEffect(() => {
     if (!issueTarget) return;
     const row = document.getElementById(`asset-${issueTarget}`);
@@ -146,37 +194,56 @@ export function MyFacts({
     else if (issue.code === "cashNeedsReconciliation") openEditor(holding);
     else setSelectedId(holding.id);
   };
-  const investments = sortInvestmentHoldings(
-    snapshot.holdings.filter(
-      (item) =>
-        item.assetClass !== "现金" && !snapshot.optionContracts?.[item.id],
-    ),
-    snapshot,
-    filters.sort,
+  const investments = useMemo(
+    () =>
+      sortInvestmentHoldings(
+        snapshot.holdings.filter(
+          (item) =>
+            item.assetClass !== "现金" && !snapshot.optionContracts?.[item.id],
+        ),
+        snapshot,
+        filters.sort,
+      ),
+    [snapshot, filters.sort],
   );
-  const displayAccounting = snapshot.accounting
-    ? { ...snapshot.accounting, holdings: { ...snapshot.accounting.holdings } }
-    : null;
-  for (const [id, totals] of Object.entries(snapshot.stockOptionTotals ?? {})) {
-    if (displayAccounting?.holdings[id])
-      displayAccounting.holdings[id] = {
-        ...displayAccounting.holdings[id],
-        priceStatus: Object.entries(snapshot.optionContracts ?? {}).some(
-          ([child, c]) =>
-            c.underlyingId === id &&
-            ["provisional", "unconfirmed"].includes(
-              snapshot.accounting?.holdings[child]?.priceStatus ?? "",
-            ),
-        )
-          ? "provisional"
-          : displayAccounting.holdings[id].priceStatus,
-        marketValue: totals.marketValue,
-        costBasis: totals.costBasis,
-        unrealizedProfit: totals.unrealizedProfit,
-        settledProfit: totals.settledProfit,
-        usable: totals.usable,
-      };
-  }
+  const displayAccounting = useMemo(() => {
+    if (!snapshot.accounting) return null;
+    const provisionalUnderlyings = new Set<string>();
+    for (const [child, contract] of Object.entries(
+      snapshot.optionContracts ?? {},
+    )) {
+      const status = snapshot.accounting.holdings[child]?.priceStatus ?? "";
+      if (status === "provisional" || status === "unconfirmed") {
+        provisionalUnderlyings.add(contract.underlyingId);
+      }
+    }
+    const next = {
+      ...snapshot.accounting,
+      holdings: { ...snapshot.accounting.holdings },
+    };
+    for (const [id, totals] of Object.entries(
+      snapshot.stockOptionTotals ?? {},
+    )) {
+      if (next.holdings[id]) {
+        next.holdings[id] = {
+          ...next.holdings[id],
+          priceStatus: provisionalUnderlyings.has(id)
+            ? "provisional"
+            : next.holdings[id].priceStatus,
+          marketValue: totals.marketValue,
+          costBasis: totals.costBasis,
+          unrealizedProfit: totals.unrealizedProfit,
+          settledProfit: totals.settledProfit,
+          usable: totals.usable,
+        };
+      }
+    }
+    return next;
+  }, [
+    snapshot.accounting,
+    snapshot.optionContracts,
+    snapshot.stockOptionTotals,
+  ]);
 
   const run = async (
     task: () => Promise<void>,
@@ -237,6 +304,8 @@ export function MyFacts({
   );
   const renderAssetRow = (item: Holding) => {
     const tradeSummary = snapshot.holdingTradeSummaries?.[item.id];
+    const valuation = valuationsMap.get(item.id);
+    const cashBalance = cashBalancesMap.get(item.id);
     return (
       <div
         key={item.id}
@@ -245,28 +314,13 @@ export function MyFacts({
         className="facts-asset-entry"
       >
         <AssetAmountRow
-          issues={snapshot.valuationStatus.issues.filter((issue) =>
-            issue.holdingIds.some(
-              (id) =>
-                id === item.id ||
-                snapshot.optionContracts?.[id]?.underlyingId === item.id,
-            ),
-          )}
+          issues={issuesMap.get(item.id) ?? EMPTY_ISSUES}
           onRepair={repairIssue}
-          source={
-            snapshot.holdingValuations?.find((v) => v.holdingId === item.id)
-              ?.providerName
-          }
-          observedOn={
-            snapshot.holdingValuations?.find((v) => v.holdingId === item.id)
-              ?.observedOn
-          }
+          source={valuation?.providerName}
+          observedOn={valuation?.observedOn}
           holding={withExactValues(snapshot, item)}
           exact={displayAccounting?.holdings[item.id]}
-          confirmedOn={
-            snapshot.cashBalances?.find((b) => b.holdingId === item.id)
-              ?.confirmedOn
-          }
+          confirmedOn={cashBalance?.confirmedOn}
           onTrade={
             item.assetClass === "现金"
               ? undefined
@@ -289,40 +343,46 @@ export function MyFacts({
       </div>
     );
   };
-  const sectionContent = (
+  const holdingsContent = (
     <>
-      {!editing && !selected && errorNotice}
-      {section === "holdings" &&
-        !priceWarningDismissed &&
+      {!editing && !selected && section === "holdings" && errorNotice}
+      {!priceWarningDismissed &&
         Boolean(snapshot.priceRefreshErrors?.length) && (
           <Callout tone="info" onClose={() => setPriceWarningDismissed(true)}>
             部分价格更新失败，已保留原值：
             {snapshot.priceRefreshErrors?.join("；")}
           </Callout>
         )}
-      {section === "holdings" && (
-        <InvestmentOverview
+      <InvestmentOverview
+        holdings={investments}
+        accounting={displayAccounting}
+        baseCurrency={currency}
+      />
+      <section className="panel form-panel investment-panel">
+        <HoldingsList
+          snapshot={snapshot}
           holdings={investments}
-          accounting={displayAccounting}
-          baseCurrency={currency}
+          filters={filters}
+          onFiltersChange={setFilters}
+          renderRow={renderAssetRow}
+          onRecordTrade={() => {
+            setTradeHolding(undefined);
+            setAddingTrade(true);
+          }}
         />
-      )}
-      <section
-        className={`panel form-panel ${section === "holdings" ? "investment-panel" : "cash-panel"}`}
-      >
-        {section === "holdings" ? (
-          <HoldingsList
-            snapshot={snapshot}
-            holdings={investments}
-            filters={filters}
-            onFiltersChange={setFilters}
-            renderRow={renderAssetRow}
-            onRecordTrade={() => {
-              setTradeHolding(undefined);
-              setAddingTrade(true);
-            }}
-          />
-        ) : cash.length === 0 ? (
+      </section>
+      <AllocationChart
+        snapshot={snapshot}
+        active={active && section === "holdings"}
+        dataRevision={dataRevision}
+      />
+    </>
+  );
+  const savingsContent = (
+    <>
+      {!editing && !selected && section === "savings" && errorNotice}
+      <section className="panel form-panel cash-panel">
+        {cash.length === 0 ? (
           <div
             className="facts-assets"
             role="table"
@@ -395,19 +455,16 @@ export function MyFacts({
           </>
         )}
       </section>
-      {section === "holdings" && <AllocationChart snapshot={snapshot} />}
-      {section === "savings" && (
-        <ProfileForm
-          profile={profile}
-          savedBaseCurrency={snapshot.profile.baseCurrency}
-          onChange={setProfile}
-          busy={busy}
-          run={run}
-          onUpdate={onUpdate}
-          onSaved={onSaved}
-          flash={flash}
-        />
-      )}
+      <ProfileForm
+        profile={profile}
+        savedBaseCurrency={snapshot.profile.baseCurrency}
+        onChange={setProfile}
+        busy={busy}
+        run={run}
+        onUpdate={onUpdate}
+        onSaved={onSaved}
+        flash={flash}
+      />
     </>
   );
   return (
@@ -480,6 +537,8 @@ export function MyFacts({
           busy || Boolean(editing) || Boolean(selected) || addingTrade
         }
         history={history}
+        active={active}
+        dataRevision={dataRevision}
       />
       {addingTrade && (
         <Drawer title="记录交易" onClose={() => setAddingTrade(false)}>
@@ -496,21 +555,20 @@ export function MyFacts({
         aria-label="我的情况分类"
         className="facts-tabs"
         activeKey={section}
-        destroyOnHidden
         onChange={(id) => {
           setSection(id as FactsSection);
           setError("");
         }}
         items={(
           [
-            ["holdings", "投资持仓"],
-            ["savings", "存款与收支"],
+            ["holdings", "投资持仓", holdingsContent],
+            ["savings", "存款与收支", savingsContent],
           ] as const
-        ).map(([id, label]) => ({
+        ).map(([id, label, children]) => ({
           key: id,
           label: <span className="facts-tab-label">{label}</span>,
           disabled: busy || Boolean(editing) || addingTrade,
-          children: section === id ? sectionContent : null,
+          children,
         }))}
       />
       {(editing || selected) && (

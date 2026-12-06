@@ -3,10 +3,14 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { AllocationChart } from "./AllocationChart";
 import * as portfolioApi from "../../api/portfolio";
+import { DATA_SAVED } from "../../lib/syncEvents";
 import type { Snapshot } from "../../types/user";
 
 vi.mock("../../api/portfolio", () => ({ getAllocation: vi.fn() }));
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.clearAllMocks();
+});
 
 it("defaults to industry weights and switches to asset class", async () => {
   vi.mocked(portfolioApi.getAllocation).mockResolvedValue({
@@ -47,4 +51,49 @@ it("stays hidden when nothing can be allocated", async () => {
   render(<AllocationChart snapshot={{} as Snapshot} />);
   await Promise.resolve();
   expect(screen.queryByRole("region", { name: "资产配置" })).toBeNull();
+});
+
+it("does not refetch on identical updatedAt snapshot references and defers revalidation while hidden", async () => {
+  vi.mocked(portfolioApi.getAllocation).mockResolvedValue({
+    baseCurrency: "CNY",
+    byClass: [{ label: "股票", value: "600", pct: "100" }],
+    byIndustry: [{ label: "银行", value: "600", pct: "100" }],
+    missing: 0,
+  });
+  const view = render(
+    <AllocationChart
+      snapshot={{ updatedAt: "2026-11-20T00:00:00Z" } as Snapshot}
+      active={true}
+    />,
+  );
+  await screen.findByRole("img");
+  expect(portfolioApi.getAllocation).toHaveBeenCalledTimes(1);
+
+  view.rerender(
+    <AllocationChart
+      snapshot={{ updatedAt: "2026-11-20T00:00:00Z" } as Snapshot}
+      active={true}
+    />,
+  );
+  await Promise.resolve();
+  expect(portfolioApi.getAllocation).toHaveBeenCalledTimes(1);
+
+  view.rerender(
+    <AllocationChart
+      snapshot={{ updatedAt: "2026-11-20T00:00:00Z" } as Snapshot}
+      active={false}
+    />,
+  );
+  window.dispatchEvent(new Event(DATA_SAVED));
+  await Promise.resolve();
+  expect(portfolioApi.getAllocation).toHaveBeenCalledTimes(1);
+
+  view.rerender(
+    <AllocationChart
+      snapshot={{ updatedAt: "2026-11-20T00:00:00Z" } as Snapshot}
+      active={true}
+    />,
+  );
+  await screen.findByRole("img");
+  expect(portfolioApi.getAllocation).toHaveBeenCalledTimes(2);
 });

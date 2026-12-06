@@ -6,6 +6,7 @@ import { getModelConfig } from "../api/settings";
 import { getWatchBoard, getWatchCatalog } from "../api/watch";
 import { startAutoSync, type SyncState } from "../lib/autoSync";
 import {
+  invalidateSessionCache,
   prefetchForSession,
   readSessionCache,
   writeSessionCache,
@@ -93,6 +94,7 @@ export function useApplicationData(view: View) {
         modelResult.status === "rejected" ? String(modelResult.reason) : "";
       // Input can change while either request is in flight.
       if (protectDrafts && protectDraft()) return false;
+      invalidateSessionCache(session);
       if (nextModel) setModel(nextModel);
       setModelError(nextModelError);
       setSnapshotState(next);

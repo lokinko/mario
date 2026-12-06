@@ -1,9 +1,18 @@
 import { Segmented } from "antd";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Money } from "../../components/AmountPrivacy";
 import { getAllocation, type Allocation } from "../../api/portfolio";
 import { formatAmount } from "../../lib/format";
+import { DATA_SAVED, SERVER_DATA_UPDATED } from "../../lib/syncEvents";
+import { currentSession } from "../../lib/webSession";
+import {
+  fetchSessionCache,
+  invalidateSessionCache,
+  readSessionCacheEntry,
+} from "../../lib/sessionCache";
 import type { Snapshot } from "../../types/user";
+
+const ALLOCATION_CACHE_KEY = "portfolio:allocation";
 
 const colors = [
   "var(--info)",
@@ -23,18 +32,83 @@ function arc(start: number, end: number) {
   return `M ${point(start)} A 40 40 0 ${end - start > 50 ? 1 : 0} 1 ${point(end)}`;
 }
 
-export function AllocationChart({ snapshot }: { snapshot: Snapshot }) {
+export function AllocationChart({
+  snapshot,
+  active = true,
+  dataRevision = 0,
+}: {
+  snapshot: Snapshot;
+  active?: boolean;
+  dataRevision?: number;
+}) {
+  const [session] = useState(currentSession);
+  const version = `${snapshot.updatedAt ?? ""}:${dataRevision}`;
   const [mode, setMode] = useState<"byIndustry" | "byClass">("byIndustry");
-  const [allocation, setAllocation] = useState<Allocation | null>(null);
+  const [allocation, setAllocation] = useState<Allocation | null>(
+    () =>
+      readSessionCacheEntry<Allocation>(session, ALLOCATION_CACHE_KEY, {
+        version,
+      })?.value ?? null,
+  );
+  const [refresh, setRefresh] = useState(0);
+  const loadedVersionRef = useRef<string | null>(
+    (() => {
+      const entry = readSessionCacheEntry<Allocation>(
+        session,
+        ALLOCATION_CACHE_KEY,
+        { version },
+      );
+      return entry && !entry.stale ? version : null;
+    })(),
+  );
+  const staleRef = useRef(false);
+
   useEffect(() => {
-    let active = true;
-    getAllocation()
-      .then((next) => active && setAllocation(next))
-      .catch(() => active && setAllocation(null));
-    return () => {
-      active = false;
+    const wake = () => {
+      invalidateSessionCache(session, ALLOCATION_CACHE_KEY);
+      staleRef.current = true;
+      setRefresh((v) => v + 1);
     };
-  }, [snapshot]);
+    window.addEventListener(DATA_SAVED, wake);
+    window.addEventListener(SERVER_DATA_UPDATED, wake);
+    return () => {
+      window.removeEventListener(DATA_SAVED, wake);
+      window.removeEventListener(SERVER_DATA_UPDATED, wake);
+    };
+  }, [session]);
+
+  useEffect(() => {
+    if (!active) return;
+    const cached = readSessionCacheEntry<Allocation>(
+      session,
+      ALLOCATION_CACHE_KEY,
+      { version },
+    );
+    if (cached && !cached.stale && !staleRef.current) {
+      setAllocation(cached.value);
+      loadedVersionRef.current = version;
+      return;
+    }
+    if (loadedVersionRef.current === version && !staleRef.current) return;
+    let mounted = true;
+    fetchSessionCache(session, ALLOCATION_CACHE_KEY, getAllocation, {
+      persist: "memory",
+      version,
+    })
+      .then((next) => {
+        if (mounted) {
+          loadedVersionRef.current = version;
+          staleRef.current = false;
+          setAllocation(next);
+        }
+      })
+      .catch(() => {
+        if (mounted && !cached) setAllocation(null);
+      });
+    return () => {
+      mounted = false;
+    };
+  }, [active, version, refresh, session]);
   const slices = allocation?.[mode] ?? [];
   if (!allocation || !slices.length) return null;
   let cursor = 0;

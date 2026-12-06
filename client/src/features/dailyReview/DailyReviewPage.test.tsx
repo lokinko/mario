@@ -9,6 +9,8 @@ import {
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { DailyReviewPage } from "./DailyReviewPage";
 import * as dailyReviewApi from "../../api/dailyReview";
+import { setWebToken } from "../../lib/webSession";
+import { SERVER_DATA_UPDATED } from "../../lib/syncEvents";
 import type { DailyReviewFeedResponse } from "../../types/ai";
 import type { Snapshot } from "../../types/user";
 
@@ -205,4 +207,59 @@ it("saves schedule settings", async () => {
       webSearch: true,
     }),
   );
+});
+
+it("paginates initial feed cards to 20 and serves cached feed across remounts until invalidated", async () => {
+  const manyItems = Array.from({ length: 25 }, (_, idx) => ({
+    ...sampleFeed.items[0],
+    id: `item-${idx}`,
+    title: `复盘动态 ${idx + 1}`,
+    createdAt: `2026-11-20T${String(23 - Math.floor(idx / 2)).padStart(2, "0")}:${idx % 2 === 0 ? "30" : "00"}:00Z`,
+  }));
+  vi.mocked(dailyReviewApi.getDailyReviewFeed).mockResolvedValue({
+    ...sampleFeed,
+    items: manyItems,
+  });
+  setWebToken("daily-review-cache-token");
+  try {
+    const first = render(
+      <DailyReviewPage
+        snapshot={sampleSnapshot}
+        onAsk={vi.fn()}
+        onOpenSettings={vi.fn()}
+        flash={vi.fn()}
+      />,
+    );
+    expect(await screen.findByText("复盘动态 1")).toBeTruthy();
+    expect(screen.queryByText("复盘动态 25")).toBeNull();
+    fireEvent.click(
+      screen.getByRole("button", { name: "加载更多（剩余 5 条）" }),
+    );
+    expect(screen.getByText("复盘动态 25")).toBeTruthy();
+    expect(dailyReviewApi.getDailyReviewFeed).toHaveBeenCalledTimes(1);
+
+    // Remounting while cache is fresh renders immediately without loading state or extra fetch.
+    first.unmount();
+    render(
+      <DailyReviewPage
+        snapshot={sampleSnapshot}
+        onAsk={vi.fn()}
+        onOpenSettings={vi.fn()}
+        flash={vi.fn()}
+      />,
+    );
+    expect(screen.getByText("复盘动态 1")).toBeTruthy();
+    expect(dailyReviewApi.getDailyReviewFeed).toHaveBeenCalledTimes(1);
+
+    // SERVER_DATA_UPDATED triggers background revalidation without clearing the rendered feed.
+    window.dispatchEvent(new Event(SERVER_DATA_UPDATED));
+    await waitFor(() =>
+      expect(dailyReviewApi.getDailyReviewFeed).toHaveBeenCalledTimes(2),
+    );
+  } finally {
+    cleanup();
+    setWebToken();
+    localStorage.clear();
+    sessionStorage.clear();
+  }
 });

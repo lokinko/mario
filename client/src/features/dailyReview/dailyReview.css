@@ -133,6 +133,12 @@
   gap: var(--space-3);
 }
 
+.daily-review-load-more {
+  display: flex;
+  justify-content: center;
+  padding: var(--space-2) 0 var(--space-4);
+}
+
 .feed-day-divider {
   display: flex;
   align-items: center;

@@ -1,34 +1,116 @@
 import { Money } from "../../components/AmountPrivacy";
 import { Card } from "antd";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { getDividendIncome, type DividendIncome } from "../../api/portfolio";
 import type { DataIssue, DailyHistory, Snapshot } from "../../types/user";
 import { formatAmount, formatMoney, formatNumber } from "../../lib/format";
+import { DATA_SAVED, SERVER_DATA_UPDATED } from "../../lib/syncEvents";
+import { currentSession } from "../../lib/webSession";
+import {
+  fetchSessionCache,
+  invalidateSessionCache,
+  readSessionCacheEntry,
+} from "../../lib/sessionCache";
+
+const DIVIDENDS_CACHE_KEY = "portfolio:dividends";
+const currencySymbols = new Map<string, string>();
+
+function currencySymbol(currency: string): string {
+  const cached = currencySymbols.get(currency);
+  if (cached) return cached;
+  const resolved =
+    new Intl.NumberFormat("zh-CN", { style: "currency", currency })
+      .formatToParts(0)
+      .find((p) => p.type === "currency")?.value ?? currency;
+  currencySymbols.set(currency, resolved);
+  return resolved;
+}
 
 export function AssetOverview({
   snapshot,
   history,
   onLocateIssue,
   issuesDisabled = false,
+  active = true,
+  dataRevision = 0,
 }: {
   snapshot: Snapshot;
   onLocateIssue?: (issue: DataIssue) => void;
   issuesDisabled?: boolean;
   history?: DailyHistory;
+  active?: boolean;
+  dataRevision?: number;
 }) {
   const latest = snapshot.valuationStatus.comparable
     ? history?.records[0]
     : undefined;
-  const [dividends, setDividends] = useState<DividendIncome | null>(null);
+  const [session] = useState(currentSession);
+  const version = `${snapshot.updatedAt ?? ""}:${dataRevision}`;
+  const [dividends, setDividends] = useState<DividendIncome | null>(
+    () =>
+      readSessionCacheEntry<DividendIncome>(session, DIVIDENDS_CACHE_KEY, {
+        version,
+      })?.value ?? null,
+  );
+  const [refresh, setRefresh] = useState(0);
+  const loadedVersionRef = useRef<string | null>(
+    (() => {
+      const entry = readSessionCacheEntry<DividendIncome>(
+        session,
+        DIVIDENDS_CACHE_KEY,
+        { version },
+      );
+      return entry && !entry.stale ? version : null;
+    })(),
+  );
+  const staleRef = useRef(false);
+
   useEffect(() => {
-    let active = true;
-    getDividendIncome()
-      .then((next) => active && setDividends(next))
-      .catch(() => active && setDividends(null));
-    return () => {
-      active = false;
+    const wake = () => {
+      invalidateSessionCache(session, DIVIDENDS_CACHE_KEY);
+      staleRef.current = true;
+      setRefresh((v) => v + 1);
     };
-  }, [snapshot]);
+    window.addEventListener(DATA_SAVED, wake);
+    window.addEventListener(SERVER_DATA_UPDATED, wake);
+    return () => {
+      window.removeEventListener(DATA_SAVED, wake);
+      window.removeEventListener(SERVER_DATA_UPDATED, wake);
+    };
+  }, [session]);
+
+  useEffect(() => {
+    if (!active) return;
+    const cached = readSessionCacheEntry<DividendIncome>(
+      session,
+      DIVIDENDS_CACHE_KEY,
+      { version },
+    );
+    if (cached && !cached.stale && !staleRef.current) {
+      setDividends(cached.value);
+      loadedVersionRef.current = version;
+      return;
+    }
+    if (loadedVersionRef.current === version && !staleRef.current) return;
+    let mounted = true;
+    fetchSessionCache(session, DIVIDENDS_CACHE_KEY, getDividendIncome, {
+      persist: "memory",
+      version,
+    })
+      .then((next) => {
+        if (mounted) {
+          loadedVersionRef.current = version;
+          staleRef.current = false;
+          setDividends(next);
+        }
+      })
+      .catch(() => {
+        if (mounted && !cached) setDividends(null);
+      });
+    return () => {
+      mounted = false;
+    };
+  }, [active, version, refresh, session]);
   const currency = latest?.baseCurrency ?? snapshot.profile.baseCurrency;
   const total = !snapshot.valuationStatus.comparable
     ? null
@@ -57,10 +139,7 @@ export function AssetOverview({
         .filter(Boolean)
         .join(" · ")
     : undefined;
-  const symbol =
-    new Intl.NumberFormat("zh-CN", { style: "currency", currency })
-      .formatToParts(0)
-      .find((p) => p.type === "currency")?.value ?? currency;
+  const symbol = currencySymbol(currency);
   return (
     <section className="portfolio-summary" aria-label="资产总览">
       <Card size="small">

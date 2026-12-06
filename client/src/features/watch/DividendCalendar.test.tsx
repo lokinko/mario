@@ -9,6 +9,8 @@ import {
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { DividendCalendar } from "./DividendCalendar";
 import * as api from "../../api/watch";
+import { setWebToken } from "../../lib/webSession";
+import { SERVER_DATA_UPDATED } from "../../lib/syncEvents";
 
 vi.mock("../../api/watch", () => ({
   getDividendCalendar: vi.fn(),
@@ -171,4 +173,41 @@ it("updates window heading on paged ranges and links cards to watch and AI", asy
     ),
   ).toBeTruthy();
   expect(screen.queryByText("未来30天已公布的安排")).toBeNull();
+});
+
+it("caches dividend calendar per scope and pauses polling when inactive", async () => {
+  vi.useFakeTimers();
+  vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+  setWebToken("calendar-cache-token");
+  try {
+    const view = render(<DividendCalendar active={true} />);
+    await vi.waitFor(() =>
+      expect(api.getDividendCalendar).toHaveBeenCalledTimes(1),
+    );
+    fireEvent.click(screen.getByRole("radio", { name: "仅我的自选" }));
+    await vi.waitFor(() =>
+      expect(api.getDividendCalendar).toHaveBeenCalledTimes(2),
+    );
+    // Returning to a recently cached scope reuses memory cache immediately.
+    fireEvent.click(screen.getByRole("radio", { name: "公共目录＋我的自选" }));
+    expect(api.getDividendCalendar).toHaveBeenCalledTimes(2);
+
+    // Pausing active stops 30s interval polling.
+    view.rerender(<DividendCalendar active={false} />);
+    await vi.advanceTimersByTimeAsync(90_000);
+    expect(api.getDividendCalendar).toHaveBeenCalledTimes(2);
+
+    // Remote invalidation revalidates once the calendar becomes active again.
+    window.dispatchEvent(new Event(SERVER_DATA_UPDATED));
+    expect(api.getDividendCalendar).toHaveBeenCalledTimes(2);
+    view.rerender(<DividendCalendar active={true} />);
+    await vi.waitFor(() =>
+      expect(api.getDividendCalendar).toHaveBeenCalledTimes(3),
+    );
+  } finally {
+    vi.useRealTimers();
+    setWebToken();
+    localStorage.clear();
+    sessionStorage.clear();
+  }
 });

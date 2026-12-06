@@ -910,3 +910,36 @@ it("shows personal summaries before the catalogue finishes and reads full eviden
     expect.any(AbortSignal),
   );
 });
+
+it("keeps watch and calendar subviews alive across mode switches and pauses polling when hidden", async () => {
+  vi.useFakeTimers();
+  vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+  try {
+    const view = render(<BuyWatch {...props()} active={true} />);
+    await vi.waitFor(() => expect(api.getWatchBoard).toHaveBeenCalledTimes(1));
+    await vi.waitFor(() =>
+      expect(api.getWatchCatalog).toHaveBeenCalledTimes(1),
+    );
+
+    // Switch to calendar and back to watch: neither subview should refetch.
+    fireEvent.click(screen.getByRole("radio", { name: "分红日历" }));
+    await vi.waitFor(() =>
+      expect(api.getDividendCalendar).toHaveBeenCalledTimes(1),
+    );
+    fireEvent.click(screen.getByRole("radio", { name: "买点观察" }));
+    fireEvent.click(screen.getByRole("radio", { name: "分红日历" }));
+    expect(api.getWatchBoard).toHaveBeenCalledTimes(1);
+    expect(api.getWatchCatalog).toHaveBeenCalledTimes(1);
+    expect(api.getDividendCalendar).toHaveBeenCalledTimes(1);
+
+    // Switch back to watch and hide the entire page: 30s polling must stay paused.
+    fireEvent.click(screen.getByRole("radio", { name: "买点观察" }));
+    view.rerender(<BuyWatch {...props()} active={false} />);
+    await vi.advanceTimersByTimeAsync(90_000);
+    expect(api.getWatchBoard).toHaveBeenCalledTimes(1);
+    expect(api.getWatchCatalog).toHaveBeenCalledTimes(1);
+    expect(api.getDividendCalendar).toHaveBeenCalledTimes(1);
+  } finally {
+    vi.useRealTimers();
+  }
+});
