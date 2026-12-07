@@ -284,51 +284,6 @@ export interface RebalanceAction {
   direction: "增加" | "减少";
 }
 
-export type ResearchEvidenceTags = {
-  assetName: string;
-  category: string;
-};
-
-export type ResearchEvidenceInput = Partial<ResearchEvidenceTags> & {
-  content: string;
-  attachments?: { name: string; dataBase64: string }[];
-};
-
-export interface ResearchAttachment {
-  id: string;
-  name: string;
-  byteSize: number;
-  extractionNote: string;
-}
-
-export interface ResearchEvidenceFields {
-  assetName: string;
-  title: string;
-  publisher: string;
-  sourceUrl: string;
-  sourceTier: "一手来源" | "二手研究" | "媒体报道" | "用户资料（待核实）";
-  evidenceType:
-    | "公司披露"
-    | "监管文件"
-    | "数据发布"
-    | "研究报告"
-    | "新闻"
-    | "其他"
-    | "user_source_text";
-  stance: "支持" | "反驳" | "背景";
-  asOfDate: string;
-  claim: string;
-  notes: string;
-}
-
-export interface ResearchEvidence extends ResearchEvidenceFields {
-  attachments?: ResearchAttachment[];
-  category?: string;
-  id: string;
-  active: boolean;
-  capturedAt: string;
-}
-
 export interface AutoSyncResult {
   state: "synced" | "signed_out" | "busy";
   sync?: { localUpdated?: boolean } | null;
@@ -380,9 +335,3 @@ export interface FxBook {
   >;
   error: string;
 }
-
-export type InvestmentMethodology = {
-  prompt: string;
-  defaultPrompt: string;
-  maxLength: number;
-};

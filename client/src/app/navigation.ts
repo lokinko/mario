@@ -1,41 +1,18 @@
-import {
-  MessageCircle,
-  Database,
-  WalletCards,
-  BookOpen,
-  ChartNoAxesCombined,
-  Newspaper,
-} from "lucide-react";
-import { dividendQuestionSymbol } from "../features/watch/dividend-preview/route";
+import { WalletCards, ChartNoAxesCombined, Newspaper } from "lucide-react";
 
-export type View =
-  | "watch"
-  | "dailyReview"
-  | "facts"
-  | "evidence"
-  | "advisor"
-  | "methodology"
-  | "settings";
+export type View = "watch" | "dailyReview" | "facts" | "settings";
 
-export const views: View[] = [
-  "watch",
-  "dailyReview",
-  "facts",
-  "evidence",
-  "advisor",
-  "methodology",
-  "settings",
-];
+export const views: View[] = ["watch", "dailyReview", "facts", "settings"];
 
 export function initialView(): View {
   const candidate = window.location.hash.replace("#", "") as View;
   if (views.includes(candidate)) return candidate;
-  return dividendQuestionSymbol(window.location.search) ? "advisor" : "watch";
+  return "watch";
 }
 
 export const navGroups: {
   caption: string;
-  items: { id: View; label: string; icon: typeof MessageCircle }[];
+  items: { id: View; label: string; icon: typeof WalletCards }[];
 }[] = [
   {
     caption: "资产",
@@ -46,14 +23,6 @@ export const navGroups: {
     items: [
       { id: "dailyReview", label: "每日复盘", icon: Newspaper },
       { id: "watch", label: "买点观察", icon: ChartNoAxesCombined },
-      { id: "advisor", label: "问答", icon: MessageCircle },
-    ],
-  },
-  {
-    caption: "研究",
-    items: [
-      { id: "evidence", label: "研究资料", icon: Database },
-      { id: "methodology", label: "投资方法论", icon: BookOpen },
     ],
   },
 ];
@@ -62,15 +31,11 @@ export const mobileTabs: (typeof navGroups)[number]["items"] = [
   { id: "dailyReview", label: "复盘", icon: Newspaper },
   { id: "watch", label: "观察", icon: ChartNoAxesCombined },
   { id: "facts", label: "资产", icon: WalletCards },
-  { id: "advisor", label: "问答", icon: MessageCircle },
 ];
 
 export const viewLabels: Record<View, string> = {
   dailyReview: "每日复盘",
   watch: "买点观察",
-  methodology: "投资方法论",
-  advisor: "问答",
   facts: "我的情况",
-  evidence: "研究资料",
   settings: "设置",
 };

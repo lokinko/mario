@@ -51,7 +51,6 @@ const props = () => ({
   onGridEdited: vi.fn(),
   onGridClosed: vi.fn(),
   onGridSave: vi.fn().mockResolvedValue(true),
-  onAsk: vi.fn(),
   onEdit: vi.fn(),
   onRemove: vi.fn(),
   onRetry: vi.fn(),

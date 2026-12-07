@@ -149,8 +149,7 @@ it("keeps presentation choices out of the unsaved-draft guard", async () => {
   );
 });
 
-it("updates window heading on paged ranges and links cards to watch and AI", async () => {
-  const onAsk = vi.fn();
+it("updates window heading on paged ranges and links cards to watch", async () => {
   const onInspectWatch = vi.fn();
   vi.mocked(api.getDividendCalendar)
     .mockResolvedValueOnce(structuredClone(board))
@@ -160,12 +159,11 @@ it("updates window heading on paged ranges and links cards to watch and AI", asy
       end: "2026-11-06",
       entries: [],
     });
-  render(<DividendCalendar onAsk={onAsk} onInspectWatch={onInspectWatch} />);
+  render(<DividendCalendar onInspectWatch={onInspectWatch} />);
   await screen.findByText("1.25 元");
   fireEvent.click(screen.getByRole("button", { name: "查看观察" }));
   expect(onInspectWatch).toHaveBeenCalledWith("600000.SS", true);
-  fireEvent.click(screen.getByRole("button", { name: "问 AI 分红" }));
-  expect(onAsk).toHaveBeenCalledWith(expect.stringContaining("600000.SS"));
+  expect(screen.queryByRole("button", { name: "问 AI 分红" })).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "前30天" }));
   expect(
     await screen.findByText(

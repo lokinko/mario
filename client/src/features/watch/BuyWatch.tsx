@@ -38,7 +38,6 @@ import { SERVER_DATA_UPDATED } from "../../lib/syncEvents";
 import "./watch.css";
 
 import { WatchRuleStrip } from "./WatchRuleStrip";
-import { rulesSummary } from "./rules";
 import { WatchCatalogEditor } from "./WatchCatalogEditor";
 import { WatchList } from "./WatchList";
 import { WatchCatalogDetails } from "./WatchCatalogDetails";
@@ -48,7 +47,6 @@ import {
   canonical,
   displayWatch,
   type WatchDisplayRow,
-  statuses,
   selectRows,
   sortOptions,
   type WatchSort,
@@ -61,14 +59,12 @@ const WATCH_CATALOG_STALE_MS = 60_000;
 
 export function BuyWatch({
   snapshot,
-  onAsk,
   flash,
   onEdited,
   onSaved,
   active = true,
 }: {
   snapshot: Snapshot;
-  onAsk: (question: string) => void;
   flash: (message: string) => void;
   onEdited: () => void;
   onSaved: () => void;
@@ -459,13 +455,6 @@ export function BuyWatch({
       flash("已保存观察公司，交易日收盘后自动检查，也可现在检查。");
       return getWatchBoard();
     });
-  const ask = (row: WatchRow) => {
-    if (!activeRules) return;
-    const { entry, latest } = row;
-    onAsk(
-      `请讨论买点观察名单中的${entry.name}（${entry.symbol}）。我的关注理由：${entry.thesis || "尚未补充，请帮助核查"}。观察规则是${rulesSummary(activeRules)}。${latest ? `最近观察日期是${latest.observedOn}，状态为${statuses[latest.status]}。` : "尚无行情观察结果。"}请结合授权的当前持仓、现金和最近真实交易，讨论现在是否值得进一步研究买入或加仓；核查分红持续性和公司经营的支持与反方证据，区分已知事实和待核查项。不要仅由BOLL位置断言低估，也不要给出未经约定的精确买入数量。`,
-    );
-  };
   const reset = () => {
     setQuery("");
     setOwnership("all");
@@ -781,10 +770,6 @@ export function BuyWatch({
                 onGridSave={(plan) =>
                   run(() => saveWatchGrid(activeRow.entry.symbol, plan))
                 }
-                onAsk={() => {
-                  setExpanded(null);
-                  ask(activeRow);
-                }}
                 onEdit={() => {
                   setExpanded(null);
                   edit(activeRow.entry);
@@ -910,7 +895,6 @@ export function BuyWatch({
           <DividendCalendar
             embedded
             active={active && mode === "calendar"}
-            onAsk={onAsk}
             onInspectWatch={inspectFromCalendar}
           />
         </div>

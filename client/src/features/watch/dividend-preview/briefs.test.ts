@@ -1,7 +1,6 @@
 import { expect, it } from "vitest";
 import { dividendBriefs } from "./briefs";
 import { dividendCard } from "./card";
-import { dividendQuestionSymbol } from "./route";
 import snapshot from "./snapshot.json";
 
 it("presents the same three ordered sections for every public sample", () => {
@@ -20,13 +19,4 @@ it("presents the same three ordered sections for every public sample", () => {
       if (kind === "outlook") expect(text).not.toMatch(/[0-9０-９]/u);
     }
   }
-});
-
-it("accepts only a six-digit stock code from the public research link", () => {
-  expect(dividendQuestionSymbol("?dividend=000333")).toBe("000333");
-  expect(dividendQuestionSymbol("?dividend=000333.SZ")).toBeUndefined();
-  expect(dividendQuestionSymbol("?dividend=000333%0A")).toBeUndefined();
-  expect(
-    dividendQuestionSymbol("?dividend=000333%0A另一个问题"),
-  ).toBeUndefined();
 });

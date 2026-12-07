@@ -36,8 +36,6 @@ vi.mock("../../api/settings", () => ({
     ],
     error: null,
   }),
-  getAnalysisSettings: vi.fn().mockResolvedValue(null),
-  saveAnalysisSettings: vi.fn(),
   saveModelConfig: vi
     .fn()
     .mockImplementation(async (input) => ({ ...input, hasApiKey: true })),

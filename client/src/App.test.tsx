@@ -11,8 +11,6 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import App from "./App";
 import * as portfolioApi from "./api/portfolio";
 import * as settingsApi from "./api/settings";
-import * as methodologyApi from "./api/methodology";
-import * as researchApi from "./api/evidence";
 import * as watchApi from "./api/watch";
 import * as dailyReviewApi from "./api/dailyReview";
 import * as activityApi from "./api/activity";
@@ -75,20 +73,6 @@ vi.mock("./api/watch", () => ({
 vi.mock("./api/settings", async (original) => ({
   ...(await original<typeof import("./api/settings")>()),
   getModelConfig: vi.fn(),
-  getAnalysisSettings: vi.fn().mockResolvedValue({
-    workflow: "council",
-    webSearch: false,
-    contextSelection: {
-      includeProfile: true,
-      includeHoldings: true,
-      includeEvidence: true,
-      includeMemory: true,
-    },
-  }),
-}));
-vi.mock("./api/analysis", async (original) => ({
-  ...(await original<typeof import("./api/analysis")>()),
-  getAnalysisHistory: vi.fn().mockResolvedValue([]),
 }));
 vi.mock("./api/dailyReview", async (original) => ({
   ...(await original<typeof import("./api/dailyReview")>()),
@@ -223,6 +207,9 @@ it.each([
   "ledger",
   "calendar",
   "reference",
+  "advisor",
+  "evidence",
+  "methodology",
 ])("falls back to buy watch for the retired %s bookmark", async (bookmark) => {
   window.location.hash = bookmark;
   vi.mocked(portfolioApi.getSnapshot).mockResolvedValue(
@@ -287,8 +274,7 @@ it("offers retry when required local data fails to load", async () => {
   ).toBeTruthy();
 });
 
-it("opens on buy watch and preserves a question draft when returning from supporting pages", async () => {
-  const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+it("opens on buy watch by default", async () => {
   window.location.hash = "";
   vi.spyOn(window, "scrollTo").mockImplementation(() => {});
   vi.mocked(portfolioApi.getSnapshot).mockResolvedValue(
@@ -302,27 +288,6 @@ it("opens on buy watch and preserves a question draft when returning from suppor
   });
   render(<App />);
   expect(await screen.findByRole("heading", { name: "买点观察" })).toBeTruthy();
-  fireEvent.click(
-    within(screen.getByRole("complementary", { name: "主导航" })).getByRole(
-      "button",
-      { name: "问答" },
-    ),
-  );
-  expect(await screen.findByRole("heading", { name: "问答" })).toBeTruthy();
-  fireEvent.change(screen.getByRole("textbox"), {
-    target: { value: "暂存的问题" },
-  });
-  fireEvent.click(screen.getByRole("button", { name: "设置" }));
-  await screen.findByRole("heading", { name: "设置" });
-  expect(screen.queryByRole("textbox", { name: "输入问题" })).toBeNull();
-  fireEvent.click(
-    within(screen.getByRole("complementary", { name: "主导航" })).getByRole(
-      "button",
-      { name: "问答" },
-    ),
-  );
-  expect(screen.getByDisplayValue("暂存的问题")).toBeTruthy();
-  expect(confirm).not.toHaveBeenCalled();
 });
 
 it("shows streamlined primary navigation and hides steady-state sync button", async () => {
@@ -336,12 +301,15 @@ it("shows streamlined primary navigation and hides steady-state sync button", as
     hasApiKey: true,
   });
   render(<App />);
-  await screen.findAllByRole("button", { name: "问答" });
-  expect(screen.getByRole("button", { name: "我的情况" })).toBeTruthy();
-  expect(screen.getByRole("button", { name: "研究资料" })).toBeTruthy();
+  await screen.findByRole("button", { name: "我的情况" });
+  expect(screen.getByRole("button", { name: "每日复盘" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "买点观察" })).toBeTruthy();
   expect(screen.getByRole("button", { name: "隐藏金额" })).toBeTruthy();
   expect(screen.queryByRole("button", { name: /等待同步|已同步/ })).toBeNull();
   for (const name of [
+    "问答",
+    "研究资料",
+    "投资方法论",
     "参考信息",
     "分红日历",
     "决策确认",
@@ -354,7 +322,7 @@ it("shows streamlined primary navigation and hides steady-state sync button", as
 
 it("responds to hash navigation without leaving the old page on screen", async () => {
   vi.mocked(portfolioApi.getSnapshot).mockResolvedValue(
-    {} as Awaited<ReturnType<typeof portfolioApi.getSnapshot>>,
+    emptySnapshot as Awaited<ReturnType<typeof portfolioApi.getSnapshot>>,
   );
   vi.mocked(settingsApi.getModelConfig).mockResolvedValue({
     provider: "openai-responses",
@@ -364,36 +332,10 @@ it("responds to hash navigation without leaving the old page on screen", async (
   });
   render(<App />);
   await screen.findByRole("heading", { name: "设置" });
-  window.location.hash = "advisor";
+  window.location.hash = "dailyReview";
   fireEvent(window, new HashChangeEvent("hashchange"));
-  await screen.findByRole("textbox", { name: "输入问题" });
+  await screen.findByRole("heading", { name: "每日复盘" });
   expect(screen.queryByRole("heading", { name: "设置" })).toBeNull();
-});
-
-it("opens the public dividend link as an editable research question", async () => {
-  window.history.replaceState(null, "", "?dividend=600900");
-  vi.mocked(portfolioApi.getSnapshot).mockResolvedValue(
-    emptySnapshot as Awaited<ReturnType<typeof portfolioApi.getSnapshot>>,
-  );
-  vi.mocked(settingsApi.getModelConfig).mockResolvedValue({
-    provider: "openai-responses",
-    baseUrl: "https://api.openai.com/v1",
-    model: "test",
-    hasApiKey: false,
-  });
-  try {
-    render(<App />);
-    const question = (await screen.findByRole("textbox", {
-      name: "输入问题",
-    })) as HTMLTextAreaElement;
-    await waitFor(() => expect(question.value).toContain("A 股 600900"));
-    expect(window.location.search).toBe("");
-    expect(window.location.hash).toBe("#advisor");
-    fireEvent.change(question, { target: { value: "查最新的分红公告" } });
-    expect(question.value).toBe("查最新的分红公告");
-  } finally {
-    window.history.replaceState(null, "", "/");
-  }
 });
 
 it("closes the more-navigation sheet with Escape and restores focus without changing the page", async () => {
@@ -456,9 +398,8 @@ it("uses one mobile asset entry for both holdings and savings", async () => {
   expect(window.location.hash).toBe("#facts");
 });
 
-it("opens standalone evidence and daily review pages and records activity", async () => {
-  window.location.hash = "evidence";
-  vi.spyOn(researchApi, "getResearchEvidence").mockResolvedValue([]);
+it("opens facts and daily review pages and records activity", async () => {
+  window.location.hash = "facts";
   vi.spyOn(dailyReviewApi, "getDailyReviewFeed").mockResolvedValue({
     settings: {
       enabled: true,
@@ -484,11 +425,10 @@ it("opens standalone evidence and daily review pages and records activity", asyn
     hasApiKey: false,
   });
   render(<App />);
-  await screen.findByRole("heading", { name: "研究资料" });
-  expect(await screen.findByRole("button", { name: "新增资料" })).toBeTruthy();
+  await screen.findByRole("heading", { name: "我的情况" });
   await waitFor(() =>
     expect(activityApi.recordActivity).toHaveBeenLastCalledWith(
-      "evidence",
+      "facts",
       expect.anything(),
     ),
   );
@@ -506,13 +446,12 @@ it("opens standalone evidence and daily review pages and records activity", asyn
 
 it.each([
   ["dailyReview", "每日复盘"],
-  ["evidence", "研究资料"],
+  ["watch", "买点观察"],
 ])(
   "opens %s directly from primary navigation with its own active state",
   async (view, label) => {
     window.location.hash = "facts";
     vi.spyOn(window, "scrollTo").mockImplementation(() => {});
-    vi.spyOn(researchApi, "getResearchEvidence").mockResolvedValue([]);
     const push = vi.spyOn(window.history, "pushState");
     vi.mocked(portfolioApi.getSnapshot).mockResolvedValue(
       emptySnapshot as Awaited<ReturnType<typeof portfolioApi.getSnapshot>>,
@@ -545,119 +484,8 @@ it.each([
   },
 );
 
-it("composes single-item source questions through the shell and consumes them before a data reload", async () => {
-  vi.spyOn(window, "scrollTo").mockImplementation(() => {});
-  const evidence = vi
-    .spyOn(researchApi, "getResearchEvidence")
-    .mockResolvedValue([
-      {
-        id: "source",
-        assetName: "",
-        title: "黄金储备变化",
-        publisher: "用户",
-        sourceUrl: "",
-        sourceTier: "用户资料（待核实）",
-        evidenceType: "user_source_text",
-        stance: "背景",
-        asOfDate: "",
-        claim: "原文",
-        notes: "",
-        active: true,
-        capturedAt: "2026-10-18T00:00:00Z",
-      },
-    ]);
-  vi.mocked(portfolioApi.getSnapshot).mockResolvedValue(
-    emptySnapshot as Awaited<ReturnType<typeof portfolioApi.getSnapshot>>,
-  );
-  vi.mocked(settingsApi.getModelConfig).mockResolvedValue({
-    provider: "openai-responses",
-    baseUrl: "https://api.openai.com/v1",
-    model: "fixture",
-    hasApiKey: false,
-  });
-  window.location.hash = "evidence";
-  try {
-    render(<App />);
-    fireEvent.click(
-      await screen.findByRole("button", { name: "黄金储备变化" }),
-    );
-    fireEvent.click(
-      await screen.findByRole("button", { name: "基于此资料提问" }),
-    );
-    const question = await screen.findByRole("textbox", { name: "输入问题" });
-    await waitFor(() =>
-      expect((question as HTMLTextAreaElement).value).toContain("黄金储备变化"),
-    );
-    fireEvent.change(question, { target: { value: "继续编辑后的草稿" } });
-    fireEvent.click(screen.getByRole("button", { name: "研究资料" }));
-    fireEvent.click(
-      within(screen.getByRole("complementary", { name: "主导航" })).getByRole(
-        "button",
-        { name: "问答" },
-      ),
-    );
-    expect(
-      (screen.getByRole("textbox", { name: "输入问题" }) as HTMLTextAreaElement)
-        .value,
-    ).toBe("继续编辑后的草稿");
-    fireEvent.click(screen.getByRole("button", { name: "设置" }));
-    fireEvent.click(await screen.findByRole("tab", { name: "账号与数据" }));
-    fireEvent.click(
-      await screen.findByRole("button", { name: "测试恢复数据" }),
-    );
-    await waitFor(() =>
-      expect(portfolioApi.getSnapshot).toHaveBeenCalledTimes(2),
-    );
-    fireEvent.click(
-      within(screen.getByRole("complementary", { name: "主导航" })).getByRole(
-        "button",
-        { name: "问答" },
-      ),
-    );
-    await waitFor(() =>
-      expect(
-        (
-          screen.getByRole("textbox", {
-            name: "输入问题",
-          }) as HTMLTextAreaElement
-        ).value,
-      ).toBe(""),
-    );
-  } finally {
-    evidence.mockRestore();
-  }
-});
-
-it("opens the investment methodology editor directly from the sidebar without a model", async () => {
-  vi.spyOn(window, "scrollTo").mockImplementation(() => {});
-  vi.mocked(portfolioApi.getSnapshot).mockResolvedValue(
-    emptySnapshot as Awaited<ReturnType<typeof portfolioApi.getSnapshot>>,
-  );
-  vi.mocked(settingsApi.getModelConfig).mockRejectedValue(
-    new Error("no model"),
-  );
-  const load = vi
-    .spyOn(methodologyApi, "getInvestmentMethodology")
-    .mockResolvedValue({
-      prompt: "我的方法论",
-      defaultPrompt: "范本",
-      maxLength: 4000,
-    });
-  render(<App />);
-  fireEvent.click(await screen.findByRole("button", { name: "投资方法论" }));
-  expect(
-    await screen.findByRole("heading", { name: "投资方法论" }),
-  ).toBeTruthy();
-  expect(
-    ((await screen.findByLabelText("投资方法论正文")) as HTMLTextAreaElement)
-      .value,
-  ).toBe("我的方法论");
-  expect(window.location.hash).toBe("#methodology");
-  load.mockRestore();
-});
-
-async function editMethodologyDraft() {
-  window.history.replaceState(null, "", "#methodology");
+async function editProfileDraft() {
+  window.history.replaceState(null, "", "#facts");
   vi.spyOn(window, "scrollTo").mockImplementation(() => {});
   vi.mocked(portfolioApi.getSnapshot).mockResolvedValue(
     emptySnapshot as Awaited<ReturnType<typeof portfolioApi.getSnapshot>>,
@@ -668,25 +496,22 @@ async function editMethodologyDraft() {
     model: "test-model",
     hasApiKey: true,
   });
-  vi.spyOn(methodologyApi, "getInvestmentMethodology").mockResolvedValue({
-    prompt: "已保存的方法论",
-    defaultPrompt: "范本",
-    maxLength: 4000,
-  });
   render(<App />);
-  const input = await screen.findByLabelText("投资方法论正文");
-  fireEvent.change(input, { target: { value: "尚未保存的方法论草稿" } });
+  fireEvent.click(await screen.findByRole("tab", { name: "存款与收支" }));
+  fireEvent.click(screen.getByText("收入、支出与风险档案"));
+  const input = screen.getByRole("spinbutton", { name: /月收入/ });
+  fireEvent.change(input, { target: { value: "12345" } });
   return input;
 }
 
-it("keeps a methodology draft when sidebar navigation is declined, then discards it only after confirmation", async () => {
+it("keeps a profile draft when sidebar navigation is declined, then discards it only after confirmation", async () => {
   const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
-  const input = await editMethodologyDraft();
+  const input = await editProfileDraft();
   fireEvent.click(screen.getByRole("button", { name: "买点观察" }));
   expect(confirm).toHaveBeenCalledTimes(1);
-  expect(screen.getByLabelText("投资方法论正文")).toBe(input);
-  expect((input as HTMLTextAreaElement).value).toBe("尚未保存的方法论草稿");
-  expect(window.location.hash).toBe("#methodology");
+  expect(screen.getByRole("spinbutton", { name: /月收入/ })).toBe(input);
+  expect((input as HTMLInputElement).value).toBe("12345");
+  expect(window.location.hash).toBe("#facts");
   confirm.mockReturnValue(true);
   fireEvent.click(screen.getByRole("button", { name: "买点观察" }));
   await screen.findByRole("heading", { name: "买点观察" });
@@ -698,26 +523,26 @@ it.each([false, true])(
   "handles paired history events once when discarding a draft is %s",
   async (accepted) => {
     const confirm = vi.spyOn(window, "confirm").mockReturnValue(accepted);
-    await editMethodologyDraft();
+    await editProfileDraft();
     window.history.replaceState(null, "", "#settings");
     fireEvent(window, new PopStateEvent("popstate"));
     fireEvent(window, new HashChangeEvent("hashchange"));
     expect(confirm).toHaveBeenCalledTimes(1);
-    expect(window.location.hash).toBe(accepted ? "#settings" : "#methodology");
+    expect(window.location.hash).toBe(accepted ? "#settings" : "#facts");
     if (accepted) await screen.findByRole("heading", { name: "设置" });
-    else expect(screen.getByDisplayValue("尚未保存的方法论草稿")).toBeTruthy();
+    else expect(screen.getByDisplayValue("12345")).toBeTruthy();
   },
 );
 
 it("keeps the draft guard when selecting the current page again", async () => {
   const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
-  await editMethodologyDraft();
-  fireEvent.click(screen.getByRole("button", { name: "投资方法论" }));
+  await editProfileDraft();
+  fireEvent.click(screen.getByRole("button", { name: "我的情况" }));
   expect(confirm).not.toHaveBeenCalled();
-  expect(screen.getByDisplayValue("尚未保存的方法论草稿")).toBeTruthy();
+  expect(screen.getByDisplayValue("12345")).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "买点观察" }));
   expect(confirm).toHaveBeenCalledTimes(1);
-  expect(screen.getByDisplayValue("尚未保存的方法论草稿")).toBeTruthy();
+  expect(screen.getByDisplayValue("12345")).toBeTruthy();
 });
 
 it("preserves the income draft guard when selecting the current mobile asset entry", async () => {
@@ -743,7 +568,7 @@ it("preserves the income draft guard when selecting the current mobile asset ent
     (screen.getByRole("spinbutton", { name: /月收入/ }) as HTMLInputElement)
       .value,
   ).toBe("12345");
-  fireEvent.click(screen.getByRole("button", { name: "投资方法论" }));
+  fireEvent.click(screen.getByRole("button", { name: "每日复盘" }));
   expect(confirm).toHaveBeenCalledTimes(1);
   expect(screen.getByRole("heading", { name: "我的情况" })).toBeTruthy();
 });
@@ -763,8 +588,8 @@ async function openTradeDraft() {
   return input;
 }
 
-function navigateToAdvisor() {
-  window.history.replaceState(null, "", "#advisor");
+function navigateToDailyReview() {
+  window.history.replaceState(null, "", "#dailyReview");
   fireEvent(window, new PopStateEvent("popstate"));
 }
 
@@ -788,10 +613,10 @@ it.each(["button", "form", "escape", "backdrop"])(
     fireEvent.click(
       within(screen.getByRole("complementary", { name: "主导航" })).getByRole(
         "button",
-        { name: "问答" },
+        { name: "每日复盘" },
       ),
     );
-    expect(window.location.hash).toBe("#advisor");
+    expect(window.location.hash).toBe("#dailyReview");
     expect(confirm).toHaveBeenCalledTimes(1);
   },
 );
@@ -802,7 +627,7 @@ it("protects cancelled trade drafts and fresh input after reopening a discarded 
   fireEvent.click(screen.getByRole("button", { name: "关闭详情" }));
   expect(confirm).toHaveBeenCalledTimes(1);
   expect((input as HTMLInputElement).value).toBe("未保存的证券");
-  navigateToAdvisor();
+  navigateToDailyReview();
   expect(confirm).toHaveBeenCalledTimes(2);
   expect(window.location.hash).toBe("#facts");
   expect(screen.getByDisplayValue("未保存的证券")).toBe(input);
@@ -814,7 +639,7 @@ it("protects cancelled trade drafts and fresh input after reopening a discarded 
   expect((fresh as HTMLInputElement).value).toBe("");
   fireEvent.change(fresh, { target: { value: "重新录入的证券" } });
   confirm.mockClear().mockReturnValue(false);
-  navigateToAdvisor();
+  navigateToDailyReview();
   expect(confirm).toHaveBeenCalledTimes(1);
   expect(window.location.hash).toBe("#facts");
   expect(screen.getByDisplayValue("重新录入的证券")).toBe(fresh);
@@ -836,7 +661,7 @@ it("keeps a separate income draft protected after discarding a trade draft", asy
   });
   fireEvent.click(screen.getByRole("button", { name: "关闭详情" }));
   confirm.mockClear().mockReturnValue(false);
-  navigateToAdvisor();
+  navigateToDailyReview();
   expect(confirm).toHaveBeenCalledTimes(1);
   expect(window.location.hash).toBe("#facts");
   fireEvent.click(screen.getByRole("tab", { name: "存款与收支" }));
@@ -885,9 +710,9 @@ it("does not treat buy-watch search and sort changes as unsaved input", async ()
   fireEvent.change(screen.getByRole("combobox", { name: "观察排序" }), {
     target: { value: "name" },
   });
-  fireEvent.click(screen.getByRole("button", { name: "投资方法论" }));
+  fireEvent.click(screen.getByRole("button", { name: "每日复盘" }));
   expect(confirm).not.toHaveBeenCalled();
-  await screen.findByRole("heading", { name: "投资方法论" });
+  await screen.findByRole("heading", { name: "每日复盘" });
 });
 
 it("clears the unsaved draft guard after saving financial profile", async () => {
@@ -911,9 +736,9 @@ it("clears the unsaved draft guard after saving financial profile", async () => 
   });
   fireEvent.click(screen.getByRole("button", { name: "保存收支" }));
   await waitFor(() => expect(portfolioApi.saveProfile).toHaveBeenCalled());
-  fireEvent.click(screen.getByRole("button", { name: "投资方法论" }));
+  fireEvent.click(screen.getByRole("button", { name: "每日复盘" }));
   expect(confirm).not.toHaveBeenCalled();
-  await screen.findByRole("heading", { name: "投资方法论" });
+  await screen.findByRole("heading", { name: "每日复盘" });
 });
 
 it("keeps core views mounted across switches without refetching portfolio, watch, or daily review data", async () => {

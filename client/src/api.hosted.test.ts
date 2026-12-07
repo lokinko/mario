@@ -12,13 +12,12 @@ import {
   refreshSecurityPrices,
 } from "./api/portfolio";
 import { checkServerVersion, prepareDataReplacement } from "./api/account";
-import { previewAnalysis } from "./api/analysis";
+import { testModelConnection } from "./api/settings";
 import { serviceUrl } from "./lib/service";
 import { httpRequest } from "./lib/httpClient";
 import { setWebToken, webToken } from "./lib/webSession";
 
 import type { FinancialProfile } from "./types/user";
-import type { AnalysisRequest } from "./types/ai";
 
 it("resolves a lost financial response without resubmitting the mutation", async () => {
   const current = { holdings: [], cashBalances: [{ amount: "900.01" }] };
@@ -280,10 +279,17 @@ it("discards old-account amount edits waiting in the queue and allows new-accoun
     "Bearer new-session",
   );
 });
-it("does not acknowledge a newer revision from a read-only AI preview", async () => {
+it("does not acknowledge a newer revision from a read-only model connection test", async () => {
   currentSession().acceptRevision("10");
-  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(response({}, "12")));
-  await previewAnalysis({} as AnalysisRequest);
+  vi.stubGlobal(
+    "fetch",
+    vi
+      .fn()
+      .mockResolvedValue(
+        response({ ok: true, model: "test", latencyMs: 12 }, "12"),
+      ),
+  );
+  await testModelConnection();
   expect(currentSession().revision).toBe("10");
 });
 it("does not acknowledge a snapshot whose response body failed to decode", async () => {

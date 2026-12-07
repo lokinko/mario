@@ -1,6 +1,5 @@
 import { httpRequest } from "../lib/httpClient";
 import type {
-  AnalysisSettings,
   ModelConfig,
   ModelConnectionTest,
   ModelProviderKind,
@@ -98,18 +97,5 @@ export function startCodexBridgeOAuth(newAccount = false) {
   return httpRequest<{ url: string }>("/codex-bridge/oauth", {
     method: "POST",
     body: JSON.stringify({ newAccount }),
-  });
-}
-
-export async function getAnalysisSettings(): Promise<AnalysisSettings> {
-  return httpRequest<AnalysisSettings>("/analysis-settings");
-}
-
-export async function saveAnalysisSettings(
-  settings: AnalysisSettings,
-): Promise<AnalysisSettings> {
-  return httpRequest<AnalysisSettings>("/analysis-settings", {
-    method: "PUT",
-    body: JSON.stringify(settings),
   });
 }

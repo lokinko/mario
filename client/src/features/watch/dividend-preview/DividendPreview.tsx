@@ -5,7 +5,7 @@ import { EmptyState } from "../../../components/EmptyState";
 import { PageHeader } from "../../../components/PageHeader";
 import { dividendCard } from "./card";
 import { DividendShare } from "./DividendShare";
-import { dividendPreviewHref, dividendQuestionHref } from "./route";
+import { dividendPreviewHref } from "./route";
 import snapshot from "./snapshot.json";
 import "./dividend-preview.css";
 
@@ -204,15 +204,6 @@ export function DividendPreview() {
                 ))}
               </div>
               <div className="dividend-ticket-actions">
-                {card.sections.length > 1 && (
-                  <a
-                    className="dividend-brief-link"
-                    href={dividendQuestionHref(card.symbol)}
-                  >
-                    到工作台继续问 AI{" "}
-                    <ArrowUpRight size={15} aria-hidden="true" />
-                  </a>
-                )}
                 <Button
                   icon={<Share2 size={16} aria-hidden="true" />}
                   onClick={() => setSharing(true)}
