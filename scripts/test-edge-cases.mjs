@@ -194,23 +194,10 @@ suite.add("cross-tenant-idor-matrix", async () => {
   const stockId = afterTrade.holdingTrades[0].holdingId;
   const tradeId = afterTrade.holdingTrades[0].id;
 
-  const evidence = (
-    await owner.expectOk("/research-evidence", {
-      method: "POST",
-      body: {
-        content: "绝密研究笔记-IDOR",
-        assetName: "测试标的",
-        category: "研报",
-        attachments: [
-          {
-            name: "secret.txt",
-            dataBase64: Buffer.from("OWNER_SECRET_BYTES_42", "utf8").toString("base64"),
-          },
-        ],
-      },
-    })
-  ).json;
-  const attachmentId = evidence.attachments[0].id;
+  await owner.expectOk("/watch", {
+    method: "PUT",
+    body: { symbol: "600036.SS", name: "跨租户观察标的", thesis: "OWNER_SECRET_THESIS_42" },
+  });
 
   await owner.expectOk("/daily-assets/ensure", {
     method: "POST",
@@ -271,15 +258,15 @@ suite.add("cross-tenant-idor-matrix", async () => {
     "cross-tenant idempotent trade delete must never affect owner's trade",
   );
   await attacker.assertRejectedWithoutMutation(
-    `/research-evidence/${evidence.id}/attachments/${attachmentId}`,
+    "/watch/600036.SS/observation",
     { method: "GET" },
     [404],
-    { targetAccount: owner, extraForbidden: ["OWNER_SECRET_BYTES_42"] },
+    { targetAccount: owner, extraForbidden: ["OWNER_SECRET_THESIS_42"] },
   );
   await attacker.assertRejectedWithoutMutation(
-    `/research-evidence/${evidence.id}/status`,
-    { method: "PUT", body: { active: false } },
-    [400, 404],
+    "/watch/600036.SS/pin",
+    { method: "PUT", body: { pinned: true } },
+    [404],
     { targetAccount: owner },
   );
   await attacker.assertRejectedWithoutMutation(
@@ -325,8 +312,6 @@ suite.add("optimistic-locking-idempotency-and-races", async () => {
     "/snapshot",
     "/sync/version",
     "/fx-settings",
-    "/research-evidence",
-    "/analyses",
     "/watch",
     "/watch/catalog",
     "/watch/dividend-calendar",
@@ -669,70 +654,34 @@ suite.add("financial-ledger-adversarial-invariants", async () => {
 });
 
 // ---------------------------------------------------------------------------
-// Suite 5: Evidence attachment truncation, leak guard (fixes former false-green check!),
-// validation bounds, and watch/calendar input fuzzing
+// Suite 5: Retired routes guard and watch/calendar input fuzzing
 // ---------------------------------------------------------------------------
-suite.add("evidence-attachments-leak-and-validation-fuzzing", async () => {
+suite.add("retired-routes-and-watch-calendar-fuzzing", async () => {
   const user = await ApiAccount.register(server.base, {
-    tag: "evidence",
+    tag: "watch-fuzz",
     secrets: forbiddenGlobals,
   });
 
-  const sentinel = "SENTINEL_EXTRACT_SECRET_98765";
-  const attachmentText = `${sentinel}：用于真实检验列表裁剪与附件完整字节下载。`.repeat(30);
-  const created = (
-    await user.expectOk("/research-evidence", {
-      method: "POST",
-      body: {
-        content: "公开摘要标题",
-        assetName: "招商银行 600036.SS",
-        category: "年报",
-        attachments: [
-          {
-            name: "report.txt",
-            dataBase64: Buffer.from(attachmentText, "utf8").toString("base64"),
-          },
-        ],
-      },
-    })
-  ).json;
-  const attachmentId = created.attachments[0].id;
-
-  const listed = (await user.expectOk("/research-evidence")).json;
-  const item = listed.find((e) => e.id === created.id);
-  suite.check(Boolean(item), "created evidence must appear in list");
-  assert.equal(item.attachments[0].extractedText ?? "", "");
-  assert.equal(item.attachments[0].dataBase64, undefined);
-  suite.check(
-    !JSON.stringify(item).includes(sentinel),
-    "evidence summary list must NEVER leak extracted attachment text sentinel",
-  );
-
-  const downloaded = (
-    await user.expectOk(`/research-evidence/${created.id}/attachments/${attachmentId}`)
-  ).json;
-  assert.equal(
-    Buffer.from(downloaded.dataBase64, "base64").toString("utf8"),
-    attachmentText,
-  );
-  suite.count(3);
-
-  // Invalid evidence payloads must fail with 400 and leave revision untouched.
-  for (const invalidEvidence of [
-    { content: "   \n\t  " },
-    { content: "字".repeat(20_001) },
-    { content: "bad b64", attachments: [{ name: "bad.txt", dataBase64: "%%%invalid%%%" }] },
+  // Retired legacy review and removed advisor/evidence/methodology/memory routes must all return 404.
+  for (const [path, method] of [
+    ["/investment-rules", "GET"],
+    ["/research-evidence", "GET"],
+    ["/investment-methodology", "GET"],
+    ["/analysis-settings", "GET"],
+    ["/analyses", "GET"],
+    ["/memory", "GET"],
+    ["/analysis", "POST"],
+    ["/analysis/preview", "POST"],
+    ["/analysis/stream", "POST"],
+    ["/memory/dream", "POST"],
   ]) {
     await user.assertRejectedWithoutMutation(
-      "/research-evidence",
-      { method: "POST", body: invalidEvidence },
-      [400],
+      path,
+      { method, ...(method === "POST" ? { body: {} } : {}) },
+      [404],
     );
     suite.count();
   }
-
-  // Retired legacy review routes, SQL-injection-like watch symbols, and invalid calendar dates.
-  await user.assertRejectedWithoutMutation("/investment-rules", { method: "GET" }, [404]);
   for (const badSymbol of ["", "INVALID!", "600036.SS'; DROP TABLE watch_entries;--"]) {
     await user.assertRejectedWithoutMutation(
       "/watch",
@@ -745,106 +694,12 @@ suite.add("evidence-attachments-leak-and-validation-fuzzing", async () => {
   await user.assertRejectedWithoutMutation("/watch/dividend-calendar?from=2026-02-30", { method: "GET" }, [400]);
   const leap = (await user.expectOk("/watch/dividend-calendar?scope=all&from=2024-02-29")).json;
   assert.equal(leap.start, "2024-02-29");
-  suite.count(4);
-});
-
-// ---------------------------------------------------------------------------
-// Suite 6: AI upstream fault injection, privacy/secret guard, history non-pollution
-// ---------------------------------------------------------------------------
-suite.add("ai-fault-injection-and-history-non-pollution", async () => {
-  const user = await ApiAccount.register(server.base, {
-    tag: "ai-fault",
-    secrets: forbiddenGlobals,
-  });
-  const modelKey = "sk-adversarial-secret-key-never-leak";
-  user.secrets.push(modelKey);
-
-  await user.expectOk("/model-config", {
-    method: "PUT",
-    body: {
-      provider: "openai-chat",
-      baseUrl: faultModel.baseUrl,
-      model: "fault-test-model",
-      apiKey: modelKey,
-    },
-  });
-
-  const baseReq = {
-    question: "请做一次组合风险排查",
-    workflow: "council",
-    webSearch: false,
-    contextSelection: { includeProfile: false, includeHoldings: false, includeEvidence: false },
-  };
-  const preview = (
-    await user.expectOk("/analysis/preview", { method: "POST", body: baseReq })
-  ).json;
-
-  // 6a. Stale previewRevision MUST be rejected BEFORE any upstream model call is made.
-  faultModel.reset();
-  await user.assertRejectedWithoutMutation(
-    "/analysis",
-    { method: "POST", body: { ...baseReq, previewRevision: "stale-preview-rev" } },
-    [400],
-  );
-  assert.equal(faultModel.requests.length, 0, "stale preview must not invoke upstream model");
-  suite.count(2);
-
-  // 6b. Inject upstream 500, 429, malformed JSON, and abrupt socket reset.
-  const faults = [
-    { name: "upstream-500", responder: () => faultModel.httpError(500, "internal explosion") },
-    { name: "upstream-429", responder: () => faultModel.httpError(429, "rate limit hit") },
-    { name: "malformed-json", responder: () => faultModel.malformedJson("{not-json-at-all") },
-    { name: "socket-abort", responder: () => faultModel.abortSocket() },
-  ];
-  for (const fault of faults) {
-    faultModel.reset();
-    faultModel.setDefault(fault.responder);
-    const res = await user.assertRejectedWithoutMutation(
-      "/analysis",
-      { method: "POST", body: { ...baseReq, previewRevision: preview.contextRevision } },
-      [429, 502, 504],
-      { extraForbidden: [modelKey] },
-    );
-    suite.check(
-      faultModel.requests.length >= 1,
-      `${fault.name} should have reached mock upstream`,
-    );
-    assert.equal(
-      (await user.expectOk("/analyses")).json.length,
-      0,
-      `${fault.name} must never save partial/failed analysis to history (${res.status})`,
-    );
-    suite.count();
-  }
-
-  // 6c. Stream endpoint (/analysis/stream) under upstream 500 must emit explicit SSE error event and keep history empty.
-  faultModel.reset();
-  faultModel.setDefault(() => faultModel.httpError(500, "stream boom"));
-  const streamRes = await user.rawRequest("/analysis/stream", {
-    method: "POST",
-    useRevision: true,
-    body: { ...baseReq, previewRevision: preview.contextRevision },
-  });
-  assert.equal(streamRes.status, 200);
-  assertNoForbiddenLeaks(streamRes.text, [...forbiddenGlobals, modelKey]);
-  const events = streamRes.text
-    .split("\n")
-    .filter((line) => line.startsWith("data: "))
-    .map((line) => JSON.parse(line.slice(6)));
-  suite.check(
-    events.some((e) => e.type === "error"),
-    `SSE stream must emit an error event on upstream failure, got: ${JSON.stringify(events)}`,
-  );
-  suite.check(
-    !events.some((e) => e.type === "complete"),
-    "SSE stream must never emit complete event on upstream failure",
-  );
-  assert.equal((await user.expectOk("/analyses")).json.length, 0);
   suite.count(3);
 });
 
 // ---------------------------------------------------------------------------
-// Suite 7: Daily automated review degradation, JSON repair, read preservation, validation
+// Suite 6: Daily automated review fault injection, degradation, JSON repair,
+// read preservation, secret guard, and validation
 // ---------------------------------------------------------------------------
 suite.add("daily-review-degradation-repair-and-validation", async () => {
   const user = await ApiAccount.register(server.base, {
@@ -937,20 +792,27 @@ suite.add("daily-review-degradation-repair-and-validation", async () => {
     body: { enabled: true, scheduleTime: "07:30", scope: "holdingsAndWatch", webSearch: false },
   });
 
-  faultModel.reset();
-  faultModel.setDefault(() => faultModel.httpError(500, "model crashed during review"));
-  const faultRun = (
-    await user.expectOk("/daily-review/run", {
-      method: "POST",
-      body: { reviewDay: yesterday },
-    })
-  ).json;
-  assert.equal(faultRun.run.status, "degraded");
-  assert.equal(faultRun.run.aiStatus, "failed");
-  assertNoForbiddenLeaks(JSON.stringify(faultRun), [...forbiddenGlobals, reviewModelKey]);
-  const preservedItem = faultRun.feed.items.find((i) => i.id === detItemId);
-  suite.check(Boolean(preservedItem?.readAt), "same-day re-run must preserve prior readAt on unchanged item IDs");
-  suite.count(4);
+  for (const fault of [
+    { name: "upstream-500", responder: () => faultModel.httpError(500, "model crashed during review") },
+    { name: "upstream-429", responder: () => faultModel.httpError(429, "rate limit hit") },
+    { name: "malformed-json", responder: () => faultModel.malformedJson("{not-json-at-all") },
+    { name: "socket-abort", responder: () => faultModel.abortSocket() },
+  ]) {
+    faultModel.reset();
+    faultModel.setDefault(fault.responder);
+    const faultRun = (
+      await user.expectOk("/daily-review/run", {
+        method: "POST",
+        body: { reviewDay: yesterday },
+      })
+    ).json;
+    assert.equal(faultRun.run.status, "degraded", `${fault.name} must degrade gracefully`);
+    assert.equal(faultRun.run.aiStatus, "failed", `${fault.name} must report failed AI status`);
+    assertNoForbiddenLeaks(JSON.stringify(faultRun), [...forbiddenGlobals, reviewModelKey]);
+    const preservedItem = faultRun.feed.items.find((i) => i.id === detItemId);
+    suite.check(Boolean(preservedItem?.readAt), `${fault.name}: same-day re-run must preserve prior readAt on unchanged item IDs`);
+    suite.count(2);
+  }
 
   // 7c. First response returns invalid JSON; repair call returns valid JSON (including a disallowed
   // kind="officialAnnouncement" attempt which backend must sanitize away from official filings).
@@ -967,7 +829,6 @@ suite.add("daily-review-degradation-repair-and-validation", async () => {
             summary: "验证后端强制把 AI 卡片隔离在非官方分类下",
             body: "详细复盘分析正文。",
             tags: ["复盘"],
-            askPrompt: "深入分析昨日组合变化",
           },
         ],
       }),
@@ -984,6 +845,7 @@ suite.add("daily-review-degradation-repair-and-validation", async () => {
   assert.equal(faultModel.requests.length, 2, "must execute 1 repair call after initial invalid JSON");
   const aiItem = repairedRun.feed.items.find((i) => i.origin === "aiReview");
   suite.check(Boolean(aiItem), "repaired run must persist AI generated feed item");
+  assert.equal(aiItem.askPrompt, undefined, "retired askPrompt field must not be emitted");
   assert.notEqual(
     aiItem.kind,
     "officialAnnouncement",
@@ -1068,7 +930,7 @@ suite.add("backup-corruption-rollback-and-static-caching", async () => {
     secrets: forbiddenGlobals,
   });
   const retiredBackup = structuredClone(validBackup);
-  retiredBackup.schemaVersion = 31;
+  retiredBackup.schemaVersion = 34;
   await freshReader.assertRejectedWithoutMutation(
     "/data/import",
     { method: "POST", body: retiredBackup },

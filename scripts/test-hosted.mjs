@@ -27,12 +27,13 @@ let receivedJob, releaseAgent, receivedResolve;
 const received=new Promise(resolve=>receivedResolve=resolve);
 const mockAgent=httpServer(async(req,res)=>{
   if(req.headers.authorization!==`Bearer ${agentToken}`){res.writeHead(401);res.end();return;}
+  if(req.url!=='/daily-review'){res.writeHead(404);res.end();return;}
   let body='';for await(const chunk of req)body+=chunk;
   receivedJob=JSON.parse(body);receivedResolve();
   await new Promise(resolve=>releaseAgent=resolve);
   const job=receivedJob;
   res.setHeader('Content-Type','application/json');
-  res.end(JSON.stringify({id:randomUUID(),answer:'test frozen analysis',stages:[],createdAt:new Date().toISOString(),disclaimer:'test',transparency:{provider:job.config.provider,model:job.config.model,contextGroups:[],payloadBytes:job.context.payload_bytes,contextRevision:job.context.revision,externalDataUsed:false,apiKeySent:true}}));
+  res.end(JSON.stringify({posts:[{kind:'aiInsight',importance:'high',title:'模拟独立 Agent 复盘',summary:'来自独立 Agent 的冻结复盘摘要',body:'详细复盘内容',symbol:null,assetName:null,tags:['每日复盘'],sources:[]}],modelName:job.config.model,warnings:[],webSourcesUsed:0}));
 }).listen(0,'127.0.0.1');
 await once(mockAgent,'listening');
 const agentUrl=`http://127.0.0.1:${mockAgent.address().port}`;
@@ -126,10 +127,11 @@ async function sharedOpenAi() {
   const jobs=[];
   const sharedAgent=httpServer(async(req,res)=>{
     assert.equal(req.headers.authorization,`Bearer ${agentToken}`);
+    assert.equal(req.url,'/daily-review');
     let body='';for await(const chunk of req)body+=chunk;
     const job=JSON.parse(body);jobs.push(job);
     res.setHeader('Content-Type','application/json');
-    res.end(JSON.stringify({id:randomUUID(),answer:'shared authorized analysis',stages:[],createdAt:new Date().toISOString(),disclaimer:'test',transparency:{provider:job.config.provider,model:job.config.model,contextGroups:[],payloadBytes:job.context.payload_bytes,contextRevision:job.context.revision,externalDataUsed:false,apiKeySent:true}}));
+    res.end(JSON.stringify({posts:[{kind:'aiInsight',importance:'high',title:'站点模型共享复盘',summary:'站点模型生成复盘摘要',body:'站点模型复盘详情',symbol:null,assetName:null,tags:['每日复盘'],sources:[]}],modelName:job.config.model,warnings:[],webSourcesUsed:0}));
   }).listen(0,'127.0.0.1');
   await once(sharedAgent,'listening');
   try {
@@ -138,25 +140,24 @@ async function sharedOpenAi() {
     const selected={source:'server',provider:'openai-responses',baseUrl:'https://api.openai.com/v1',model:'site-model'};
     await request(shared,'/model-config',null,'GET',undefined,401);
     await request(shared,'/model-config/models',null,'GET',undefined,401);
-    await request(shared,'/analysis',null,'POST',{},401);
-    const question={question:'shared smoke',workflow:'council',webSearch:false,contextSelection:{includeProfile:false,includeHoldings:false,includeEvidence:false}};
+    await request(shared,'/daily-review/run',null,'POST',{},401);
     for(const user of [a,b]) {
       await request(shared,'/snapshot',user);
       const config=await request(shared,'/model-config',user);
       assert.equal(config.source,'server');assert.equal(config.hasApiKey,true);assert.equal(config.model,'site-model');
       assert(!JSON.stringify(config).includes(siteKey));
-      const preview=await request(shared,'/analysis/preview',user,'POST',question);
-      assert(!JSON.stringify(preview).includes(siteKey));
-      const result=await request(shared,'/analysis',user,'POST',{...question,previewRevision:preview.contextRevision});
+      await request(shared,'/daily-review/settings',user,'PUT',{enabled:true,scheduleTime:'07:30',scope:'holdingsAndWatch',webSearch:false});
+      const result=await request(shared,'/daily-review/run',user,'POST',{reviewDay:'2026-10-15'});
+      assert.equal(result.run.status,'completed');assert.equal(result.run.aiStatus,'completed');
       assert(!JSON.stringify(result).includes(siteKey));
       const exported=await request(shared,'/data/export',user);
       assert(!JSON.stringify(exported).includes(siteKey));
-      assert.equal((await request(shared,'/analyses',user)).length,1);
+      assert.equal((await request(shared,'/daily-review',user)).runs.length,1);
     }
     assert.equal(jobs.length,2);
     for(const job of jobs) {
       assert.equal(job.api_key,siteKey);assert.equal(job.config.baseUrl,selected.baseUrl);assert.equal(job.config.provider,'openai-responses');assert.equal(job.config.model,'site-model');
-      assert(!JSON.stringify(job.context).includes(siteKey));
+      assert(!JSON.stringify(job.input).includes(siteKey));
     }
     for(const override of [{baseUrl:modelUrl},{model:''},{provider:'openai-chat'},{apiKey:'caller-key'}])
       await request(shared,'/model-config',a,'PUT',{...selected,...override},400);
@@ -172,8 +173,9 @@ async function sharedOpenAi() {
     assert.equal(modelRequests.at(-1).auth,'Bearer personal-http-key');
     await request(shared,'/model-key',a,'DELETE');
     assert.equal((await request(shared,'/model-config',a)).hasApiKey,false);
-    const personalPreview=await request(shared,'/analysis/preview',a,'POST',question);
-    await request(shared,'/analysis',a,'POST',{...question,previewRevision:personalPreview.contextRevision},400);
+    const personalDegraded=await request(shared,'/daily-review/run',a,'POST',{reviewDay:'2026-10-16'});
+    assert.equal(personalDegraded.run.status,'degraded');
+    assert.equal(personalDegraded.run.aiStatus,'skippedNoModel');
     assert.equal(jobs.length,2,'missing personal credentials must not borrow the shared key');
     const disabled=await start();
     assert.equal((await request(disabled,'/model-config',b)).hasApiKey,false);
@@ -238,19 +240,18 @@ try{
   assert.equal(modelRequests[0].body.messages[0].role,'system');
   assert.equal(modelRequests[0].body.stream,false);
   assert(!('input' in modelRequests[0].body));
-  const analysisRequest={question:'test authorized context',workflow:'council',contextSelection:{includeProfile:false}};
-  const preview=await request(base,'/analysis/preview',a,'POST',analysisRequest);
-  const running=request(base,'/analysis',a,'POST',{...analysisRequest,previewRevision:preview.contextRevision});
-  await Promise.race([received,new Promise((_,reject)=>{const t=setTimeout(()=>reject(Error('Agent never received job')),10000);t.unref();})]);
+  await request(base,'/daily-review/settings',a,'PUT',{enabled:true,scheduleTime:'07:30',scope:'holdingsAndWatch',webSearch:false});
+  const running=request(base,'/daily-review/run',a,'POST',{reviewDay:'2026-10-15'});
+  await Promise.race([received,new Promise((_,reject)=>{const t=setTimeout(()=>reject(Error('Agent never received daily-review job')),10000);t.unref();})]);
   assert.equal(receivedJob.api_key,'test-secret-never-export');
   assert.equal(receivedJob.config.baseUrl,'https://gateway.example.test:8443/custom/v1');
-  assert.equal(receivedJob.context.payload.financialProfile,undefined);
-  assert.deepEqual(Object.keys(receivedJob).sort(),['api_key','config','context','request']);
+  assert.deepEqual(Object.keys(receivedJob).sort(),['api_key','config','input']);
   const concurrent={...a};await request(replica,'/snapshot',concurrent);
   await request(replica,'/profile',concurrent,'PUT',{...profile,monthlyIncome:77777});
-  releaseAgent();await running;
+  releaseAgent();const reviewDone=await running;
+  assert.equal(reviewDone.run.status,'completed');
   assert.equal((await request(base,'/snapshot',a)).profile.monthlyIncome,77777);
-  assert.equal((await request(base,'/analyses',a)).length,1);
+  assert.equal((await request(base,'/daily-review',a)).runs.length,1);
   const agentSocket=createServer().listen(0,'127.0.0.1');await once(agentSocket,'listening');const agentPort=agentSocket.address().port;await new Promise(r=>agentSocket.close(r));
   const worker=spawn(binary,[],{env:{...process.env,MARIO_ROLE:'agent',MARIO_AGENT_BIND:`127.0.0.1:${agentPort}`,MARIO_AGENT_TOKEN:agentToken},stdio:['ignore','pipe','pipe']});children.push(worker);
   worker.stdout.on('data',b=>logs+=b);worker.stderr.on('data',b=>logs+=b);
@@ -258,15 +259,16 @@ try{
   for(let i=0;i<100;i++){try{if((await fetch(workerUrl+'/health',{headers:{Authorization:`Bearer ${agentToken}`}})).ok)break;}catch{} await sleep(50);}
   assert.equal((await fetch(workerUrl+'/health')).status,401);
   assert.equal((await fetch(workerUrl+'/api/snapshot',{headers:{Authorization:`Bearer ${agentToken}`}})).status,404);
-  assert.equal((await fetch(workerUrl+'/execute',{method:'POST',headers:{Authorization:`Bearer ${agentToken}`,'Content-Type':'application/json'},body:JSON.stringify({...receivedJob,config:{...receivedJob.config,baseUrl:'file:///etc/passwd'}})})).status,400);
+  assert.equal((await fetch(workerUrl+'/execute',{method:'POST',headers:{Authorization:`Bearer ${agentToken}`,'Content-Type':'application/json'},body:'{}'})).status,404);
+  assert.equal((await fetch(workerUrl+'/daily-review',{method:'POST',headers:{Authorization:`Bearer ${agentToken}`,'Content-Type':'application/json'},body:JSON.stringify({...receivedJob,config:{...receivedJob.config,baseUrl:'file:///etc/passwd'}})})).status,400);
   // The actual Agent must reach the same custom endpoint; this deliberately plain
-  // response fails structured analysis validation after the model request succeeds.
+  // response fails structured daily-review JSON validation after the model request succeeds.
   const beforeAgentCalls=modelRequests.length;
-  await fetch(workerUrl+'/execute',{method:'POST',headers:{Authorization:`Bearer ${agentToken}`,'Content-Type':'application/json'},body:JSON.stringify({...receivedJob,api_key:'third-party-key',config:{provider:'openai-chat',baseUrl:modelUrl,model:'third-party-model',hasApiKey:true},request:{...receivedJob.request,webSearch:false}})});
+  await fetch(workerUrl+'/daily-review',{method:'POST',headers:{Authorization:`Bearer ${agentToken}`,'Content-Type':'application/json'},body:JSON.stringify({...receivedJob,api_key:'third-party-key',config:{provider:'openai-chat',baseUrl:modelUrl,model:'third-party-model',hasApiKey:true},input:{...receivedJob.input,webSearch:false}})});
   assert(modelRequests.length>beforeAgentCalls,'Agent must call the custom model URL');
   assert.equal(modelRequests.at(-1).path,'/custom/v1/chat/completions');
   assert.equal(modelRequests.at(-1).auth,'Bearer third-party-key');
-  console.log('PASS custom model API and Agent isolation: custom hosts/ports/paths, Chat Completions, authentication, no data API, endpoint validation, authorized context and non-blocking analysis');
+  console.log('PASS custom model API and Agent isolation: custom hosts/ports/paths, Chat Completions, authentication, no data API, endpoint validation, daily review dispatch and non-blocking execution');
   const lostRequest={requestId:randomUUID(),newHolding:{name:'回执恢复测试',symbol:'',assetClass:'股票',currency:'CNY'},kind:'buy',occurredOn:'2026-01-01',sequence:1,quantity:'1',price:'10',grossAmount:'10',fees:'0',taxes:'0',account:'回执账户'};
   const staleRevision=a.revision;
   const lostHeaders={Authorization:`Bearer ${a.token}`,'Content-Type':'application/json','If-Match':staleRevision};

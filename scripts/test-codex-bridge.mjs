@@ -35,7 +35,17 @@ async function request(path, method = 'GET', body, token = auth, expected = 200)
   if (response.ok && response.headers.has('x-data-revision')) revisions.set(token, response.headers.get('x-data-revision'));
   return data;
 }
-const report = JSON.stringify({ answer:'请先明确资金用途', facts:[{statement:'用户提出本轮问题',basis:'user_data',evidenceIds:[],sourceRefs:['/question']}], suggestions:[{factIndices:[0],action:'先保持现有资金安排',why:'当前没有投资资料',unlessWhen:'明确资金用途后再调整'}], question:'这笔钱什么时候要用？' });
+const report = JSON.stringify({
+  posts: [{
+    kind: 'aiInsight',
+    importance: 'high',
+    title: '桥接复盘连通性验证',
+    summary: '当前暂无持仓记录，仅用于验证本机 ChatGPT 桥接推理链路。',
+    body: '本条动态由模拟桥接工作进程返回，确认独立 Agent 已被绕过且复盘结果正常落库。',
+    tags: ['桥接复盘'],
+    sources: [],
+  }],
+});
 const validOAuthUrl = 'https://auth.openai.com/api/accounts/authorize?client_id=dynamic_agent_client&ext_agent_host_id=urn%3Auuid%3Atest&response_type=code&redirect_uri=http%3A%2F%2F127.0.0.1%3A54321%2Fauth%2Fcallback&scope=openid+profile+email+offline_access+resource.invoke+chatgpt.tokens.use.direct&state=fixture-state&nonce=fixture-nonce&code_challenge_method=S256&code_challenge=fixture-challenge';
 let fakeTask;
 let authenticated = false;
@@ -142,29 +152,24 @@ try {
   const connection = await request('/model-config/test', 'POST');
   assert.equal(connection.ok, true);
   console.log(`PASS ChatGPT OAuth 桥接配对、启用、模型连接；模型 ${config.model}`);
-  const input = { question:'这是连通性验收。当前没有提供任何投资资料，请简短说明还需要哪些资料；不要提供交易建议。', workflow:'council', webSearch };
-  const preview = await request('/analysis/preview', 'POST', input);
-  const response = await fetch(`${site}/api/analysis/stream`, { method:'POST', headers:{Authorization:`Bearer ${auth}`,'Content-Type':'application/json',...(revisions.has(auth)?{'If-Match':revisions.get(auth)}:{})}, body:JSON.stringify({...input,previewRevision:preview.contextRevision}), signal:AbortSignal.timeout(280000) });
-  assert.equal(response.status, 200);
-  const events = (await response.text()).split('\n').filter(line => line.startsWith('data: ')).map(line => JSON.parse(line.slice(6)));
-  assert(events.some(event => event.type === 'draft'), '缺少流式草稿');
-  const completed = events.find(event => event.type === 'complete');
-  assert(completed, `没有完成事件: ${JSON.stringify(events.filter(e => e.type === 'error'))}`);
-  assert.equal(completed.result.transparency.provider, 'codex-bridge');
-  assert.equal((await request('/analyses')).length, 1);
-  console.log('PASS 预览 → 桥接推理 → SSE 草稿 → 完整结果 → 历史保存；独立 Agent 已绕过');
-  const nextPreview = await request('/analysis/preview', 'POST', input);
+  await request('/daily-review/settings', 'PUT', { enabled: true, scheduleTime: '07:30', scope: 'holdingsAndWatch', webSearch });
+  const reviewRun = await request('/daily-review/run', 'POST', { reviewDay: '2026-10-15' });
+  assert.equal(reviewRun.run.status, 'completed');
+  assert.equal(reviewRun.run.aiStatus, 'completed');
+  assert.equal(reviewRun.run.aiModel, expectedModel);
+  assert(reviewRun.feed.items.some(item => item.title === '桥接复盘连通性验证'), '缺少桥接生成的复盘动态');
+  assert.equal((await request('/daily-review')).runs.length, 1);
+  console.log('PASS 每日复盘设置 → 桥接推理 → 结构化复盘结果保存；独立 Agent 已绕过');
   holdNext = true;
   const abort = new AbortController();
-  const pending = await fetch(`${site}/api/analysis/stream`, {method:'POST',headers:{Authorization:`Bearer ${auth}`,'Content-Type':'application/json',...(revisions.has(auth)?{'If-Match':revisions.get(auth)}:{})},body:JSON.stringify({...input,previewRevision:nextPreview.contextRevision}),signal:abort.signal});
-  const reading = pending.text().catch(() => 'cancelled');
+  const pending = fetch(`${site}/api/daily-review/run`, {method:'POST',headers:{Authorization:`Bearer ${auth}`,'Content-Type':'application/json',...(revisions.has(auth)?{'If-Match':revisions.get(auth)}:{})},body:JSON.stringify({reviewDay:'2026-10-16'}),signal:abort.signal}).then(res => res.text()).catch(() => 'cancelled');
   for (let attempt=0;attempt<100 && !heldJob;attempt++) await sleep(50);
   assert(heldJob, '未收到待取消请求');
-  abort.abort(); await reading;
+  abort.abort(); await pending;
   for (let attempt=0;attempt<100 && !cancelledJob;attempt++) await sleep(100);
-  assert.equal(cancelledJob, heldJob, '浏览器停止必须传递到本机工作进程');
-  assert.equal((await request('/analyses')).length,1,'取消结果不得写入历史');
-  console.log('PASS 浏览器中止传递到工作进程，取消回答不保存');
+  assert.equal(cancelledJob, heldJob, '请求中止必须传递到本机工作进程');
+  assert.equal((await request('/daily-review')).runs.length, 1, '取消复盘不得写入运行记录');
+  console.log('PASS 请求中止传递到工作进程，取消复盘不保存');
   running = false;
   await request('/codex-bridge', 'DELETE');
   assert.equal((await request('/codex-bridge')).online, false);
