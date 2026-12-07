@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Bell,
   Check,
@@ -27,6 +27,14 @@ import { EmptyState } from "../../components/EmptyState";
 import { LoadState } from "../../components/LoadState";
 import { PageHeader } from "../../components/PageHeader";
 import { useRequestGuard } from "../../lib/useRequestGuard";
+import { currentSession } from "../../lib/webSession";
+import {
+  fetchSessionCache,
+  invalidateSessionCache,
+  readSessionCacheEntry,
+  writeSessionCache,
+} from "../../lib/sessionCache";
+import { SERVER_DATA_UPDATED } from "../../lib/syncEvents";
 import type {
   DailyReviewFeedItem,
   DailyReviewFeedResponse,
@@ -63,28 +71,36 @@ function kindIcon(kind: DailyReviewItemKind) {
   switch (kind) {
     case "portfolioSummary":
     case "holdingMove":
-      return <TrendingUp size={18} />;
+      return <TrendingUp size={13} />;
     case "officialAnnouncement":
-      return <FileText size={18} />;
+      return <FileText size={13} />;
     case "dividendUpdate":
     case "watchSignal":
-      return <Bell size={18} />;
+      return <Bell size={13} />;
     case "externalClue":
-      return <Globe size={18} />;
+      return <Globe size={13} />;
     case "aiInsight":
-      return <Sparkles size={18} />;
+      return <Sparkles size={13} />;
   }
 }
+
+const DAILY_REVIEW_CACHE_KEY = "dailyReview:feed";
+const DAILY_REVIEW_STALE_MS = 60_000;
+const INITIAL_VISIBLE_COUNT = 20;
+const LOAD_MORE_STEP = 20;
+
+const clockFormatter = new Intl.DateTimeFormat("zh-CN", {
+  month: "2-digit",
+  day: "2-digit",
+  hour: "2-digit",
+  minute: "2-digit",
+  hour12: false,
+});
 
 function formatClock(iso: string): string {
   const parsed = new Date(iso);
   if (Number.isNaN(parsed.getTime())) return iso;
-  return parsed.toLocaleString("zh-CN", {
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
+  return clockFormatter.format(parsed);
 }
 
 function matchesFilter(
@@ -111,50 +127,142 @@ export function DailyReviewPage({
   snapshot,
   onOpenSettings,
   flash,
+  active = true,
 }: {
   snapshot: Snapshot;
   onOpenSettings: () => void;
   flash: (message: string, tone?: "success" | "danger") => void;
+  active?: boolean;
+  onAsk?: (question: string) => void;
 }) {
-  const [feed, setFeed] = useState<DailyReviewFeedResponse | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [loaded, setLoaded] = useState(false);
+  const [session] = useState(currentSession);
+  const initialCache = useRef(
+    readSessionCacheEntry<DailyReviewFeedResponse>(
+      session,
+      DAILY_REVIEW_CACHE_KEY,
+      { ttlMs: DAILY_REVIEW_STALE_MS },
+    ),
+  );
+  const [feed, setFeed] = useState<DailyReviewFeedResponse | null>(
+    () => initialCache.current?.value ?? null,
+  );
+  const [loading, setLoading] = useState(() => !initialCache.current);
+  const [loaded, setLoaded] = useState(() => Boolean(initialCache.current));
   const [error, setError] = useState("");
   const [running, setRunning] = useState(false);
   const [filter, setFilter] = useState<StreamFilter>("all");
   const [selectedDay, setSelectedDay] = useState("");
   const [selectedSymbol, setSelectedSymbol] = useState("");
+  const [visibleCount, setVisibleCount] = useState(INITIAL_VISIBLE_COUNT);
   const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [settingsDraft, setSettingsDraft] = useState<DailyReviewSettings>({
-    enabled: true,
-    scheduleTime: "07:30",
-    scope: "holdingsAndWatch",
-    webSearch: true,
-  });
+  const [settingsDraft, setSettingsDraft] = useState<DailyReviewSettings>(
+    () =>
+      initialCache.current?.value.settings ?? {
+        enabled: true,
+        scheduleTime: "07:30",
+        scope: "holdingsAndWatch",
+        webSearch: true,
+      },
+  );
   const [savingSettings, setSavingSettings] = useState(false);
+  const [invalidationTick, setInvalidationTick] = useState(0);
+  const loadedAtRef = useRef<number>(initialCache.current?.updatedAt ?? 0);
+  const staleRef = useRef<boolean>(initialCache.current?.stale ?? false);
+  const loadedRef = useRef<boolean>(Boolean(initialCache.current));
+  loadedRef.current = loaded;
   const requestGuard = useRequestGuard();
 
-  const refresh = useCallback(async () => {
-    const isCurrent = requestGuard.begin();
-    setLoading(true);
-    try {
-      const nextFeed = await getDailyReviewFeed({ limit: 80 });
-      if (!isCurrent()) return;
-      setFeed(nextFeed);
-      setSettingsDraft(nextFeed.settings);
-      setLoaded(true);
-      setError("");
-    } catch (nextError) {
-      if (isCurrent()) setError(String(nextError));
-    } finally {
-      if (isCurrent()) setLoading(false);
-    }
-  }, [requestGuard]);
+  const updateFeed = useCallback(
+    (
+      updater:
+        | DailyReviewFeedResponse
+        | ((
+            current: DailyReviewFeedResponse | null,
+          ) => DailyReviewFeedResponse | null),
+    ) => {
+      setFeed((current) => {
+        const next = typeof updater === "function" ? updater(current) : updater;
+        if (next) {
+          loadedAtRef.current = Date.now();
+          staleRef.current = false;
+          writeSessionCache(session, DAILY_REVIEW_CACHE_KEY, next, {
+            persist: "memory",
+          });
+        }
+        return next;
+      });
+    },
+    [session],
+  );
+
+  const refresh = useCallback(
+    async (silent = false) => {
+      const isCurrent = requestGuard.begin();
+      if (!silent && !loadedRef.current) setLoading(true);
+      try {
+        const nextFeed = await fetchSessionCache(
+          session,
+          DAILY_REVIEW_CACHE_KEY,
+          () => getDailyReviewFeed({ limit: 80 }),
+          { persist: "memory" },
+        );
+        if (!isCurrent()) return;
+        loadedAtRef.current = Date.now();
+        staleRef.current = false;
+        setFeed(nextFeed);
+        setSettingsDraft(nextFeed.settings);
+        setLoaded(true);
+        setError("");
+      } catch (nextError) {
+        if (isCurrent()) setError(String(nextError));
+      } finally {
+        if (isCurrent()) setLoading(false);
+      }
+    },
+    [requestGuard, session],
+  );
 
   useEffect(() => {
-    void refresh();
-  }, [refresh]);
+    const onRemoteUpdate = () => {
+      invalidateSessionCache(session, DAILY_REVIEW_CACHE_KEY);
+      staleRef.current = true;
+      setInvalidationTick((value) => value + 1);
+    };
+    window.addEventListener(SERVER_DATA_UPDATED, onRemoteUpdate);
+    return () =>
+      window.removeEventListener(SERVER_DATA_UPDATED, onRemoteUpdate);
+  }, [session]);
+
+  useEffect(() => {
+    if (!active) return;
+    const cached = readSessionCacheEntry<DailyReviewFeedResponse>(
+      session,
+      DAILY_REVIEW_CACHE_KEY,
+      { ttlMs: DAILY_REVIEW_STALE_MS },
+    );
+    const hasFreshInState =
+      loadedRef.current &&
+      !staleRef.current &&
+      Date.now() - loadedAtRef.current < DAILY_REVIEW_STALE_MS;
+    if (cached && !cached.stale && !staleRef.current) {
+      if (!loadedRef.current) {
+        setFeed(cached.value);
+        setSettingsDraft(cached.value.settings);
+        setLoaded(true);
+        setLoading(false);
+      }
+      loadedAtRef.current = cached.updatedAt;
+      return;
+    }
+    if (!hasFreshInState) {
+      void refresh(loadedRef.current || Boolean(cached));
+    }
+  }, [active, invalidationTick, refresh, session]);
+
+  useEffect(() => {
+    setVisibleCount(INITIAL_VISIBLE_COUNT);
+  }, [filter, selectedDay, selectedSymbol]);
 
   const handleRunNow = async () => {
     if (running) return;
@@ -162,7 +270,7 @@ export function DailyReviewPage({
     setError("");
     try {
       const result = await runDailyReviewNow(selectedDay || undefined);
-      setFeed(result.feed);
+      updateFeed(result.feed);
       setSettingsDraft(result.feed.settings);
       if (result.run.status === "degraded") {
         flash(
@@ -186,7 +294,7 @@ export function DailyReviewPage({
     try {
       const result = await markDailyReviewRead(all ? { all: true } : { id });
       const now = new Date().toISOString();
-      setFeed((current) =>
+      updateFeed((current) =>
         current
           ? {
               ...current,
@@ -210,7 +318,7 @@ export function DailyReviewPage({
     setSavingSettings(true);
     try {
       const saved = await saveDailyReviewSettings(settingsDraft);
-      setFeed((current) =>
+      updateFeed((current) =>
         current ? { ...current, settings: saved } : current,
       );
       setSettingsDraft(saved);
@@ -224,13 +332,17 @@ export function DailyReviewPage({
   };
 
   const trackedSymbols = useMemo(() => {
-    const map = new Map<string, string>();
+    const holdingNames = new Map<string, string>();
     for (const holding of snapshot.holdings) {
-      if (holding.symbol) map.set(holding.symbol, holding.name);
+      if (holding.symbol) holdingNames.set(holding.symbol, holding.name);
     }
+    const map = new Map<string, string>();
     for (const item of feed?.items ?? []) {
       if (item.symbol && !map.has(item.symbol)) {
-        map.set(item.symbol, item.assetName || item.symbol);
+        map.set(
+          item.symbol,
+          item.assetName || holdingNames.get(item.symbol) || item.symbol,
+        );
       }
     }
     return Array.from(map.entries()).map(([symbol, name]) => ({
@@ -245,6 +357,15 @@ export function DailyReviewPage({
     for (const item of feed?.items ?? []) set.add(item.reviewDay);
     return Array.from(set).sort((a, b) => b.localeCompare(a));
   }, [feed?.runs, feed?.items]);
+
+  const hasActiveFilters =
+    filter !== "all" || Boolean(selectedDay) || Boolean(selectedSymbol);
+
+  const resetFilters = () => {
+    setFilter("all");
+    setSelectedDay("");
+    setSelectedSymbol("");
+  };
 
   const visibleItems = useMemo(() => {
     const importanceOrder = { high: 0, medium: 1, normal: 2 } as const;
@@ -265,6 +386,12 @@ export function DailyReviewPage({
       });
   }, [feed?.items, filter, selectedDay, selectedSymbol]);
 
+  const renderedItems = useMemo(
+    () => visibleItems.slice(0, visibleCount),
+    [visibleItems, visibleCount],
+  );
+  const remainingCount = visibleItems.length - renderedItems.length;
+
   const latestRun = feed?.runs[0];
 
   if (!loaded && (loading || error)) {
@@ -280,69 +407,73 @@ export function DailyReviewPage({
     );
   }
 
+  const totalItems = feed?.items.length ?? 0;
+
   return (
     <div className="page narrow daily-review-page">
-      <PageHeader title="每日复盘" />
-
-      <section className="daily-review-hero" aria-label="每日复盘状态">
-        <div className="daily-review-status-meta">
-          <span
-            className={`daily-review-status-pill ${feed?.settings.enabled ? "" : "paused"}`}
-          >
-            <Clock size={14} />
-            {feed?.settings.enabled
-              ? `每日 ${feed.settings.scheduleTime} 自动复盘前一日`
-              : "自动复盘已暂停"}
-          </span>
-          <span>
-            范围：
-            {feed?.settings.scope === "holdingsOnly"
-              ? "仅当前持仓"
-              : "当前持仓 + 个人自选"}
-          </span>
-          {latestRun && (
-            <span>
-              最近复盘：{latestRun.reviewDay}（{latestRun.itemCount} 条动态
-              {latestRun.announcementCount > 0
-                ? ` · ${latestRun.announcementCount} 条官方公告`
-                : ""}
-              ）
-            </span>
-          )}
-        </div>
-        <div className="daily-review-actions">
-          <button
-            type="button"
-            className="primary"
-            disabled={running}
-            onClick={() => void handleRunNow()}
-          >
-            {running ? (
-              <RefreshCw size={15} className="spin" />
-            ) : (
-              <Play size={15} />
+      <PageHeader
+        title="每日复盘"
+        action={
+          <div className="daily-review-actions">
+            {(feed?.unreadCount ?? 0) > 0 && (
+              <button
+                type="button"
+                className="secondary"
+                onClick={() => void handleMarkRead(undefined, true)}
+              >
+                <CheckCheck size={14} />
+                全部已读 ({feed?.unreadCount})
+              </button>
             )}
-            {running ? "正在生成复盘…" : "立即复盘"}
-          </button>
-          {(feed?.unreadCount ?? 0) > 0 && (
             <button
               type="button"
               className="secondary"
-              onClick={() => void handleMarkRead(undefined, true)}
+              onClick={() => setSettingsOpen(true)}
             >
-              <CheckCheck size={15} />
-              全部已读 ({feed?.unreadCount})
+              <Settings2 size={14} />
+              复盘设置
             </button>
-          )}
-          <button
-            type="button"
-            className="secondary"
-            onClick={() => setSettingsOpen(true)}
-          >
-            <Settings2 size={15} />
-            复盘设置
-          </button>
-        </div>
+            <button
+              type="button"
+              className="primary"
+              disabled={running}
+              onClick={() => void handleRunNow()}
+            >
+              {running ? (
+                <RefreshCw size={14} className="spin" />
+              ) : (
+                <Play size={14} />
+              )}
+              {running ? "正在生成复盘…" : "立即复盘"}
+            </button>
+          </div>
+        }
+      />
+
+      <section className="daily-review-status-bar" aria-label="每日复盘状态">
+        <span
+          className={`daily-review-status-pill ${feed?.settings.enabled ? "" : "paused"}`}
+        >
+          <Clock size={13} />
+          {feed?.settings.enabled
+            ? `每日 ${feed.settings.scheduleTime} 自动复盘前一日`
+            : "自动复盘已暂停"}
+        </span>
+        <span>
+          范围：
+          {feed?.settings.scope === "holdingsOnly"
+            ? "仅当前持仓"
+            : "当前持仓 + 个人自选"}
+        </span>
+        {latestRun && (
+          <span>
+            最近复盘：{latestRun.reviewDay}（{latestRun.itemCount} 条动态
+            {latestRun.announcementCount > 0
+              ? ` · ${latestRun.announcementCount} 条官方公告`
+              : ""}
+            ）
+          </span>
+        )}
       </section>
 
       {error && (
@@ -374,267 +505,292 @@ export function DailyReviewPage({
         </Callout>
       )}
 
-      <section className="daily-review-filters" aria-label="信息流筛选">
-        <div
-          className="daily-review-filter-row"
-          role="group"
-          aria-label="动态类型筛选"
-        >
-          {filterTabs.map((tab) => (
-            <button
-              key={tab.id}
-              type="button"
-              className="feed-chip"
-              aria-pressed={filter === tab.id}
-              onClick={() => setFilter(tab.id)}
-            >
-              {tab.label}
-              {tab.id === "unread" && (feed?.unreadCount ?? 0) > 0 && (
-                <span className="feed-chip-count">{feed?.unreadCount}</span>
-              )}
-            </button>
-          ))}
-          {availableDays.length > 0 && (
-            <label className="daily-review-day-select">
-              <span>日期</span>
-              <select
-                aria-label="按复盘日期筛选"
-                value={selectedDay}
-                onChange={(event) => setSelectedDay(event.target.value)}
-              >
-                <option value="">全部日期</option>
-                {availableDays.map((day) => (
-                  <option key={day} value={day}>
-                    {day}
-                  </option>
-                ))}
-              </select>
-            </label>
-          )}
-        </div>
-        {trackedSymbols.length > 0 && (
+      {totalItems > 0 && (
+        <section className="daily-review-filters" aria-label="信息流筛选">
           <div
-            className="daily-review-filter-row"
+            className="daily-review-filter-chips"
             role="group"
-            aria-label="按标的筛选"
+            aria-label="动态类型筛选"
           >
-            <button
-              type="button"
-              className="feed-chip symbol-chip"
-              aria-pressed={selectedSymbol === ""}
-              onClick={() => setSelectedSymbol("")}
-            >
-              全部标的
-            </button>
-            {trackedSymbols.slice(0, 12).map((stock) => (
+            {filterTabs.map((tab) => (
               <button
-                key={stock.symbol}
+                key={tab.id}
                 type="button"
-                className="feed-chip symbol-chip"
-                aria-pressed={selectedSymbol === stock.symbol}
-                onClick={() =>
-                  setSelectedSymbol((current) =>
-                    current === stock.symbol ? "" : stock.symbol,
-                  )
-                }
+                className="feed-chip"
+                aria-pressed={filter === tab.id}
+                onClick={() => setFilter(tab.id)}
               >
-                {stock.name}
+                {tab.label}
+                {tab.id === "unread" && (feed?.unreadCount ?? 0) > 0 && (
+                  <span className="feed-chip-count">{feed?.unreadCount}</span>
+                )}
               </button>
             ))}
           </div>
-        )}
-      </section>
+          {(trackedSymbols.length > 0 ||
+            Boolean(selectedSymbol) ||
+            availableDays.length > 1 ||
+            Boolean(selectedDay) ||
+            hasActiveFilters) && (
+            <div className="daily-review-filter-controls">
+              {(trackedSymbols.length > 0 || Boolean(selectedSymbol)) && (
+                <label className="daily-review-select">
+                  <span>标的</span>
+                  <select
+                    aria-label="按标的筛选"
+                    value={selectedSymbol}
+                    onChange={(event) => setSelectedSymbol(event.target.value)}
+                  >
+                    <option value="">全部标的</option>
+                    {trackedSymbols.map((stock) => (
+                      <option key={stock.symbol} value={stock.symbol}>
+                        {stock.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
+              {(availableDays.length > 1 || Boolean(selectedDay)) && (
+                <label className="daily-review-select">
+                  <span>日期</span>
+                  <select
+                    aria-label="按复盘日期筛选"
+                    value={selectedDay}
+                    onChange={(event) => setSelectedDay(event.target.value)}
+                  >
+                    <option value="">全部日期</option>
+                    {availableDays.map((day) => (
+                      <option key={day} value={day}>
+                        {day}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
+              {hasActiveFilters && (
+                <button
+                  type="button"
+                  className="text-button daily-review-reset"
+                  onClick={resetFilters}
+                >
+                  重置筛选
+                </button>
+              )}
+            </div>
+          )}
+        </section>
+      )}
 
       <section className="daily-review-stream" aria-label="每日复盘信息流">
         {visibleItems.length === 0 ? (
           <EmptyState
             title={
-              filter === "all" && !selectedDay && !selectedSymbol
+              !hasActiveFilters
                 ? "还没有每日复盘动态"
                 : "当前筛选条件下没有动态"
             }
             action={
-              <button
-                type="button"
-                className="primary"
-                disabled={running}
-                onClick={() => void handleRunNow()}
-              >
-                <Play size={15} />
-                立即生成今日复盘流
-              </button>
+              hasActiveFilters ? (
+                <button
+                  type="button"
+                  className="secondary"
+                  onClick={resetFilters}
+                >
+                  重置筛选
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className="primary"
+                  disabled={running}
+                  onClick={() => void handleRunNow()}
+                >
+                  <Play size={14} />
+                  立即生成今日复盘流
+                </button>
+              )
             }
           >
-            {filter === "all" && !selectedDay && !selectedSymbol
+            {!hasActiveFilters
               ? "点击「立即复盘」马上梳理昨日持仓变动、巨潮官方公告与 AI 复盘要点，之后每日将按设定时间自动更新。"
-              : "可切换筛选条件或点击「立即复盘」生成最新内容。"}
+              : "可重置或切换筛选条件查看其他动态。"}
           </EmptyState>
         ) : (
-          visibleItems.map((item, index) => {
-            const showDayHeader =
-              index === 0 ||
-              visibleItems[index - 1].reviewDay !== item.reviewDay;
-            const meta = kindMeta[item.kind];
-            const isUnread = !item.readAt;
-            const expanded = Boolean(expandedIds[item.id]);
-            const hasLongBody =
-              item.body.trim().length > 0 &&
-              item.body.trim() !== item.summary.trim();
+          <>
+            {renderedItems.map((item, index) => {
+              const showDayHeader =
+                index === 0 ||
+                renderedItems[index - 1].reviewDay !== item.reviewDay;
+              const meta = kindMeta[item.kind];
+              const isUnread = !item.readAt;
+              const expanded = Boolean(expandedIds[item.id]);
+              const hasLongBody =
+                item.body.trim().length > 0 &&
+                item.body.trim() !== item.summary.trim();
 
-            return (
-              <div key={item.id}>
-                {showDayHeader && (
-                  <div className="feed-day-divider">{item.reviewDay} 复盘</div>
-                )}
-                <article className={`feed-card ${isUnread ? "unread" : ""}`}>
-                  <div className="feed-card-head">
-                    <div className="feed-author">
-                      <span className={`feed-avatar kind-${item.kind}`}>
-                        {kindIcon(item.kind)}
-                      </span>
-                      <div className="feed-author-meta">
-                        <div className="feed-author-line">
-                          <span className="feed-author-name">
-                            {meta.author}
-                          </span>
-                          <Badge
-                            tone={
-                              item.importance === "high"
-                                ? "warning"
-                                : item.origin === "officialFiling"
-                                  ? "info"
-                                  : "neutral"
-                            }
-                          >
-                            {meta.badge}
-                          </Badge>
-                          {item.importance === "high" && (
-                            <Badge tone="warning">重要</Badge>
-                          )}
-                          {isUnread && (
-                            <span
-                              className="feed-unread-dot"
-                              aria-label="未读动态"
-                            />
-                          )}
-                        </div>
+              return (
+                <div key={item.id}>
+                  {showDayHeader && (
+                    <div className="feed-day-divider">
+                      {item.reviewDay} 复盘
+                    </div>
+                  )}
+                  <article className={`feed-card ${isUnread ? "unread" : ""}`}>
+                    <div className="feed-card-head">
+                      <div className="feed-author">
+                        <span className={`feed-avatar kind-${item.kind}`}>
+                          {kindIcon(item.kind)}
+                        </span>
+                        <span className="feed-author-name">{meta.author}</span>
+                        <Badge
+                          tone={
+                            item.importance === "high"
+                              ? "warning"
+                              : item.origin === "officialFiling"
+                                ? "info"
+                                : "neutral"
+                          }
+                        >
+                          {meta.badge}
+                        </Badge>
+                        {item.importance === "high" && (
+                          <Badge tone="warning">重要</Badge>
+                        )}
+                        {isUnread && (
+                          <span
+                            className="feed-unread-dot"
+                            aria-label="未读动态"
+                          />
+                        )}
                         <span className="feed-time">
-                          复盘日 {item.reviewDay} ·{" "}
                           {formatClock(item.createdAt)}
                         </span>
                       </div>
-                    </div>
-                    <div className="feed-head-badges">
                       {item.assetName && (
-                        <Badge>
-                          {item.assetName}
-                          {item.symbol ? ` (${item.symbol})` : ""}
-                        </Badge>
+                        <div className="feed-head-badges">
+                          <Badge>
+                            {item.assetName}
+                            {item.symbol ? ` (${item.symbol})` : ""}
+                          </Badge>
+                        </div>
                       )}
                     </div>
-                  </div>
 
-                  <h3 className="feed-card-title">{item.title}</h3>
-                  <p className="feed-card-summary">{item.summary}</p>
+                    <h3 className="feed-card-title">{item.title}</h3>
+                    <p className="feed-card-summary">{item.summary}</p>
 
-                  {item.metrics.length > 0 && (
-                    <div className="feed-metrics">
-                      {item.metrics.map((metric, idx) => (
-                        <div
-                          key={`${metric.label}-${idx}`}
-                          className={`feed-metric tone-${metric.tone}`}
-                        >
-                          <span className="feed-metric-label">
-                            {metric.label}
-                          </span>
-                          {metric.sensitive ? (
-                            <Money className="feed-metric-value">
-                              {metric.value}
-                            </Money>
-                          ) : (
-                            <span className="feed-metric-value">
-                              {metric.value}
-                            </span>
-                          )}
-                        </div>
-                      ))}
-                    </div>
-                  )}
-
-                  {hasLongBody && expanded && (
-                    <p className="feed-card-body">{item.body}</p>
-                  )}
-
-                  {item.sources.length > 0 && (
-                    <div className="feed-sources">
-                      {item.sources.map((src, idx) =>
-                        src.url ? (
-                          <a
-                            key={`${src.url}-${idx}`}
-                            className="feed-source-link"
-                            href={src.url}
-                            target="_blank"
-                            rel="noopener noreferrer"
+                    {item.metrics.length > 0 && (
+                      <div className="feed-metrics">
+                        {item.metrics.map((metric, idx) => (
+                          <div
+                            key={`${metric.label}-${idx}`}
+                            className={`feed-metric tone-${metric.tone}`}
                           >
-                            <ExternalLink size={13} />
-                            <span>
+                            <span className="feed-metric-label">
+                              {metric.label}
+                            </span>
+                            {metric.sensitive ? (
+                              <Money className="feed-metric-value">
+                                {metric.value}
+                              </Money>
+                            ) : (
+                              <span className="feed-metric-value">
+                                {metric.value}
+                              </span>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+
+                    {hasLongBody && expanded && (
+                      <p className="feed-card-body">{item.body}</p>
+                    )}
+
+                    {item.sources.length > 0 && (
+                      <div className="feed-sources">
+                        {item.sources.map((src, idx) =>
+                          src.url ? (
+                            <a
+                              key={`${src.url}-${idx}`}
+                              className="feed-source-link"
+                              href={src.url}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                            >
+                              <ExternalLink size={13} />
+                              <span>
+                                {src.publisher ? `[${src.publisher}] ` : ""}
+                                {src.label}
+                                {src.publishedOn ? ` (${src.publishedOn})` : ""}
+                              </span>
+                            </a>
+                          ) : (
+                            <span
+                              key={`${src.label}-${idx}`}
+                              className="feed-time"
+                            >
                               {src.publisher ? `[${src.publisher}] ` : ""}
                               {src.label}
-                              {src.publishedOn ? ` (${src.publishedOn})` : ""}
                             </span>
-                          </a>
-                        ) : (
-                          <span
-                            key={`${src.label}-${idx}`}
-                            className="feed-time"
-                          >
-                            {src.publisher ? `[${src.publisher}] ` : ""}
-                            {src.label}
-                          </span>
-                        ),
-                      )}
-                    </div>
-                  )}
+                          ),
+                        )}
+                      </div>
+                    )}
 
-                  <div className="feed-card-footer">
-                    <div className="feed-tags">
-                      {item.tags.map((tag) => (
-                        <span key={tag} className="feed-tag">
-                          #{tag}
-                        </span>
-                      ))}
+                    <div className="feed-card-footer">
+                      <div className="feed-tags">
+                        {item.tags.map((tag) => (
+                          <span key={tag} className="feed-tag">
+                            #{tag}
+                          </span>
+                        ))}
+                      </div>
+                      <div className="feed-footer-actions">
+                        {hasLongBody && (
+                          <button
+                            type="button"
+                            className="feed-action-btn"
+                            onClick={() =>
+                              setExpandedIds((prev) => ({
+                                ...prev,
+                                [item.id]: !prev[item.id],
+                              }))
+                            }
+                          >
+                            {expanded ? "收起详情" : "展开全文"}
+                          </button>
+                        )}
+                        {isUnread && (
+                          <button
+                            type="button"
+                            className="feed-action-btn"
+                            onClick={() => void handleMarkRead(item.id, false)}
+                          >
+                            <Check size={14} />
+                            已读
+                          </button>
+                        )}
+                      </div>
                     </div>
-                    <div className="feed-footer-actions">
-                      {hasLongBody && (
-                        <button
-                          type="button"
-                          className="feed-action-btn"
-                          onClick={() =>
-                            setExpandedIds((prev) => ({
-                              ...prev,
-                              [item.id]: !prev[item.id],
-                            }))
-                          }
-                        >
-                          {expanded ? "收起详情" : "展开全文"}
-                        </button>
-                      )}
-                      {isUnread && (
-                        <button
-                          type="button"
-                          className="feed-action-btn"
-                          onClick={() => void handleMarkRead(item.id, false)}
-                        >
-                          <Check size={14} />
-                          已读
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                </article>
+                  </article>
+                </div>
+              );
+            })}
+            {remainingCount > 0 && (
+              <div className="daily-review-load-more">
+                <button
+                  type="button"
+                  className="secondary"
+                  onClick={() =>
+                    setVisibleCount((count) => count + LOAD_MORE_STEP)
+                  }
+                >
+                  加载更多（剩余 {remainingCount} 条）
+                </button>
               </div>
-            );
-          })
+            )}
+          </>
         )}
       </section>
 

@@ -2,12 +2,12 @@
 // New top-level modules must be assigned deliberately before they enter the graph.
 import { storageOwner, storageImportViolation } from './storage-boundaries.mjs';
 export const serverLayers = {
-  domain: ['models', 'context', 'risk', 'planning', 'valuation', 'evidence'],
+  domain: ['models', 'risk', 'planning', 'valuation'],
   ports: ['ports'],
   application: ['application'],
   persistence: ['db', 'storage', 'accounts', 'secrets'],
-  providers: ['market_data', 'ai', 'attachments', 'authentication', 'chatgpt_auth', 'openai_login'],
-  adapters: ['http', 'hosted', 'agent', 'streaming', 'codex_bridge_worker'],
+  providers: ['market_data', 'ai', 'authentication', 'chatgpt_auth', 'openai_login'],
+  adapters: ['http', 'hosted', 'agent', 'codex_bridge_worker'],
   composition: ['composition', 'runtime'],
   shared: ['error'],
 };
@@ -17,8 +17,8 @@ export const clientLayers = {
   api: ['api'],
   shared: ['components', 'lib', 'types'],
 };
-export const featureModules = ['account', 'dailyReview', 'dashboard', 'methodology', 'portfolio', 'advisor', 'evidence', 'settings', 'watch'];
-export const apiModules = ['account', 'activity', 'dailyReview', 'memory', 'methodology', 'portfolio', 'analysis', 'evidence', 'settings', 'watch'];
+export const featureModules = ['account', 'dailyReview', 'dashboard', 'portfolio', 'settings', 'watch'];
+export const apiModules = ['account', 'activity', 'dailyReview', 'portfolio', 'settings', 'watch'];
 export function boundaryOf(layers, name) {
   return Object.entries(layers).find(([, modules]) => modules.includes(name))?.[0];
 }
@@ -32,45 +32,41 @@ export function clientBoundaryViolation(path) {
 
 // Business ownership is separate from the physical technical layer.
 export const clientFeatureOwners = {
-  account: 'user', methodology: 'user', portfolio: 'user', evidence: 'user', watch: 'user',
-  advisor: 'ai', dailyReview: 'ai', settings: 'ai', dashboard: 'support',
+  account: 'user', portfolio: 'user', watch: 'user',
+  dailyReview: 'ai', settings: 'ai', dashboard: 'support',
 };
 export const clientApiOwners = {
-  account: 'user', methodology: 'user', portfolio: 'user', evidence: 'user', watch: 'user',
-  analysis: 'ai', dailyReview: 'ai', memory: 'ai', settings: 'ai', activity: 'support',
+  account: 'user', portfolio: 'user', watch: 'user',
+  dailyReview: 'ai', settings: 'ai', activity: 'support',
 };
 export const clientTypeOwners = { 'user.ts': 'user', 'market.ts': 'market', 'ai.ts': 'ai' };
 export const serverModelOwners = {
-  accounting: 'user', daily: 'user', fx: 'user', methodology: 'user', options: 'user',
-  portfolio: 'user', research: 'user', watch: 'user',
+  accounting: 'user', daily: 'user', fx: 'user', options: 'user',
+  portfolio: 'user', watch: 'user',
   market: 'market',
-  analysis: 'ai', connection: 'ai', council: 'ai', daily_review: 'ai',
-  endpoint: 'ai', inference: 'ai', memory: 'ai', provider: 'ai',
+  connection: 'ai', daily_review: 'ai',
+  endpoint: 'ai', inference: 'ai', provider: 'ai',
   decimal: 'support',
 };
 export const serverApplicationOwners = {
-  analysis: 'ai', codex_bridge: 'ai', daily_review: 'ai', memory: 'ai', model_settings: 'ai',
+  codex_bridge: 'ai', daily_review: 'ai', model_settings: 'ai',
   fx: 'user', portfolio: 'user', prices: 'user', watch: 'user',
   watch_catalog: 'user', dividend_calendar: 'user', watch_export: 'user',
   announcements: 'market', public_prices: 'market', watch_market: 'market', dividend_plans: 'market',
 };
 export const serverPortOwners = {
-  account: 'support', ai_account: 'ai', ai_records: 'ai', analysis: 'ai', model: 'ai', market: 'market', user_account: 'user', user_records: 'user',
+  account: 'support', ai_account: 'ai', analysis: 'ai', model: 'ai', market: 'market', user_account: 'user', user_records: 'user',
 };
 export const serverHttpOwners = {
   context: 'assembly', error: 'assembly', policy: 'assembly',
-  portfolio: 'user', watch: 'user', evidence: 'user', methodology: 'user',
-  analysis: 'ai', daily_review: 'ai', memory: 'ai', model_settings: 'ai', codex_bridge: 'ai',
+  portfolio: 'user', watch: 'user',
+  daily_review: 'ai', model_settings: 'ai', codex_bridge: 'ai',
 };
 export const httpCapabilities = {
   'http/portfolio.rs': { context: 'PortfolioContext', ports: ['user_records::LedgerAccount', 'user_account::FxAccount', 'user_account::PortfolioAccount', 'user_account::PortfolioState'] },
   'http/watch.rs': { context: 'WatchContext', ports: ['user_records::WatchManagement', 'user_account::WatchAccount', 'account::AccountSession'] },
-  'http/evidence.rs': { context: 'EvidenceContext', ports: ['user_records::EvidenceAccount'] },
-  'http/methodology.rs': { context: 'MethodologyContext', ports: ['user_records::MethodologyAccount'] },
-  'http/analysis.rs': { context: 'AnalysisContext', ports: ['ai_records::AnalysisArchive'] },
   'http/daily_review.rs': { context: 'DailyReviewContext', ports: ['ai_account::DailyReviewAccount', 'account::AccountSession'] },
-  'http/memory.rs': { context: 'MemoryContext', ports: ['ai_account::MemoryAccount'] },
-  'http/model_settings.rs': { context: 'ModelSettingsContext', ports: ['ai_records::AnalysisPresets'] },
+  'http/model_settings.rs': { context: 'ModelSettingsContext', ports: [] },
   'http/codex_bridge.rs': { context: 'BridgeContext', ports: [] },
 };
 export function httpCapabilityViolation(source, target) {
@@ -136,7 +132,7 @@ export function serverBusinessViolation(source, target) {
   const owner = serverBusinessOwner(source);
   if (!owner) return;
   const [layer, module] = target.split('::');
-  if (['ai', 'context'].includes(layer)) return contractOwnerViolation(owner, 'ai');
+  if (layer === 'ai') return contractOwnerViolation(owner, 'ai');
   if (['application', 'ports'].includes(layer)) {
     const targetOwner = (layer === 'application' ? serverApplicationOwners : serverPortOwners)[module];
     if (!targetOwner) return 'cross-module imports must name an explicitly owned application or port';
@@ -170,12 +166,8 @@ export function clientBusinessViolation(source, target) {
 
 // Enforce the HTTP seams already split from the former mixed adapters.
 export const httpOwnedRoutes = {
-  'http/evidence.rs': ['/api/research-evidence'],
-  'http/methodology.rs': ['/api/investment-methodology'],
-  'http/analysis.rs': ['/api/analysis', '/api/analyses'],
   'http/daily_review.rs': ['/api/daily-review'],
-  'http/model_settings.rs': ['/api/model-config', '/api/model-key', '/api/analysis-settings'],
-  'http/memory.rs': ['/api/memory'],
+  'http/model_settings.rs': ['/api/model-config', '/api/model-key'],
   'http/codex_bridge.rs': ['/api/codex-bridge'],
   'http/watch.rs': ['/api/watch'],
   'http/portfolio.rs': ['/api/snapshot', '/api/profile', '/api/holdings', '/api/holding-trades', '/api/corporate-actions', '/api/financial-operations', '/api/daily-assets', '/api/portfolio', '/api/market-data', '/api/fx-settings'],

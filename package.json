@@ -24,15 +24,16 @@
     "test": "bash scripts/test.sh",
     "test:server": "node scripts/postgres-cluster.mjs cargo test --manifest-path server/Cargo.toml",
     "test:watch-data": "node scripts/test-watch-dividends-data.mjs",
-    "eval:qa": "node scripts/postgres-cluster.mjs cargo test --manifest-path server/Cargo.toml live_evidence_advice_evaluation -- --ignored --nocapture",
-    "eval:qa:score": "node scripts/qa-eval-score.mjs",
-    "test:qa-eval": "node --test scripts/qa-eval-score.test.mjs",
     "web:build": "node scripts/build-web.mjs",
     "server:check": "cargo check --manifest-path server/Cargo.toml",
     "test:hosted": "node scripts/postgres-cluster.mjs node scripts/test-hosted.mjs",
     "test:edge-cases": "node scripts/postgres-cluster.mjs node scripts/test-edge-cases.mjs",
     "test:financial": "node scripts/test-financial.mjs",
     "deploy": "bash deploy.sh",
-    "test:deploy": "node --test scripts/deploy-sources.test.mjs scripts/setup-domain.test.mjs && node scripts/test-deploy.mjs"
+    "test:deploy": "node --test scripts/deploy-sources.test.mjs scripts/setup-domain.test.mjs && node scripts/test-deploy.mjs",
+    "plugin:build": "node scripts/antigravity-plugin.mjs build",
+    "plugin:validate": "node scripts/antigravity-plugin.mjs validate",
+    "plugin:install": "node scripts/antigravity-plugin.mjs install",
+    "test:plugin": "node --test scripts/antigravity-plugin.test.mjs"
   }
 }

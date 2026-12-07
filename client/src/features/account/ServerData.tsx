@@ -173,54 +173,56 @@ export function ServerData({
             导入数据
           </h3>
           <div className="data-import-body">
-            <div
-              className="data-import-mode"
-              role="radiogroup"
-              aria-label="导入方式"
-              data-presentation="true"
-            >
-              {[
-                { replace: false, label: "导入到空账号" },
-                { replace: true, label: "覆盖当前账号" },
-              ].map((mode) => (
+            <div className="data-import-controls">
+              <div
+                className="data-import-mode"
+                role="radiogroup"
+                aria-label="导入方式"
+                data-presentation="true"
+              >
+                {[
+                  { replace: false, label: "导入到空账号" },
+                  { replace: true, label: "覆盖当前账号" },
+                ].map((mode) => (
+                  <label
+                    key={mode.label}
+                    className={replace === mode.replace ? "selected" : ""}
+                  >
+                    <input
+                      type="radio"
+                      name="data-import-mode"
+                      checked={replace === mode.replace}
+                      disabled={busy}
+                      onChange={() => setReplace(mode.replace)}
+                    />
+                    {mode.label}
+                  </label>
+                ))}
+              </div>
+              <div className="data-import-actions">
                 <label
-                  key={mode.label}
-                  className={replace === mode.replace ? "selected" : ""}
+                  className={`secondary file-import-button ${busy ? "disabled" : ""}`}
                 >
+                  {operation === "import" ? (
+                    <LoaderCircle size={16} className="spin" />
+                  ) : (
+                    <Upload size={16} />
+                  )}
+                  {operation === "import" ? "导入中…" : "选择 JSON 文件"}
                   <input
-                    type="radio"
-                    name="data-import-mode"
-                    checked={replace === mode.replace}
+                    type="file"
+                    accept="application/json,.json"
                     disabled={busy}
-                    onChange={() => setReplace(mode.replace)}
+                    onChange={(e) => void chooseFile(e.currentTarget)}
                   />
-                  {mode.label}
                 </label>
-              ))}
+              </div>
             </div>
             {replace && (
               <Callout tone="warning">
                 将替换当前账号的全部业务数据，不做合并；覆盖前会自动下载当前数据的备份。
               </Callout>
             )}
-            <div className="data-import-actions">
-              <label
-                className={`secondary file-import-button ${busy ? "disabled" : ""}`}
-              >
-                {operation === "import" ? (
-                  <LoaderCircle size={16} className="spin" />
-                ) : (
-                  <Upload size={16} />
-                )}
-                {operation === "import" ? "导入中…" : "选择 JSON 文件"}
-                <input
-                  type="file"
-                  accept="application/json,.json"
-                  disabled={busy}
-                  onChange={(e) => void chooseFile(e.currentTarget)}
-                />
-              </label>
-            </div>
           </div>
         </div>
       </section>

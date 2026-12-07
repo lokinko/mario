@@ -32,9 +32,8 @@
   --success-tint: #e5eee6;
   --focus-ring: var(--brand);
   --overlay: rgb(14 29 48 / 38%);
-  --material-bar: rgb(237 241 246 / 86%);
-  --material-pop: rgb(255 255 255 / 92%);
-  --material-blur: blur(20px) saturate(1.5);
+  --material-bar: rgb(237 241 246 / 96%);
+  --material-pop: #ffffff;
   --scrollbar-thumb: rgb(83 102 123 / 24%);
   --scrollbar-thumb-hover: rgb(83 102 123 / 44%);
   --font-sans:
@@ -66,7 +65,7 @@
   --radius-md: 12px;
   --radius-lg: 18px;
   --radius-xl: 24px;
-  --chrome-height: 56px;
+  --chrome-height: 44px;
   --tabbar-height: 0px;
   --shadow-card:
     0 1px 2px rgb(18 35 58 / 4%), 0 2px 8px -4px rgb(18 35 58 / 7%);
@@ -76,36 +75,15 @@
     0 0 0 1px rgb(18 35 58 / 6%), 0 4px 10px -2px rgb(18 35 58 / 8%),
     0 18px 40px -12px rgb(18 35 58 / 20%);
   --shadow-drawer: -24px 0 64px -16px rgb(18 35 58 / 22%);
-  --duration-hover: 140ms;
-  --duration-enter: 280ms;
+  --duration-hover: 120ms;
+  --duration-enter: 180ms;
   --ease: cubic-bezier(0.2, 0, 0, 1);
-  --ease-spring: cubic-bezier(0.34, 1.32, 0.64, 1);
+  --ease-spring: cubic-bezier(0.2, 0, 0, 1);
 }
 @media (max-width: 900px) {
   :root {
-    --chrome-height: calc(56px + env(safe-area-inset-top));
-    --tabbar-height: calc(60px + env(safe-area-inset-bottom));
-  }
-}
-@supports (transition-timing-function: linear(0, 1)) {
-  :root {
-    --ease-spring: linear(
-      0,
-      0.009,
-      0.035 2.1%,
-      0.141 4.4%,
-      0.723 12.9%,
-      0.938 16.7%,
-      1.017 19.4%,
-      1.067,
-      1.089 24.3%,
-      1.093 25.7%,
-      1.08 28.6%,
-      1.032 35.4%,
-      1.005 41.4%,
-      0.997 47.4%,
-      1
-    );
+    --chrome-height: calc(44px + env(safe-area-inset-top));
+    --tabbar-height: calc(54px + env(safe-area-inset-bottom));
   }
 }
 @media (prefers-color-scheme: dark) {
@@ -140,8 +118,8 @@
     --success: #7cb48f;
     --success-tint: #213027;
     --overlay: rgb(6 12 20 / 62%);
-    --material-bar: rgb(19 30 43 / 88%);
-    --material-pop: rgb(33 49 69 / 92%);
+    --material-bar: rgb(19 30 43 / 96%);
+    --material-pop: #213145;
     --scrollbar-thumb: rgb(159 177 200 / 22%);
     --scrollbar-thumb-hover: rgb(159 177 200 / 40%);
     --shadow-card: 0 1px 2px rgb(0 0 0 / 26%);
@@ -183,8 +161,8 @@
   --success: #7cb48f;
   --success-tint: #213027;
   --overlay: rgb(6 12 20 / 62%);
-  --material-bar: rgb(19 30 43 / 88%);
-  --material-pop: rgb(33 49 69 / 92%);
+  --material-bar: rgb(19 30 43 / 96%);
+  --material-pop: #213145;
   --scrollbar-thumb: rgb(159 177 200 / 22%);
   --scrollbar-thumb-hover: rgb(159 177 200 / 40%);
   --shadow-card: 0 1px 2px rgb(0 0 0 / 26%);

@@ -1,12 +1,12 @@
 # mario
 
-mario 是个人投资辅助工具，围绕用户财务与研究资料、公共市场数据、AI 分析三个功能域组织，帮助记录自身情况、跟踪市场并基于授权资料开展投资讨论。
+mario 是个人投资辅助工具，围绕用户财务与买点观察、公共市场数据、AI 每日复盘三个功能域组织，帮助记录自身资产情况、跟踪市场信号并自动汇总每日持仓与公告动态。
 
 | 功能域 | 职责 |
 | --- | --- |
-| 用户 | 账号、持仓与真实成交、现金与估值、观察列表、研究资料、方法论与复盘 |
-| 市场 | 公共证券信息、价格、汇率、分红，以及数据采集、缓存与来源 |
-| AI | 授权上下文、分析与评议、历史与记忆、模型连接与执行 |
+| 用户 | 账号、持仓与真实成交、现金与估值、买点观察与分红日历 |
+| 市场 | 公共证券信息、价格、汇率、分红、法定公告，以及数据采集、缓存与来源 |
+| AI | 每日自动复盘信息流、公开红利观察样本解读、模型连接与执行 |
 
 当前技术栈为 React Web、Rust API 和 PostgreSQL。业务规则、代码边界与已采纳但尚未实现的行为，通过[文档索引](docs/README.md)查询。
 
@@ -21,9 +21,26 @@ npm run install:all
 npm run dev
 ```
 
-启动后打开终端显示的 Vite 地址（默认端口 1420），在浏览器注册开发账号。开发脚本启动 PostgreSQL、Rust API 与前端，数据和开发专用凭据保存在 `.runtime/dev`，重启后保留。本地分析在 API 进程内执行。启动行为见[开发脚本](scripts/dev.mjs)。
+启动后打开终端显示的 Vite 地址（默认端口 1420），在浏览器注册开发账号。开发脚本启动 PostgreSQL、Rust API 与前端，数据和开发专用凭据保存在 `.runtime/dev`，重启后保留。本地每日复盘推理在 API 进程内执行。启动行为见[开发脚本](scripts/dev.mjs)。
 
 登录页可直接打开「红利观察」，免登录查询历史样本并保存带二维码的分红卡。部署后，卡片二维码使用站点的域名和部署前缀。
+
+## Antigravity 插件安装与使用
+
+Mario 提供符合 Antigravity 插件规范的本地工作台插件包（见[插件清单](plugin/plugin.json)、[技能说明](plugin/skills/mario/SKILL.md)与[构建安装脚本](scripts/antigravity-plugin.mjs)），支持在 Antigravity 中直接启停本地 Mario 服务，并自动探测本机 `agy` CLI 注入 Antigravity 原生模型通道（免配置 API Key）。
+
+在仓库根目录执行：
+
+```bash
+npm run plugin:validate
+npm run plugin:build
+npm run plugin:install
+```
+
+- `npm run plugin:validate`：调用 `agy plugin validate --strict plugin` 校验插件清单、MCP 配置与技能文件。
+- `npm run plugin:build`：构建前端与 `mario-server`，组装自包含插件产物到 `outputs/antigravity-plugin/` 并执行严格校验。
+- `npm run plugin:install`：构建并调用 `agy plugin install` 安装到本机 Antigravity 插件目录（支持 `--dry-run` 仅预览命令）。
+- 安装后可在 Antigravity 中直接触发 `open_mario`、`mario_status`、`list_antigravity_models` 与 `stop_mario`；本地 PostgreSQL 数据与密钥保存在 `${PLUGIN_DATA}`（默认 `~/.mario-plugin`），不绕过 Mario 账号登录与资料授权边界。
 
 ## 部署入口
 

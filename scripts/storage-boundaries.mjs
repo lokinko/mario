@@ -3,11 +3,11 @@ export const storageOwners = {
   account_access: 'assembly', settings: 'assembly', schema: 'assembly',
   sync_format: 'assembly', sync_store: 'assembly', sync_validation: 'assembly', watchlist_import: 'assembly',
   'settings/user': 'user', 'settings/ai': 'ai',
-  amounts: 'user', cash: 'user', corporate: 'user', daily: 'user', evidence: 'user', financial: 'user',
-  fx: 'user', methodology: 'user', options: 'user', portfolio: 'user', public_watch: 'user',
+  amounts: 'user', cash: 'user', corporate: 'user', daily: 'user', financial: 'user',
+  fx: 'user', options: 'user', portfolio: 'user', public_watch: 'user',
   snapshot: 'user', trades: 'user',
   user_access: 'user', user_records: 'user', validation: 'user', watch: 'user',
-  ai_access: 'ai', ai_records: 'ai', analysis_history: 'ai', daily_review: 'ai', memory: 'ai', model_settings: 'ai', secrets: 'ai',
+  ai_access: 'ai', daily_review: 'ai', model_settings: 'ai', secrets: 'ai',
   public_announcements: 'market', public_prices: 'market', public_dividends: 'market', public_dividend_plans: 'market',
 };
 export function storageOwner(source) {
@@ -22,10 +22,9 @@ export function storageOwner(source) {
 export const tableOwners = Object.fromEntries(Object.entries({
   user: ['cash_state', 'corporate_actions', 'daily_entries', 'daily_settings', 'daily_totals',
     'financial_journal', 'financial_operations', 'holding_amounts', 'holding_options', 'holding_trades',
-    'holding_valuations', 'holdings', 'profile',
-    'research_attachments', 'research_evidence', 'trading_quarantine',
+    'holding_valuations', 'holdings', 'profile', 'trading_quarantine',
     'watch_catalog', 'watch_dividends', 'watch_entries', 'watch_observations', 'watch_snapshots'],
-  ai: ['analyses', 'analysis_memories', 'daily_review_items', 'daily_review_runs'],
+  ai: ['daily_review_items', 'daily_review_runs'],
   market: ['announcement_snapshots', 'dividend_histories', 'dividend_plan_snapshots', 'price_fetch_days', 'price_histories', 'price_monitor_days', 'price_universe'],
   shared: ['settings', 'data_revision'],
 }).flatMap(([owner, names]) => names.map(name => [name, owner])));
@@ -48,7 +47,7 @@ export function storageImportViolation(source, target) {
     return 'owned repositories import only their domain helpers or explicit shared metadata and validation';
 }
 
-export const settingsSqlFiles = new Set(['db/fx.rs', 'db/watch/rules.rs', 'db/memory.rs', 'db/model_settings.rs']);
+export const settingsSqlFiles = new Set(['db/fx.rs', 'db/watch/rules.rs', 'db/model_settings.rs']);
 const transactionCoordinators = new Set(['db.rs', 'db/schema.rs', 'db/sync_store.rs']);
 export function sqlTableAccess(sql) {
   const accesses = [];
@@ -82,8 +81,8 @@ export function sqlStorageViolations(source, sql) {
       if (!settingsSqlFiles.has(source)) issues.push('settings SQL belongs in typed settings storage');
       for (const match of sql.matchAll(/\b(?:key\s*=|VALUES\s*\()\s*'([^']+)'/gi)) {
         const key = match[1];
-        const keyOwner = /^(?:fx\.(?:book|quote)\.|investment\.methodology$|watch\.rules$)/.test(key) ? 'user'
-          : /^(?:model\.|secret\.model$|analysis\.settings$|memory\.dream_state$|daily_review\.settings$)/.test(key) ? 'ai' : undefined;
+        const keyOwner = /^(?:fx\.(?:book|quote)\.|watch\.rules$)/.test(key) ? 'user'
+          : /^(?:model\.|secret\.model$|daily_review\.settings$)/.test(key) ? 'ai' : undefined;
         if (keyOwner !== owner) issues.push(`setting key ${key} does not belong to ${owner}`);
       }
     }
@@ -94,10 +93,10 @@ export function sqlStorageViolations(source, sql) {
 }
 
 export const settingMethodOwners = {
-  user_setting: 'user', set_user_setting: 'user', ai_setting: 'ai', set_ai_setting: 'ai', delete_ai_setting: 'ai',
+  user_setting: 'user', ai_setting: 'ai', set_ai_setting: 'ai', delete_ai_setting: 'ai',
   export_sync_data: 'backup', import_sync_data: 'backup', import_account_data: 'backup', is_empty_for_import: 'backup',
 };
-const aiUserReads = new Set(['snapshot', 'investment_methodology', 'research_evidence', 'watch_board', 'daily_history']);
+const aiUserReads = new Set(['snapshot', 'watch_board', 'daily_history']);
 export function storageMethodViolation(source, name, targetOwner) {
   const owner = storageOwner(source);
   if (!['user', 'ai'].includes(owner) || !targetOwner || targetOwner === 'assembly') return;

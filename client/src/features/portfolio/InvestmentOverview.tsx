@@ -1,6 +1,5 @@
 import { Money } from "../../components/AmountPrivacy";
 import { Callout } from "../../components/Callout";
-import { Card } from "antd";
 import { Badge } from "../../components/Badge";
 import type { Holding, Snapshot } from "../../types/user";
 import { formatMoney, formatPercent, formatSigned } from "../../lib/format";
@@ -51,37 +50,38 @@ export function InvestmentOverview({
               ? (Number(totals[key].value) / totalAssets) * 100
               : null;
           return (
-            <Card key={key} size="small" className="portfolio-metric-card">
-              <article className={"investment-overview-metric metric-" + key}>
-                <span>
-                  {cash ? "存款与现金" : labels[key]}{" "}
-                  <small>{baseCurrency}</small>
+            <article
+              key={key}
+              className={"investment-overview-metric metric-" + key}
+            >
+              <span>
+                {cash ? "存款与现金" : labels[key]}{" "}
+                <small>{baseCurrency}</small>
+              </span>
+              <Money
+                as="strong"
+                className={`num ${key === "unrealized" || key === "realized" ? (Number(totals[key].value) === 0 ? "" : Number(totals[key].value) > 0 ? "gain" : "loss") : ""}`}
+              >
+                {totals[key].value == null
+                  ? "—"
+                  : key === "unrealized" || key === "realized"
+                    ? formatSigned(totals[key].value!, (value) =>
+                        formatMoney(value, baseCurrency),
+                      )
+                    : formatMoney(totals[key].value!, baseCurrency)}
+              </Money>
+              {ratioPct != null && (
+                <small className="investment-metric-ratio">
+                  占总资产{" "}
+                  <span className="num">{formatPercent(ratioPct)}</span>
+                </small>
+              )}
+              {totals[key].missing > 0 && (
+                <span className="metric-missing">
+                  <Badge>待补 {totals[key].missing}</Badge>
                 </span>
-                <Money
-                  as="strong"
-                  className={`num ${key === "unrealized" || key === "realized" ? (Number(totals[key].value) === 0 ? "" : Number(totals[key].value) > 0 ? "gain" : "loss") : ""}`}
-                >
-                  {totals[key].value == null
-                    ? "—"
-                    : key === "unrealized" || key === "realized"
-                      ? formatSigned(totals[key].value!, (value) =>
-                          formatMoney(value, baseCurrency),
-                        )
-                      : formatMoney(totals[key].value!, baseCurrency)}
-                </Money>
-                {ratioPct != null && (
-                  <small className="investment-metric-ratio">
-                    占总资产{" "}
-                    <span className="num">{formatPercent(ratioPct)}</span>
-                  </small>
-                )}
-                {totals[key].missing > 0 && (
-                  <span className="metric-missing">
-                    <Badge>待补 {totals[key].missing}</Badge>
-                  </span>
-                )}
-              </article>
-            </Card>
+              )}
+            </article>
           );
         })}
       </div>

@@ -12,11 +12,23 @@ use argon2::{
 pub(crate) use openai::{OpenAiAttempt, OpenAiIdentity};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::sync::Mutex;
+use std::collections::HashMap;
+use std::sync::{Mutex, RwLock};
 use std::time::{Duration, Instant};
 
 const AUTH_SCHEMA: &str = "mario_auth";
 const HEALTH_CHECK_INTERVAL: Duration = Duration::from_secs(5);
+const SESSION_CACHE_TTL: Duration = Duration::from_secs(45);
+const MAX_SESSION_CACHE_ENTRIES: usize = 512;
+const AUTH_READ_POOL_IDLE: usize = 4;
+
+#[derive(Clone)]
+struct CachedSession {
+    user_id: String,
+    is_superuser: bool,
+    expires_at: i64,
+    cached_at: Instant,
+}
 
 struct PooledConn {
     connection: Connection,
@@ -26,6 +38,8 @@ struct PooledConn {
 pub struct Accounts {
     connection: Mutex<PooledConn>,
     read_pool: crate::storage::ConnectionPool,
+    session_cache: RwLock<HashMap<String, CachedSession>>,
+    auth_db_queries: std::sync::atomic::AtomicUsize,
     pub url: String,
     schema: String,
     dummy_hash: String,
@@ -104,13 +118,15 @@ impl Accounts {
             "SELECT pg_advisory_unlock(hashtextextended('{schema}',0));"
         ))?;
         let dummy_hash = hash_password("unused-dummy-password")?;
-        let read_pool = crate::storage::ConnectionPool::new(url.clone(), 8);
+        let read_pool = crate::storage::ConnectionPool::new(url.clone(), AUTH_READ_POOL_IDLE);
         Ok(Self {
             connection: Mutex::new(PooledConn {
                 connection,
                 last_ok: Instant::now(),
             }),
             read_pool,
+            session_cache: RwLock::new(HashMap::new()),
+            auth_db_queries: std::sync::atomic::AtomicUsize::new(0),
             url,
             schema,
             dummy_hash,
@@ -203,14 +219,33 @@ impl Accounts {
     pub(crate) fn authenticate_with_role(&self, token: &str) -> AppResult<(String, bool)> {
         let token_hash = digest(token);
         let now = chrono::Utc::now().timestamp();
+        if let Some(cached) = self
+            .session_cache
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(&token_hash)
+            .cloned()
+        {
+            if cached.cached_at.elapsed() < SESSION_CACHE_TTL && cached.expires_at > now {
+                return Ok((cached.user_id, cached.is_superuser));
+            }
+        }
+        self.auth_db_queries
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let query = |conn: &Connection| {
             conn.query_row(
-                "SELECT s.user_id, u.is_superuser
+                "SELECT s.user_id, u.is_superuser, s.expires_at
                  FROM sessions s
                  JOIN users u ON u.id = s.user_id
                  WHERE s.token_hash=$1 AND s.expires_at>$2",
                 params![token_hash.as_str(), now],
-                |r| Ok((r.get::<_, String>(0)?, r.get::<_, bool>(1)?)),
+                |r| {
+                    Ok((
+                        r.get::<_, String>(0)?,
+                        r.get::<_, bool>(1)?,
+                        r.get::<_, i64>(2)?,
+                    ))
+                },
             )
         };
         let result = match self.read_pool.acquire(&self.schema) {
@@ -225,10 +260,38 @@ impl Accounts {
             },
             Err(error) => Err(error),
         };
-        result.map_err(|error| match error {
+        let (user_id, is_superuser, expires_at) = result.map_err(|error| match error {
             crate::storage::Error::QueryReturnedNoRows => AppError::Auth("请重新登录".into()),
             error => error.into(),
-        })
+        })?;
+        let mut cache = self
+            .session_cache
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if cache.len() >= MAX_SESSION_CACHE_ENTRIES {
+            cache.retain(|_, entry| {
+                entry.cached_at.elapsed() < SESSION_CACHE_TTL && entry.expires_at > now
+            });
+            if cache.len() >= MAX_SESSION_CACHE_ENTRIES {
+                if let Some(oldest_key) = cache
+                    .iter()
+                    .min_by_key(|(_, entry)| entry.cached_at)
+                    .map(|(key, _)| key.clone())
+                {
+                    cache.remove(&oldest_key);
+                }
+            }
+        }
+        cache.insert(
+            token_hash,
+            CachedSession {
+                user_id: user_id.clone(),
+                is_superuser,
+                expires_at,
+                cached_at: Instant::now(),
+            },
+        );
+        Ok((user_id, is_superuser))
     }
     #[cfg(test)]
     pub(crate) fn is_superuser(&self, user_id: &str) -> AppResult<bool> {
@@ -239,9 +302,33 @@ impl Accounts {
             |row| row.get(0),
         )?)
     }
+    #[cfg(test)]
+    pub(crate) fn auth_db_queries(&self) -> usize {
+        self.auth_db_queries
+            .load(std::sync::atomic::Ordering::Relaxed)
+    }
+    #[cfg(test)]
+    pub(crate) fn expire_session_cache_for_test(&self) {
+        let expired = Instant::now() - SESSION_CACHE_TTL - Duration::from_secs(1);
+        for entry in self
+            .session_cache
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .values_mut()
+        {
+            entry.cached_at = expired;
+        }
+    }
     pub fn logout(&self, token: &str) -> AppResult<()> {
-        self.conn()?
-            .execute("DELETE FROM sessions WHERE token_hash=$1", [digest(token)])?;
+        let token_hash = digest(token);
+        self.conn()?.execute(
+            "DELETE FROM sessions WHERE token_hash=$1",
+            [token_hash.as_str()],
+        )?;
+        self.session_cache
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(&token_hash);
         Ok(())
     }
     pub fn reset_password(&self, email: &str, password: &str) -> AppResult<()> {
@@ -263,6 +350,10 @@ impl Accounts {
         )?;
         tx.execute("DELETE FROM sessions WHERE user_id=$1", [id.as_str()])?;
         tx.commit()?;
+        self.session_cache
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .retain(|_, entry| entry.user_id != id);
         Ok(())
     }
 }
@@ -530,6 +621,59 @@ mod tests {
     }
 
     #[test]
+    fn authenticate_with_role_caches_sessions_and_invalidates_on_logout_and_reset() {
+        let accounts = accounts();
+        let first = accounts
+            .register(&Credentials {
+                email: "auth-cache@example.test".into(),
+                password: "long-password-1234".into(),
+            })
+            .unwrap();
+        let second = accounts
+            .login(&Credentials {
+                email: "auth-cache@example.test".into(),
+                password: "long-password-1234".into(),
+            })
+            .unwrap();
+        assert_eq!(accounts.auth_db_queries(), 0);
+        assert_eq!(
+            accounts.authenticate_with_role(&first.token).unwrap(),
+            (first.user_id.clone(), false)
+        );
+        assert_eq!(accounts.auth_db_queries(), 1);
+        // Repeated requests hit the bounded in-memory session cache without querying PostgreSQL.
+        for _ in 0..5 {
+            assert_eq!(
+                accounts.authenticate_with_role(&first.token).unwrap(),
+                (first.user_id.clone(), false)
+            );
+        }
+        assert_eq!(accounts.auth_db_queries(), 1);
+        assert_eq!(
+            accounts.authenticate_with_role(&second.token).unwrap(),
+            (first.user_id.clone(), false)
+        );
+        assert_eq!(accounts.auth_db_queries(), 2);
+
+        // Logout immediately evicts only that token; other sessions remain cached.
+        accounts.logout(&first.token).unwrap();
+        assert!(accounts.authenticate_with_role(&first.token).is_err());
+        assert_eq!(accounts.auth_db_queries(), 3);
+        assert_eq!(
+            accounts.authenticate_with_role(&second.token).unwrap(),
+            (first.user_id.clone(), false)
+        );
+        assert_eq!(accounts.auth_db_queries(), 3);
+
+        // Password reset immediately revokes all cached sessions for that user.
+        accounts
+            .reset_password("auth-cache@example.test", "new-long-password-5678")
+            .unwrap();
+        assert!(accounts.authenticate_with_role(&second.token).is_err());
+        assert_eq!(accounts.auth_db_queries(), 4);
+    }
+
+    #[test]
     fn authenticate_with_role_reflects_cross_replica_revocation_role_changes_and_disconnect_recovery(
     ) {
         let accounts = accounts();
@@ -550,7 +694,7 @@ mod tests {
             replica.authenticate_with_role(&registered.token).unwrap(),
             (registered.user_id.clone(), false)
         );
-        // Immediate role promotion/demotion via SQL is reflected across replicas at once.
+        // External role promotion via SQL is reflected across replicas once the short TTL expires.
         accounts
             .conn()
             .unwrap()
@@ -559,24 +703,27 @@ mod tests {
                 [registered.user_id.as_str()],
             )
             .unwrap();
+        replica.expire_session_cache_for_test();
         assert_eq!(
             replica.authenticate_with_role(&registered.token).unwrap(),
             (registered.user_id.clone(), true)
         );
-        // Logout on one replica immediately invalidates only that token on another replica.
+        // Logout on one replica revokes the token locally and across replicas after TTL expiry.
         accounts.logout(&registered.token).unwrap();
+        replica.expire_session_cache_for_test();
         assert!(replica.authenticate_with_role(&registered.token).is_err());
         assert_eq!(
             replica.authenticate_with_role(&second.token).unwrap(),
             (registered.user_id.clone(), true)
         );
-        // Password reset on one replica/CLI immediately revokes all sessions on another replica.
+        // Password reset on one replica/CLI revokes all sessions across replicas after TTL expiry.
         accounts
             .reset_password("auth-edge@example.test", "new-long-password-5678")
             .unwrap();
+        replica.expire_session_cache_for_test();
         assert!(replica.authenticate_with_role(&second.token).is_err());
 
-        // Expired sessions are rejected immediately.
+        // Expired sessions are rejected once uncached or expired.
         let fresh = accounts
             .login(&Credentials {
                 email: "auth-edge@example.test".into(),
@@ -595,6 +742,7 @@ mod tests {
                 [digest(&fresh.token)],
             )
             .unwrap();
+        replica.expire_session_cache_for_test();
         assert!(replica.authenticate_with_role(&fresh.token).is_err());
 
         // Read-only authentication recovers automatically if PostgreSQL terminates the backend.
@@ -605,7 +753,8 @@ mod tests {
             })
             .unwrap();
         let pid = replica
-            .conn()
+            .read_pool
+            .acquire(&replica.schema)
             .unwrap()
             .query_row("SELECT pg_backend_pid()", [], |r| r.get::<_, i64>(0))
             .unwrap();

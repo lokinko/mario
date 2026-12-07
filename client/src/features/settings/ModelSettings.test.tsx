@@ -8,6 +8,7 @@ import {
 } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { ModelSettings } from "./ModelSettings";
+import { DisplayPreferences } from "../../components/DisplayPreferences";
 import * as settingsApi from "../../api/settings";
 
 vi.mock("../../api/settings", () => ({
@@ -17,6 +18,23 @@ vi.mock("../../api/settings", () => ({
   }),
   fetchAccountModels: vi.fn().mockResolvedValue({
     models: ["existing-model", "gpt-5.4"],
+  }),
+  getAntigravityStatus: vi.fn().mockResolvedValue({
+    available: true,
+    defaultModel: "gemini-4-neon-high",
+    models: [
+      {
+        model: "gemini-4-neon-high",
+        displayName: "Gemini 4 Neon (High)",
+        isDefault: true,
+      },
+      {
+        model: "claude-opus-5-5-high",
+        displayName: "Claude Opus 5.5 (High)",
+        isDefault: false,
+      },
+    ],
+    error: null,
   }),
   saveModelConfig: vi
     .fn()
@@ -133,7 +151,62 @@ it("offers local ChatGPT OAuth only through the paired bridge", () => {
     "openai-responses",
     "anthropic",
     "codex-bridge",
+    "antigravity",
   ]);
+});
+
+it("switches to Antigravity native provider without API key or base URL, saves selection, and tests saved connection", async () => {
+  vi.mocked(settingsApi.testModelConnection).mockResolvedValue({
+    ok: true,
+    model: "claude-opus-5-5-high",
+    latencyMs: 320,
+  });
+  const onUpdate = vi.fn();
+  const { rerender } = render(
+    <ModelSettings model={existingModel} onUpdate={onUpdate} flash={vi.fn()} />,
+  );
+
+  fireEvent.change(screen.getByLabelText("模型接口"), {
+    target: { value: "antigravity" },
+  });
+
+  expect(screen.queryByLabelText("API Base URL")).toBeNull();
+  expect(screen.queryByLabelText("API Key")).toBeNull();
+
+  await screen.findByRole("option", { name: "Gemini 4 Neon (High) · 默认" });
+  expect((screen.getByLabelText("模型名称") as HTMLSelectElement).value).toBe(
+    "gemini-4-neon-high",
+  );
+
+  fireEvent.change(screen.getByLabelText("模型名称"), {
+    target: { value: "claude-opus-5-5-high" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "保存配置" }));
+  await waitFor(() => expect(onUpdate).toHaveBeenCalled());
+  expect(settingsApi.saveModelConfig).toHaveBeenCalledWith({
+    source: "account",
+    provider: "antigravity",
+    baseUrl: "antigravity://local",
+    model: "claude-opus-5-5-high",
+    apiKey: undefined,
+  });
+
+  rerender(
+    <ModelSettings
+      model={{
+        source: "account",
+        provider: "antigravity",
+        baseUrl: "antigravity://local",
+        model: "claude-opus-5-5-high",
+        hasApiKey: true,
+      }}
+      onUpdate={onUpdate}
+      flash={vi.fn()}
+    />,
+  );
+  expect(screen.queryByRole("button", { name: "移除密钥" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "测试已保存连接" }));
+  expect(await screen.findByText(/claude-opus-5-5-high · 320 ms/)).toBeTruthy();
 });
 
 it("locks configuration and key writes during a connection test and releases them on failure", async () => {
@@ -288,4 +361,43 @@ it("does not copy the site default model into personal model selection when swit
   expect((screen.getByLabelText("模型名称") as HTMLSelectElement).value).toBe(
     "",
   );
+});
+
+it("avoids duplicate tab headings and groups display preferences with account settings", () => {
+  const setPnl = vi.fn();
+  const setTheme = vi.fn();
+  render(
+    <ModelSettings
+      model={existingModel}
+      accountSettings={<div data-testid="account-block">账号区</div>}
+      displaySettings={
+        <DisplayPreferences
+          pnl="cn"
+          theme="system"
+          setPnl={setPnl}
+          setTheme={setTheme}
+        />
+      }
+      onUpdate={vi.fn()}
+      flash={vi.fn()}
+    />,
+  );
+  expect(screen.getAllByRole("tab").map((tab) => tab.textContent)).toEqual([
+    "模型连接",
+    "账号与数据",
+  ]);
+  expect(screen.queryByRole("heading", { name: "模型连接" })).toBeNull();
+  expect(screen.getByRole("region", { name: "模型连接" })).toBeTruthy();
+  fireEvent.click(screen.getByRole("tab", { name: "账号与数据" }));
+  expect(screen.getByTestId("account-block")).toBeTruthy();
+  expect(screen.queryByRole("heading", { name: "显示偏好" })).toBeNull();
+  expect(screen.getByRole("region", { name: "显示偏好" })).toBeTruthy();
+  fireEvent.change(screen.getByLabelText("外观主题"), {
+    target: { value: "dark" },
+  });
+  fireEvent.change(screen.getByLabelText("涨跌色"), {
+    target: { value: "intl" },
+  });
+  expect(setTheme).toHaveBeenCalledWith("dark");
+  expect(setPnl).toHaveBeenCalledWith("intl");
 });

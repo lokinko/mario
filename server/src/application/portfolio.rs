@@ -214,6 +214,7 @@ mod integration_tests {
 mod dividend_income_tests {
     use super::*;
     use crate::models::market::dividends::{DividendBasis, DividendEvent, DividendHistory};
+    use crate::ports::user_account::{FxAccount, ValuationAccount};
     use chrono::NaiveDate;
 
     struct Offline(Option<DividendHistory>);
@@ -266,61 +267,286 @@ mod dividend_income_tests {
         assert_eq!(unknown.value, "0");
         assert_eq!(unknown.missing, vec!["测试电力".to_string()]);
     }
+
+    struct CountingPortfolio<'a> {
+        inner: &'a Database,
+        snapshot_calls: std::sync::atomic::AtomicUsize,
+    }
+    impl crate::ports::account::AccountSession for CountingPortfolio<'_> {
+        fn lock_account(&self) -> AppResult<impl Send + '_> {
+            self.inner.lock_account()
+        }
+        fn without_account_lock<T>(
+            &self,
+            work: impl std::future::Future<Output = T>,
+        ) -> impl std::future::Future<Output = AppResult<T>> {
+            self.inner.without_account_lock(work)
+        }
+    }
+    impl PortfolioState for CountingPortfolio<'_> {
+        fn snapshot(&self) -> AppResult<Snapshot> {
+            self.snapshot_calls
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            self.inner.snapshot()
+        }
+        fn revision(&self) -> AppResult<String> {
+            self.inner.revision()
+        }
+        fn require_revision(&self, expected: &str) -> AppResult<()> {
+            self.inner.require_revision(expected)
+        }
+    }
+    impl FxAccount for CountingPortfolio<'_> {
+        fn fx_book(&self, base: &str) -> AppResult<crate::models::fx::FxBook> {
+            self.inner.fx_book(base)
+        }
+        fn cached_fx_quote(
+            &self,
+            from: &str,
+            to: &str,
+            on_date: &str,
+        ) -> AppResult<Option<crate::models::market::quotes::FxRateQuote>> {
+            self.inner.cached_fx_quote(from, to, on_date)
+        }
+        fn save_fx_book(&self, book: &crate::models::fx::FxBook) -> AppResult<()> {
+            self.inner.save_fx_book(book)
+        }
+    }
+    impl ValuationAccount for CountingPortfolio<'_> {
+        fn register_corporate_actions(
+            &self,
+            id: &str,
+            quote: &crate::models::market::quotes::SecurityPriceQuote,
+        ) -> AppResult<bool> {
+            self.inner.register_corporate_actions(id, quote)
+        }
+        fn apply_verified_holding_valuation(
+            &self,
+            id: &str,
+            quantity: f64,
+            quote: &crate::models::market::quotes::SecurityPriceQuote,
+        ) -> AppResult<Snapshot> {
+            self.inner
+                .apply_verified_holding_valuation(id, quantity, quote)
+        }
+    }
+    impl PortfolioAccount for CountingPortfolio<'_> {
+        fn set_fx_override(
+            &self,
+            input: &crate::models::fx::FxOverrideInput,
+        ) -> AppResult<crate::models::fx::FxBook> {
+            self.inner.set_fx_override(input)
+        }
+        fn add_holding(&self, input: &HoldingInput) -> AppResult<Snapshot> {
+            self.inner.add_holding(input)
+        }
+        fn update_holding(&self, id: &str, input: &HoldingInput) -> AppResult<Snapshot> {
+            self.inner.update_holding(id, input)
+        }
+        fn ensure_daily(
+            &self,
+            input: &crate::models::daily::EnsureInput,
+        ) -> AppResult<crate::models::daily::DailyHistory> {
+            self.inner.ensure_daily(input)
+        }
+        fn daily_history(
+            &self,
+            query: &crate::models::daily::HistoryQuery,
+        ) -> AppResult<crate::models::daily::DailyHistory> {
+            self.inner.daily_history(query)
+        }
+        fn trailing_dividends(
+            &self,
+            histories: &std::collections::BTreeMap<String, DividendHistory>,
+            today: NaiveDate,
+        ) -> AppResult<crate::models::accounting::DividendIncome> {
+            self.inner.trailing_dividends(histories, today)
+        }
+        fn trailing_dividends_for_snapshot(
+            &self,
+            snapshot: &Snapshot,
+            histories: &std::collections::BTreeMap<String, DividendHistory>,
+            today: NaiveDate,
+        ) -> AppResult<crate::models::accounting::DividendIncome> {
+            self.inner
+                .trailing_dividends_for_snapshot(snapshot, histories, today)
+        }
+    }
+
+    struct SlowStaleProvider {
+        seed: DividendHistory,
+        refresh_calls: std::sync::atomic::AtomicUsize,
+    }
+    #[async_trait::async_trait]
+    impl crate::ports::market::SecurityMarketProvider for SlowStaleProvider {
+        fn dividend_seed(&self, _: &str, _: NaiveDate) -> Option<DividendHistory> {
+            Some(self.seed.clone())
+        }
+        async fn dividends(&self, _: &str, _: NaiveDate) -> AppResult<DividendHistory> {
+            self.refresh_calls
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            tokio::time::sleep(std::time::Duration::from_secs(10)).await;
+            Ok(self.seed.clone())
+        }
+    }
+
+    #[tokio::test]
+    async fn dividend_income_reads_snapshot_once_and_does_not_block_on_stale_seed_refresh() {
+        let db = account();
+        let counting = CountingPortfolio {
+            inner: &db,
+            snapshot_calls: std::sync::atomic::AtomicUsize::new(0),
+        };
+        let yesterday = super::super::dividend_calendar::today() - chrono::Duration::days(1);
+        let stale = DividendHistory {
+            basis: DividendBasis {
+                as_of: yesterday,
+                fetched_at: "2026-01-01T00:00:00Z".into(),
+            },
+            sources: vec![],
+            events: vec![DividendEvent {
+                report_date: None,
+                ex_date: yesterday - chrono::Duration::days(10),
+                cash_per_ten: "8".into(),
+                bonus_per_ten: "0".into(),
+                transfer_per_ten: "0".into(),
+            }],
+        };
+        let provider = Arc::new(SlowStaleProvider {
+            seed: stale,
+            refresh_calls: std::sync::atomic::AtomicUsize::new(0),
+        });
+        let started = std::time::Instant::now();
+        let income = dividend_income(&counting, provider.clone()).await.unwrap();
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(2),
+            "stale cached seed must return immediately without blocking on 10s refresh"
+        );
+        assert_eq!(income.value, "80");
+        assert!(income.missing.is_empty());
+        assert_eq!(
+            counting
+                .snapshot_calls
+                .load(std::sync::atomic::Ordering::SeqCst),
+            1,
+            "dividend_income must reuse the single snapshot instead of fetching it twice"
+        );
+        // Second immediate call deduplicates the inflight background refresh.
+        let second = dividend_income(&counting, provider.clone()).await.unwrap();
+        assert_eq!(second.value, "80");
+        tokio::task::yield_now().await;
+        assert!(
+            provider
+                .refresh_calls
+                .load(std::sync::atomic::Ordering::SeqCst)
+                <= 1
+        );
+    }
 }
 
 #[cfg(test)]
 #[path = "portfolio_quote_tests.rs"]
 mod quote_preview_tests;
 
-/// Today's public ex-dividend history per A-share holding; a failed refresh
-/// keeps the last stored history, whose past ex-dates remain valid.
+fn stale_dividend_refreshes(
+) -> &'static std::sync::Mutex<std::collections::HashSet<(String, chrono::NaiveDate)>> {
+    static INFLIGHT: std::sync::OnceLock<
+        std::sync::Mutex<std::collections::HashSet<(String, chrono::NaiveDate)>>,
+    > = std::sync::OnceLock::new();
+    INFLIGHT.get_or_init(|| std::sync::Mutex::new(std::collections::HashSet::new()))
+}
+
+fn spawn_background_dividend_refresh(
+    provider: Arc<dyn crate::ports::market::SecurityMarketProvider>,
+    symbol: String,
+    day: chrono::NaiveDate,
+) {
+    let key = (symbol.clone(), day);
+    {
+        let mut inflight = stale_dividend_refreshes()
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if !inflight.insert(key.clone()) {
+            return;
+        }
+    }
+    tokio::spawn(async move {
+        let result = tokio::time::timeout(
+            std::time::Duration::from_secs(15),
+            provider.dividends(&symbol, day),
+        )
+        .await;
+        match result {
+            Ok(Ok(_)) => {}
+            Ok(Err(error)) => {
+                tracing::warn!(symbol, %error, "background holding dividend refresh failed");
+            }
+            Err(_) => {
+                tracing::warn!(symbol, "background holding dividend refresh timed out");
+            }
+        }
+        stale_dividend_refreshes()
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(&key);
+    });
+}
+
+/// Today's public ex-dividend history per A-share holding.
+/// Holdings with a persisted historical seed return immediately from cache and refresh
+/// stale seeds asynchronously in the background without blocking page navigation.
 pub(crate) async fn dividend_income(
     db: &impl PortfolioAccount,
     provider: Arc<dyn crate::ports::market::SecurityMarketProvider>,
 ) -> AppResult<crate::models::accounting::DividendIncome> {
     let today = super::dividend_calendar::today();
-    let symbols = db
-        .snapshot()?
+    let snapshot = db.snapshot()?;
+    let symbols = snapshot
         .holdings
         .iter()
         .filter(|h| crate::models::accounting::has_public_dividends(h))
         .map(|h| h.symbol.clone())
         .collect::<std::collections::BTreeSet<_>>();
-    let mut tasks = tokio::task::JoinSet::new();
+    let symbol_list: Vec<String> = symbols.iter().cloned().collect();
+    let mut seeds = provider.dividend_seeds(&symbol_list, today);
+    let mut histories = std::collections::BTreeMap::new();
+    let mut missing_tasks = tokio::task::JoinSet::new();
     for symbol in symbols {
+        if let Some(seed) = seeds.remove(&symbol) {
+            if seed.basis.as_of < today {
+                spawn_background_dividend_refresh(provider.clone(), symbol.clone(), today);
+            }
+            histories.insert(symbol, seed);
+            continue;
+        }
         let provider = provider.clone();
-        tasks.spawn(async move {
-            let seed = provider.dividend_seed(&symbol, today);
-            let history = match seed {
-                Some(seed) if seed.basis.as_of == today => Some(seed),
-                seed => match tokio::time::timeout(
-                    std::time::Duration::from_secs(15),
-                    provider.dividends(&symbol, today),
-                )
-                .await
-                {
-                    Ok(Ok(history)) => Some(history),
-                    Ok(Err(error)) => {
-                        tracing::warn!(symbol, %error, "holding dividend history refresh failed");
-                        seed
-                    }
-                    Err(_) => {
-                        tracing::warn!(symbol, "holding dividend history refresh timed out");
-                        seed
-                    }
-                },
+        missing_tasks.spawn(async move {
+            let history = match tokio::time::timeout(
+                std::time::Duration::from_secs(15),
+                provider.dividends(&symbol, today),
+            )
+            .await
+            {
+                Ok(Ok(history)) => Some(history),
+                Ok(Err(error)) => {
+                    tracing::warn!(symbol, %error, "holding dividend history refresh failed");
+                    None
+                }
+                Err(_) => {
+                    tracing::warn!(symbol, "holding dividend history refresh timed out");
+                    None
+                }
             };
             (symbol, history)
         });
     }
-    let mut histories = std::collections::BTreeMap::new();
-    while let Some(joined) = tasks.join_next().await {
+    while let Some(joined) = missing_tasks.join_next().await {
         let (symbol, history) = joined.map_err(|e| crate::AppError::MarketData(e.to_string()))?;
         if let Some(history) = history {
             histories.insert(symbol, history);
         }
     }
-    db.trailing_dividends(&histories, today)
+    db.trailing_dividends_for_snapshot(&snapshot, &histories, today)
 }
 
 /// Allocation joins account holdings with the public catalogue's industries.
@@ -333,10 +559,11 @@ pub(crate) fn allocation(
         .accounting
         .as_ref()
         .ok_or_else(|| crate::AppError::Validation("缺少精确会计数据".into()))?;
+    let industries = catalog.industries()?;
     crate::models::accounting::allocation(
         &snapshot.holdings,
         accounting,
         &snapshot.profile.base_currency,
-        &catalog.industries()?,
+        &industries,
     )
 }

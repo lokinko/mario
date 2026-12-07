@@ -35,6 +35,7 @@ export function requestPolicy(path: string, method = "GET") {
           : resource === "/model-config/test"
             ? 300000
             : resource === "/model-config/models" ||
+                resource === "/model-config/antigravity" ||
                 resource === "/codex-bridge/oauth"
               ? 25000
               : resource === "/snapshot" ||

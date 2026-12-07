@@ -5,6 +5,15 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { getSnapshot } from "../api/portfolio";
 import { getModelConfig } from "../api/settings";
 import { SERVER_DATA_UPDATED } from "../lib/syncEvents";
+import { accountSession, resetAccountSession } from "../lib/accountSession";
+import {
+  clearSessionCacheForToken,
+  fetchSessionCache,
+  invalidateSessionCache,
+  readSessionCache,
+  readSessionCacheEntry,
+  writeSessionCache,
+} from "../lib/sessionCache";
 import type { ModelConfig } from "../types/ai";
 import type { Snapshot } from "../types/user";
 import fixture from "../test/emptySnapshot.json";
@@ -247,4 +256,52 @@ it("dispatches snapshot and model config refreshes concurrently in loadRemoteDat
   expect(result.current.snapshot).toBe(newer);
   expect(result.current.model?.model).toBe("parallel-model");
   expect(result.current.modelError).toBe("");
+});
+
+it("serves memory-first SWR cache entries, deduplicates in-flight reads, and cancels idle storage writes on sign-out", async () => {
+  vi.useFakeTimers();
+  const getItem = vi.spyOn(Storage.prototype, "getItem");
+  const setItem = vi.spyOn(Storage.prototype, "setItem");
+  const session = accountSession("mem-token", "/api");
+  try {
+    const payload = { companies: 263 };
+    writeSessionCache(session, "watch:catalog", payload, { persist: "idle" });
+    // Idle persistence must not synchronously block the main thread.
+    expect(setItem).not.toHaveBeenCalled();
+    // Subsequent reads return the exact in-memory object without hitting sessionStorage.
+    expect(readSessionCache(session, "watch:catalog")).toBe(payload);
+    expect(getItem).not.toHaveBeenCalled();
+
+    // Invalidating marks entry stale while preserving the value for SWR paint.
+    invalidateSessionCache(session, "watch:catalog");
+    const stale = readSessionCacheEntry(session, "watch:catalog");
+    expect(stale?.value).toBe(payload);
+    expect(stale?.stale).toBe(true);
+
+    // Concurrent fetches for the same key deduplicate to one loader invocation.
+    const pending = deferred<{ ok: number }>();
+    const loader = vi.fn().mockReturnValue(pending.promise);
+    const p1 = fetchSessionCache(session, "dailyReview:feed", loader, {
+      persist: "memory",
+    });
+    const p2 = fetchSessionCache(session, "dailyReview:feed", loader, {
+      persist: "memory",
+    });
+    expect(loader).toHaveBeenCalledTimes(1);
+    pending.resolve({ ok: 1 });
+    expect(await Promise.all([p1, p2])).toEqual([{ ok: 1 }, { ok: 1 }]);
+    expect(setItem).not.toHaveBeenCalled();
+
+    // Clearing the token cancels pending idle writes and invalidates live memory cache.
+    clearSessionCacheForToken("/api", "mem-token");
+    await vi.runAllTimersAsync();
+    expect(setItem).not.toHaveBeenCalled();
+    expect(readSessionCache(session, "watch:catalog")).toBeNull();
+  } finally {
+    vi.useRealTimers();
+    getItem.mockRestore();
+    setItem.mockRestore();
+    sessionStorage.clear();
+    resetAccountSession();
+  }
 });

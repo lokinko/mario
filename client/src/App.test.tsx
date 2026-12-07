@@ -740,3 +740,80 @@ it("clears the unsaved draft guard after saving financial profile", async () => 
   expect(confirm).not.toHaveBeenCalled();
   await screen.findByRole("heading", { name: "每日复盘" });
 });
+
+it("keeps core views mounted across switches without refetching portfolio, watch, or daily review data", async () => {
+  window.location.hash = "watch";
+  setWebToken("keepalive-token", undefined, { email: "perf@example.test" });
+  vi.spyOn(window, "scrollTo").mockImplementation(() => {});
+  vi.mocked(portfolioApi.getSnapshot).mockResolvedValue(
+    emptySnapshot as Awaited<ReturnType<typeof portfolioApi.getSnapshot>>,
+  );
+  vi.mocked(settingsApi.getModelConfig).mockResolvedValue({
+    provider: "openai-responses",
+    baseUrl: "https://api.openai.com/v1",
+    model: "test",
+    hasApiKey: true,
+  });
+  const getAllocation = vi
+    .spyOn(portfolioApi, "getAllocation")
+    .mockResolvedValue({
+      baseCurrency: "CNY",
+      byClass: [],
+      byIndustry: [],
+      missing: 0,
+    });
+  const getDividendIncome = vi
+    .spyOn(portfolioApi, "getDividendIncome")
+    .mockResolvedValue({
+      baseCurrency: "CNY",
+      since: "2025-11-16",
+      value: "0",
+      assetsPct: null,
+      missing: [],
+    });
+  try {
+    render(<App />);
+    await screen.findByRole("heading", { name: "买点观察" });
+    await waitFor(() =>
+      expect(watchApi.getWatchBoard).toHaveBeenCalledTimes(1),
+    );
+    await waitFor(() =>
+      expect(watchApi.getWatchCatalog).toHaveBeenCalledTimes(1),
+    );
+
+    const sidebar = screen.getByRole("complementary", { name: "主导航" });
+    fireEvent.click(within(sidebar).getByRole("button", { name: "我的情况" }));
+    await screen.findByRole("heading", { name: "我的情况" });
+    await waitFor(() => expect(getAllocation).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(getDividendIncome).toHaveBeenCalledTimes(1));
+    await waitFor(() =>
+      expect(portfolioApi.getDailyAssets).toHaveBeenCalledTimes(1),
+    );
+
+    fireEvent.click(within(sidebar).getByRole("button", { name: "每日复盘" }));
+    await screen.findByRole("heading", { name: "每日复盘" });
+    await waitFor(() =>
+      expect(dailyReviewApi.getDailyReviewFeed).toHaveBeenCalledTimes(1),
+    );
+
+    // Switching back and forth across kept-alive views must not re-fire cold requests.
+    fireEvent.click(within(sidebar).getByRole("button", { name: "买点观察" }));
+    expect(screen.getByRole("heading", { name: "买点观察" })).toBeTruthy();
+    fireEvent.click(within(sidebar).getByRole("button", { name: "我的情况" }));
+    expect(screen.getByRole("heading", { name: "我的情况" })).toBeTruthy();
+    fireEvent.click(within(sidebar).getByRole("button", { name: "每日复盘" }));
+    expect(screen.getByRole("heading", { name: "每日复盘" })).toBeTruthy();
+
+    expect(watchApi.getWatchBoard).toHaveBeenCalledTimes(1);
+    expect(watchApi.getWatchCatalog).toHaveBeenCalledTimes(1);
+    expect(getAllocation).toHaveBeenCalledTimes(1);
+    expect(getDividendIncome).toHaveBeenCalledTimes(1);
+    expect(portfolioApi.getDailyAssets).toHaveBeenCalledTimes(1);
+    expect(dailyReviewApi.getDailyReviewFeed).toHaveBeenCalledTimes(1);
+  } finally {
+    cleanup();
+    setWebToken();
+    localStorage.clear();
+    sessionStorage.clear();
+  }
+});

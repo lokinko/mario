@@ -1,9 +1,36 @@
 import { EmptyState } from "../../components/EmptyState";
 import { Button, Input, Tag } from "antd";
 import { Search } from "lucide-react";
-import { useCallback, useMemo, type ReactNode } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+  type ReactNode,
+} from "react";
 import type { Holding, Snapshot } from "../../types/user";
 import { isClosedHolding } from "./holdingMetrics";
+
+function useIsCompactViewport() {
+  const [compact, setCompact] = useState(() =>
+    typeof window !== "undefined" && typeof window.matchMedia === "function"
+      ? window.matchMedia("(max-width: 600px)").matches
+      : false,
+  );
+  useEffect(() => {
+    if (
+      typeof window === "undefined" ||
+      typeof window.matchMedia !== "function"
+    )
+      return;
+    const media = window.matchMedia("(max-width: 600px)");
+    const update = () => setCompact(media.matches);
+    update();
+    media.addEventListener?.("change", update);
+    return () => media.removeEventListener?.("change", update);
+  }, []);
+  return compact;
+}
 
 export type HoldingSort =
   "value-desc" | "value-asc" | "pnl-desc" | "pnl-asc" | "name";
@@ -43,6 +70,7 @@ export function HoldingsList({
   renderRow: (holding: Holding) => ReactNode;
   onRecordTrade: () => void;
 }) {
+  const compactViewport = useIsCompactViewport();
   const { search, sort, showClosed } = filters;
   const update = (changes: Partial<HoldingFilters>) =>
     onFiltersChange({ ...filters, ...changes });
@@ -132,8 +160,17 @@ export function HoldingsList({
       </p>
       <div className="holdings-toolbar" data-presentation="true">
         <div className="position-filters">
-          <strong>投资持仓</strong>
           <Tag variant="filled">{visible.length} 项</Tag>
+          {closedCount > 0 && (
+            <button
+              className="text-button closed-toggle"
+              data-presentation="true"
+              aria-expanded={showClosed}
+              onClick={() => update({ showClosed: !showClosed })}
+            >
+              {showClosed ? "收起已清仓" : "已清仓"} {closedCount} 项 ›
+            </button>
+          )}
         </div>
         <div className="holdings-tools">
           <div className="holdings-search">
@@ -146,20 +183,22 @@ export function HoldingsList({
               onChange={(event) => update({ search: event.target.value })}
             />
           </div>
-          <select
-            aria-label="持仓排序"
-            aria-describedby="holdings-sort-help"
-            value={sort}
-            onChange={(event) =>
-              update({ sort: event.target.value as HoldingSort })
-            }
-          >
-            <option value="value-desc">市值从高到低</option>
-            <option value="value-asc">市值从低到高</option>
-            <option value="pnl-desc">浮动盈亏从高到低</option>
-            <option value="pnl-asc">浮动盈亏从低到高</option>
-            <option value="name">名称排序</option>
-          </select>
+          {compactViewport && (
+            <select
+              aria-label="持仓排序"
+              aria-describedby="holdings-sort-help"
+              value={sort}
+              onChange={(event) =>
+                update({ sort: event.target.value as HoldingSort })
+              }
+            >
+              <option value="value-desc">市值从高到低</option>
+              <option value="value-asc">市值从低到高</option>
+              <option value="pnl-desc">浮动盈亏从高到低</option>
+              <option value="pnl-asc">浮动盈亏从低到高</option>
+              <option value="name">名称排序</option>
+            </select>
+          )}
         </div>
       </div>
       <div
@@ -225,12 +264,14 @@ export function HoldingsList({
             aria-label={group.currency + " 持仓"}
             key={group.currency}
           >
-            <div role="row" className="holdings-currency-header">
-              <div role="cell" aria-colspan={7}>
-                <strong>{group.currency}</strong>
-                <span>{group.holdings.length} 项持仓</span>
+            {groups.length > 1 && (
+              <div role="row" className="holdings-currency-header">
+                <div role="cell" aria-colspan={7}>
+                  <strong>{group.currency}</strong>
+                  <span>{group.holdings.length} 项持仓</span>
+                </div>
               </div>
-            </div>
+            )}
             {group.holdings.map(renderRow)}
           </div>
         ))}
@@ -250,16 +291,6 @@ export function HoldingsList({
           </div>
         )}
       </div>
-      {closedCount > 0 && (
-        <button
-          className="text-button closed-toggle"
-          data-presentation="true"
-          aria-expanded={showClosed}
-          onClick={() => update({ showClosed: !showClosed })}
-        >
-          {showClosed ? "收起已清仓" : "已清仓"} {closedCount} 项 ›
-        </button>
-      )}
     </>
   );
 }

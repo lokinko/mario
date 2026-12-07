@@ -1,0 +1,12 @@
+{
+  "name": "mario",
+  "displayName": "Mario",
+  "version": "0.6.0",
+  "description": "个人投资分析工作台插件：在 Antigravity 中一键启动、查看与停止本地 Mario 服务，并默认接入本机 Antigravity 原生模型。",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "启动并打开 Mario 个人投资工作台",
+    "查看 Mario 本地服务状态与可用 Antigravity 模型",
+    "停止当前运行中的 Mario 本地服务"
+  ]
+}
