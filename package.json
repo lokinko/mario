@@ -30,6 +30,10 @@
     "test:edge-cases": "node scripts/postgres-cluster.mjs node scripts/test-edge-cases.mjs",
     "test:financial": "node scripts/test-financial.mjs",
     "deploy": "bash deploy.sh",
-    "test:deploy": "node --test scripts/deploy-sources.test.mjs scripts/setup-domain.test.mjs && node scripts/test-deploy.mjs"
+    "test:deploy": "node --test scripts/deploy-sources.test.mjs scripts/setup-domain.test.mjs && node scripts/test-deploy.mjs",
+    "plugin:build": "node scripts/antigravity-plugin.mjs build",
+    "plugin:validate": "node scripts/antigravity-plugin.mjs validate",
+    "plugin:install": "node scripts/antigravity-plugin.mjs install",
+    "test:plugin": "node --test scripts/antigravity-plugin.test.mjs"
   }
 }

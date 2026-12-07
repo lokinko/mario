@@ -13,7 +13,9 @@ use crate::{
 };
 use chrono::{Datelike, NaiveDate, Utc};
 use std::{collections::BTreeMap, sync::Arc, time::Duration};
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, Semaphore};
+
+const REFRESH_CONCURRENCY: usize = 6;
 
 pub(crate) struct WatchCatalogService {
     store: Arc<PublicWatch>,
@@ -43,7 +45,7 @@ impl WatchCatalogService {
             ));
         }
         let canonical = query.trim().to_uppercase().replace(".SH", ".SS");
-        let (catalog, _) = self.store.catalog()?;
+        let (catalog, _) = self.store.catalog_shared()?;
         if let Some(company) = catalog
             .industries
             .iter()
@@ -56,8 +58,9 @@ impl WatchCatalogService {
     }
 
     async fn repair_sources(self: &Arc<Self>, industry: Option<&str>) -> AppResult<()> {
-        let (catalog, _) = self.store.catalog()?;
+        let (catalog, _) = self.store.catalog_shared()?;
         let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+        let semaphore = Arc::new(Semaphore::new(REFRESH_CONCURRENCY));
         let mut work = tokio::task::JoinSet::new();
         for company in catalog
             .industries
@@ -69,7 +72,11 @@ impl WatchCatalogService {
         {
             let company = company.clone();
             let service = self.clone();
+            let semaphore = semaphore.clone();
             work.spawn(async move {
+                let Ok(_permit) = semaphore.acquire_owned().await else {
+                    return Ok(());
+                };
                 match tokio::time::timeout_at(deadline, service.sources.resolve(&company.symbol)).await {
                     Ok(Ok(resolved)) => service.store.complete_sources(&company, &Company::from(resolved)),
                     Ok(Err(error)) => { tracing::warn!(symbol=%company.symbol, %error, "public company sources remain pending"); Ok(()) }
@@ -93,44 +100,34 @@ impl WatchCatalogService {
         self.board()
     }
 
-    pub fn industries(&self) -> AppResult<std::collections::HashMap<String, String>> {
-        let (catalog, _) = self.store.catalog()?;
-        Ok(catalog
-            .industries
-            .into_iter()
-            .flat_map(|industry| {
-                industry
-                    .companies
-                    .into_iter()
-                    .map(move |c| (c.symbol, industry.name.clone()))
-            })
-            .collect())
+    pub fn industries(&self) -> AppResult<Arc<std::collections::HashMap<String, String>>> {
+        self.store.industries()
     }
 
     pub fn board(&self) -> AppResult<CatalogBoard> {
-        let (catalog, revision) = self.store.catalog()?;
-        let mut summaries = self.store.summaries()?;
+        let (catalog, revision) = self.store.catalog_shared()?;
+        let summaries = self.store.summaries()?;
         let mut rows = Vec::new();
         for industry in &catalog.industries {
             for company in &industry.companies {
                 rows.push(CatalogRow::new(
                     company.clone(),
                     industry.id.clone(),
-                    summaries.remove(&company.symbol).unwrap_or_default(),
+                    summaries.get(&company.symbol).cloned().unwrap_or_default(),
                 ));
             }
         }
-        Ok(CatalogBoard::new(catalog, rows, revision))
+        Ok(CatalogBoard::new((*catalog).clone(), rows, revision))
     }
 
     pub fn detail(&self, symbol: &str) -> AppResult<CatalogRow> {
         let symbol = crate::models::market::canonical_symbol(symbol)?;
-        let (catalog, _) = self.store.catalog()?;
-        for industry in catalog.industries {
-            if let Some(company) = industry.companies.into_iter().find(|c| c.symbol == symbol) {
+        let (catalog, _) = self.store.catalog_shared()?;
+        for industry in &catalog.industries {
+            if let Some(company) = industry.companies.iter().find(|c| c.symbol == symbol) {
                 return Ok(CatalogRow::new(
-                    company,
-                    industry.id,
+                    company.clone(),
+                    industry.id.clone(),
                     self.store.get(&symbol)?,
                 ));
             }
@@ -154,7 +151,7 @@ impl WatchCatalogService {
         day: NaiveDate,
     ) -> AppResult<CatalogBoard> {
         if let Some(id) = industry {
-            self.store.catalog()?.0.industry(id)?;
+            self.store.catalog_shared()?.0.industry(id)?;
         }
         let (market, sources) = tokio::join!(
             self.refresh_market_on(industry, force, day),
@@ -171,7 +168,7 @@ impl WatchCatalogService {
         force: bool,
         day: NaiveDate,
     ) -> AppResult<CatalogBoard> {
-        let (catalog, _) = self.store.catalog()?;
+        let (catalog, _) = self.store.catalog_shared()?;
         let companies: Vec<_> = match industry {
             Some(id) => catalog.industry(id)?.companies.iter().collect(),
             None => catalog
@@ -184,6 +181,7 @@ impl WatchCatalogService {
             self.provider.invalidate().await;
         }
         let deadline = tokio::time::Instant::now() + Duration::from_secs(120);
+        let semaphore = Arc::new(Semaphore::new(REFRESH_CONCURRENCY));
         let mut work = tokio::task::JoinSet::new();
         for company in companies
             .into_iter()
@@ -191,7 +189,11 @@ impl WatchCatalogService {
         {
             let service = self.clone();
             let symbol = company.symbol.clone();
+            let semaphore = semaphore.clone();
             work.spawn(async move {
+                let Ok(_permit) = semaphore.acquire_owned().await else {
+                    return Ok(());
+                };
                 match tokio::time::timeout_at(
                     deadline,
                     service.check(&symbol, day, force, deadline),

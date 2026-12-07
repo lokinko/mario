@@ -65,8 +65,51 @@ it("does not sample hidden tabs, records page changes and tolerates failures", a
   expect(recordActivity).toHaveBeenCalledTimes(2);
   rerender({ page: "facts" });
   await tick(0);
+  expect(recordActivity).toHaveBeenCalledTimes(2);
+  await tick(300);
+  expect(recordActivity).toHaveBeenCalledTimes(3);
   expect(recordActivity).toHaveBeenLastCalledWith(
     "facts",
     expect.any(AbortSignal),
   );
+});
+
+it("debounces rapid page switches and suppresses duplicate reports within the same minute", async () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date("2026-11-13T04:00:00Z"));
+  vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+  const { rerender } = renderHook(
+    ({ page }: { page: "watch" | "facts" | "review" | "settings" }) =>
+      useActivityTracking(page),
+    { initialProps: { page: "watch" } },
+  );
+  await tick(0);
+  expect(recordActivity).toHaveBeenCalledTimes(1);
+  expect(recordActivity).toHaveBeenLastCalledWith(
+    "watch",
+    expect.any(AbortSignal),
+  );
+
+  // Rapidly flipping through tabs should coalesce into a single report for the settled page.
+  rerender({ page: "facts" });
+  await tick(100);
+  rerender({ page: "review" });
+  await tick(100);
+  rerender({ page: "settings" });
+  await tick(100);
+  expect(recordActivity).toHaveBeenCalledTimes(1);
+
+  await tick(200);
+  expect(recordActivity).toHaveBeenCalledTimes(2);
+  expect(recordActivity).toHaveBeenLastCalledWith(
+    "settings",
+    expect.any(AbortSignal),
+  );
+
+  // Switching briefly away and back to the already-reported page within the same minute sends nothing.
+  rerender({ page: "watch" });
+  await tick(100);
+  rerender({ page: "settings" });
+  await tick(500);
+  expect(recordActivity).toHaveBeenCalledTimes(2);
 });

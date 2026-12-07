@@ -230,14 +230,12 @@ export const WatchList = memo(function WatchList({
                       <strong>{row.company.name}</strong>
                       <small>
                         {row.company.symbol} ·{" "}
-                        {held.has(row.company.symbol) ? "已持有" : "未持有"}
+                        {held.has(row.company.symbol) ? "已持有" : "未持有"} ·{" "}
+                        {row.latest?.observedOn ?? "尚无行情"}
                       </small>
                     </button>
                     {pin(row)}
                   </div>
-                  <small className="watch-row-date">
-                    {row.latest?.observedOn ?? "尚无行情"}
-                  </small>
                 </td>
                 <td data-label="收盘价" className="watch-numeric">
                   {number(row.latest?.price)}

@@ -1,36 +1,38 @@
 .daily-review-page {
   display: flex;
   flex-direction: column;
-  gap: var(--space-4);
+  gap: var(--space-3);
 }
 
-.daily-review-hero {
+.daily-review-page .page-header {
+  margin-bottom: 0;
+}
+
+.daily-review-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.daily-review-status-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-3);
+  padding: 6px var(--space-3);
   background: var(--surface);
   border: 1px solid var(--line);
-  border-radius: var(--radius-lg);
-  padding: var(--space-4) var(--space-5);
-  box-shadow: var(--shadow-card);
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-4);
-}
-
-.daily-review-status-meta {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-2) var(--space-4);
+  border-radius: var(--radius-md);
   color: var(--text-3);
-  font-size: var(--fs-body-sm);
+  font-size: var(--fs-caption);
 }
 
 .daily-review-status-pill {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 3px 10px;
+  gap: 5px;
+  padding: 2px 9px;
   border-radius: 999px;
   background: var(--brand-tint);
   color: var(--brand);
@@ -43,36 +45,40 @@
   color: var(--text-3);
 }
 
-.daily-review-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-2);
-}
-
 .daily-review-filters {
   display: flex;
-  flex-direction: column;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
   gap: var(--space-2);
 }
 
-.daily-review-filter-row {
+.daily-review-filter-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.daily-review-filter-controls {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--space-2);
+  margin-left: auto;
 }
 
 .feed-chip {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 6px 12px;
+  gap: 5px;
+  padding: 4px 10px;
+  min-height: 28px;
   border-radius: 999px;
   border: 1px solid var(--line);
   background: var(--surface);
   color: var(--text-2);
-  font-size: var(--fs-body-sm);
+  font-size: var(--fs-caption);
   transition:
     background var(--duration-hover) var(--ease),
     border-color var(--duration-hover) var(--ease),
@@ -91,13 +97,8 @@
   font-weight: 600;
 }
 
-.feed-chip.symbol-chip {
-  padding: 4px 10px;
-  font-size: var(--fs-caption);
-}
-
 .feed-chip-count {
-  padding: 0 6px;
+  padding: 0 5px;
   border-radius: 999px;
   background: rgb(255 255 255 / 22%);
   font-size: 11px;
@@ -109,35 +110,43 @@
   color: var(--danger);
 }
 
-.daily-review-day-select {
-  margin-left: auto;
+.daily-review-select {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  font-size: var(--fs-body-sm);
+  font-size: var(--fs-caption);
   color: var(--text-3);
 }
 
-.daily-review-day-select select {
-  border: 1px solid var(--line);
-  border-radius: var(--radius-sm);
-  background: var(--surface);
-  color: var(--text-1);
-  padding: 5px 10px;
-  font-size: var(--fs-body-sm);
+.daily-review-select select {
+  min-height: 30px;
+  padding: 3px 8px;
+  font-size: var(--fs-caption);
+}
+
+.daily-review-reset {
+  font-size: var(--fs-caption);
+  padding: 4px 6px;
+  white-space: nowrap;
 }
 
 .daily-review-stream {
   display: flex;
   flex-direction: column;
-  gap: var(--space-3);
+  gap: var(--space-2);
+}
+
+.daily-review-load-more {
+  display: flex;
+  justify-content: center;
+  padding: var(--space-2) 0 var(--space-4);
 }
 
 .feed-day-divider {
   display: flex;
   align-items: center;
-  gap: var(--space-3);
-  margin: var(--space-2) 0 0;
+  gap: var(--space-2);
+  margin: var(--space-1) 0 var(--space-2);
   color: var(--text-3);
   font-size: var(--fs-caption);
   font-weight: 600;
@@ -154,20 +163,17 @@
 .feed-card {
   background: var(--surface);
   border: 1px solid var(--line);
-  border-radius: var(--radius-lg);
-  padding: var(--space-4) var(--space-5);
+  border-radius: var(--radius-md);
+  padding: var(--space-3) var(--space-4);
   box-shadow: var(--shadow-card);
   display: flex;
   flex-direction: column;
-  gap: var(--space-3);
-  transition:
-    border-color var(--duration-hover) var(--ease),
-    box-shadow var(--duration-hover) var(--ease);
+  gap: var(--space-2);
+  transition: border-color var(--duration-hover) var(--ease);
 }
 
 .feed-card:hover {
   border-color: var(--line-strong);
-  box-shadow: var(--shadow-lift);
 }
 
 .feed-card.unread {
@@ -176,22 +182,24 @@
 
 .feed-card-head {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
-  gap: var(--space-3);
+  gap: var(--space-2);
+  flex-wrap: wrap;
 }
 
 .feed-author {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: var(--space-3);
+  gap: 6px;
   min-width: 0;
 }
 
 .feed-avatar {
-  width: 36px;
-  height: 36px;
-  border-radius: 12px;
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -223,23 +231,9 @@
   color: var(--info);
 }
 
-.feed-author-meta {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-}
-
-.feed-author-line {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-}
-
 .feed-author-name {
   font-weight: 600;
-  font-size: var(--fs-body);
+  font-size: var(--fs-caption);
   color: var(--text-1);
 }
 
@@ -249,8 +243,8 @@
 }
 
 .feed-unread-dot {
-  width: 8px;
-  height: 8px;
+  width: 7px;
+  height: 7px;
   border-radius: 999px;
   background: var(--brand);
   display: inline-block;
@@ -266,7 +260,7 @@
 
 .feed-card-title {
   margin: 0;
-  font-size: var(--fs-title-sm);
+  font-size: var(--fs-body);
   font-weight: 600;
   line-height: 1.4;
   color: var(--text-1);
@@ -274,37 +268,37 @@
 
 .feed-card-summary {
   margin: 0;
-  font-size: var(--fs-body);
-  line-height: 1.6;
+  font-size: var(--fs-body-sm);
+  line-height: 1.55;
   color: var(--text-2);
 }
 
 .feed-card-body {
   margin: 0;
   font-size: var(--fs-body-sm);
-  line-height: 1.65;
+  line-height: 1.6;
   color: var(--text-2);
   white-space: pre-wrap;
   background: var(--surface-sunken);
-  border-radius: var(--radius-md);
-  padding: var(--space-3);
+  border-radius: var(--radius-sm);
+  padding: var(--space-2) var(--space-3);
 }
 
 .feed-metrics {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--space-2);
+  gap: 6px;
 }
 
 .feed-metric {
   display: inline-flex;
   align-items: baseline;
-  gap: 6px;
-  padding: 6px 10px;
+  gap: 5px;
+  padding: 3px 8px;
   border-radius: var(--radius-sm);
   background: var(--surface-sunken);
   border: 1px solid var(--line);
-  font-size: var(--fs-body-sm);
+  font-size: var(--fs-caption);
 }
 
 .feed-metric-label {
@@ -340,14 +334,13 @@
 .feed-sources {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  padding-top: 2px;
+  gap: 4px;
 }
 
 .feed-source-link {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
   font-size: var(--fs-caption);
   color: var(--brand);
   text-decoration: none;
@@ -361,14 +354,14 @@
 .feed-tags {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: 5px;
 }
 
 .feed-tag {
-  font-size: var(--fs-caption);
+  font-size: 11px;
   color: var(--text-3);
   background: var(--surface-sunken);
-  padding: 2px 8px;
+  padding: 1px 7px;
   border-radius: 999px;
 }
 
@@ -386,18 +379,19 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--space-2);
+  gap: var(--space-1);
+  margin-left: auto;
 }
 
 .feed-action-btn {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 4px;
   border: 0;
   background: transparent;
   color: var(--text-3);
-  font-size: var(--fs-body-sm);
-  padding: 5px 8px;
+  font-size: var(--fs-caption);
+  padding: 3px 7px;
   border-radius: var(--radius-sm);
   transition:
     background var(--duration-hover) var(--ease),
@@ -417,7 +411,7 @@
 .daily-review-settings-form {
   display: flex;
   flex-direction: column;
-  gap: var(--space-4);
+  gap: var(--space-3);
 }
 
 .daily-review-setting-row {
@@ -461,7 +455,7 @@
   align-items: center;
   justify-content: space-between;
   gap: var(--space-2);
-  padding: 8px 10px;
+  padding: 6px 10px;
   border-radius: var(--radius-sm);
   background: var(--surface-sunken);
   font-size: var(--fs-caption);
@@ -469,11 +463,16 @@
 }
 
 @media (max-width: 720px) {
-  .daily-review-hero,
   .feed-card {
-    padding: var(--space-3) var(--space-4);
+    padding: var(--space-3);
   }
-  .daily-review-day-select {
+  .daily-review-filter-controls {
     margin-left: 0;
+  }
+}
+
+@media (max-width: 600px) {
+  .daily-review-select select {
+    min-height: 36px;
   }
 }

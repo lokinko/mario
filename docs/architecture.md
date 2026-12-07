@@ -13,7 +13,7 @@
 | 用户 | 买点观察 | 个人自选、人工维护的共享候选目录、观察规则、历史结果、提醒、个人分红日历、网格测算 |
 | 市场 | 公共市场数据 | 证券基础信息、价格、汇率、公司分红事实与已披露计划、A 股法定官方公告，以及来源、缓存、采集和质量状态 |
 | AI | 每日自动复盘与公开样本解读 | 每日自动复盘信息流、运行记录、调度配置，以及公开红利观察逐股预生成解读 |
-| AI | 模型连接与执行 | 模型配置、供应商适配、模型目录、本机模型授权与桥接 |
+| AI | 模型连接与执行 | 模型配置、供应商适配、模型目录、本机模型授权与桥接、Antigravity 原生模型通道 |
 
 业务归属与数据可见范围分别判断。共享观察候选目录属于用户域，不因存储在公共 schema 就成为市场事实；每日复盘运行记录与动态按账号隔离，但其行为规则仍属于 AI 域。证券基础目录属于市场域。共享候选目录由用户域的[目录升级逻辑](../server/src/models/watch/catalog.rs)按版本采用经确认的指数成分清单，由[共享目录仓储](../server/src/db/public_watch.rs)在启动事务中写入；成分身份和来源与市场行情、分红及核查状态分别管理。
 
@@ -39,7 +39,7 @@ AI 用例负责冻结输入及保存每日复盘结果；模型执行器负责�
 
 当前产品由 React Web、Rust API 和 PostgreSQL 组成。Rust 启动入口见 [runtime](../server/src/runtime.rs)。API 负责账号上下文和业务请求；AI 可在 API 进程内执行，也可由独立 [Agent](../server/src/agent.rs)执行。独立 Agent 接收冻结任务，不读取账号数据库。
 
-本机桥接 worker 使用本机模型执行能力，网站登录会话与桥接凭据用途不同。模型设置页将发出配对请求的 API 基址传给本机 worker，worker 仅在该地址下访问桥接路由。模型连接归 AI 域，进程启动、认证传输和服务装配属于支撑部分。
+本机桥接 worker 使用本机模型执行能力，网站登录会话与桥接凭据用途不同。模型设置页将发出配对请求的 API 基址传给本机 worker，worker 仅在该地址下访问桥接路由。通过 [Antigravity 插件](../plugin/plugin.json) 启动本地工作台时，MCP 启动器负责管理本地 PostgreSQL 与 API 进程生命周期并注入本机 `agy` 探测结果，不绕过账号认证或业务授权边界。模型连接归 AI 域，进程启动、认证传输和服务装配属于支撑部分。
 
 | 支撑部分 | 职责与现有入口 |
 | --- | --- |
@@ -47,7 +47,7 @@ AI 用例负责冻结输入及保存每日复盘结果；模型执行器负责�
 | HTTP 与进程装配 | [hosted](../server/src/hosted.rs)、[http](../server/src/http/)、[composition](../server/src/composition.rs)负责协议、认证上下文和依赖装配；路由中的业务职责仍按所属域识别 |
 | 存储与安全基础 | [storage](../server/src/storage.rs)封装数据库驱动；[secrets](../server/src/secrets.rs)封装凭据加密；公共技术能力不拥有业务规则 |
 | 站点运营 | 汇总使用统计和市场采集状态，权限由账号能力检查；不作为任意跨账号业务访问入口 |
-| 构建与运维 | [scripts](../scripts/)与 [deploy.sh](../deploy.sh)负责开发、构建、部署、整站备份恢复和验证 |
+| 构建与运维 | [scripts](../scripts/)、[plugin](../plugin/)与 [deploy.sh](../deploy.sh)负责开发、构建、插件打包、部署、整站备份恢复和验证 |
 
 ## 4. 现有代码映射
 
@@ -60,7 +60,7 @@ AI 用例负责冻结输入及保存每日复盘结果；模型执行器负责�
 | 用户买点观察 | [watch](../client/src/features/watch/) | [观察用例](../server/src/application/watch.rs)、[候选目录用例](../server/src/application/watch_catalog.rs)、[观察仓储](../server/src/db/watch.rs)、[观察规则与计算](../server/src/models/watch.rs) |
 | 市场公共数据 | 由用户页面、[公开红利观察](../client/src/features/watch/dividend-preview/DividendPreview.tsx)、每日复盘和运营看板消费。公开红利观察读取内置历史样本。[分红卡片模型](../client/src/features/watch/dividend-preview/card.ts)将逐股解读和[归档行情指标](../client/src/features/watch/dividend-preview/returns.ts)组装成页面与分享长图共用的内容 | [数据来源适配](../server/src/market_data.rs)、[巨潮公告适配](../server/src/market_data/announcements.rs)、[公共价格服务](../server/src/application/public_prices.rs)、[公共公告服务](../server/src/application/announcements.rs)、[共享分红查询](../server/src/application/watch_market.rs)、[公共价格仓储](../server/src/db/public_prices.rs)、[公共公告仓储](../server/src/db/public_announcements.rs)、[公共分红仓储](../server/src/db/public_dividends.rs) |
 | AI 每日复盘与样本解读 | [每日复盘](../client/src/features/dailyReview/DailyReviewPage.tsx)、[红利样本解读](../client/src/features/watch/dividend-preview/briefs.ts) | [每日复盘用例](../server/src/application/daily_review.rs)、[AI 执行模块](../server/src/ai/)、[每日复盘仓储](../server/src/db/daily_review.rs) |
-| AI 模型连接 | [settings](../client/src/features/settings/)中的模型配置与桥接 | [模型配置用例](../server/src/application/model_settings.rs)、[模型管理端口](../server/src/ports/model.rs)、[本机授权](../server/src/chatgpt_auth.rs)、[系统加密](../server/src/chatgpt_auth/crypto.rs)、[worker](../server/src/codex_bridge_worker.rs) |
+| AI 模型连接 | [settings](../client/src/features/settings/)中的模型配置与桥接 | [模型配置用例](../server/src/application/model_settings.rs)、[模型管理端口](../server/src/ports/model.rs)、[Antigravity 原生提供器](../server/src/ai/antigravity.rs)、[本机授权](../server/src/chatgpt_auth.rs)、[系统加密](../server/src/chatgpt_auth/crypto.rs)、[worker](../server/src/codex_bridge_worker.rs) |
 
 ## 5. 已落实的职责拆分
 

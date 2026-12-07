@@ -25,6 +25,23 @@ npm run dev
 
 登录页可直接打开「红利观察」，免登录查询历史样本并保存带二维码的分红卡。部署后，卡片二维码使用站点的域名和部署前缀。
 
+## Antigravity 插件安装与使用
+
+Mario 提供符合 Antigravity 插件规范的本地工作台插件包（见[插件清单](plugin/plugin.json)、[技能说明](plugin/skills/mario/SKILL.md)与[构建安装脚本](scripts/antigravity-plugin.mjs)），支持在 Antigravity 中直接启停本地 Mario 服务，并自动探测本机 `agy` CLI 注入 Antigravity 原生模型通道（免配置 API Key）。
+
+在仓库根目录执行：
+
+```bash
+npm run plugin:validate
+npm run plugin:build
+npm run plugin:install
+```
+
+- `npm run plugin:validate`：调用 `agy plugin validate --strict plugin` 校验插件清单、MCP 配置与技能文件。
+- `npm run plugin:build`：构建前端与 `mario-server`，组装自包含插件产物到 `outputs/antigravity-plugin/` 并执行严格校验。
+- `npm run plugin:install`：构建并调用 `agy plugin install` 安装到本机 Antigravity 插件目录（支持 `--dry-run` 仅预览命令）。
+- 安装后可在 Antigravity 中直接触发 `open_mario`、`mario_status`、`list_antigravity_models` 与 `stop_mario`；本地 PostgreSQL 数据与密钥保存在 `${PLUGIN_DATA}`（默认 `~/.mario-plugin`），不绕过 Mario 账号登录与资料授权边界。
+
 ## 部署入口
 
 服务器部署通过根目录 [deploy.sh](deploy.sh) 手动执行。先查看脚本顶部配置和帮助，再按自己的服务器填写参数：

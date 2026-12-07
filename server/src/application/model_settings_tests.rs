@@ -174,6 +174,7 @@ mod tests {
                 connector: Arc::new(crate::ai::management::ModelConnectorAdapter),
                 bridges: Arc::new(crate::ai::management::BridgeRegistryAdapter),
                 catalog: catalog.clone(),
+                antigravity: Arc::new(crate::ai::management::AntigravityRuntimeAdapter),
                 server: Some(
                     ServerOpenAi::new("default-model".into(), "site-catalog-key".into()).unwrap(),
                 ),
@@ -205,6 +206,93 @@ mod tests {
                 assert!(db.setting("model.server_name").unwrap().is_none());
             } else {
                 assert_eq!(result.unwrap().model, "catalog-fixture");
+            }
+            assert!(!peer_can_lock(&peer));
+            drop(outer);
+            assert!(peer_can_lock(&peer));
+        }
+    }
+
+    struct WaitingAntigravity {
+        entered: Notify,
+        gate: Mutex<Option<oneshot::Receiver<()>>>,
+    }
+    #[async_trait::async_trait]
+    impl AntigravityRuntime for WaitingAntigravity {
+        async fn status(&self) -> AntigravityStatus {
+            self.entered.notify_one();
+            if let Some(gate) = self.gate.lock().await.take() {
+                let _ = gate.await;
+            }
+            AntigravityStatus {
+                available: true,
+                default_model: Some("gemini-4-neon-high".into()),
+                models: vec![crate::models::connection::AntigravityModel {
+                    model: "gemini-4-neon-high".into(),
+                    display_name: "Gemini 4 Neon (High)".into(),
+                    is_default: true,
+                }],
+                error: None,
+            }
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn antigravity_selection_unlocks_and_rejects_stale_revision_after_probe() {
+        for changed in [false, true] {
+            let account = crate::db::TestAccount::new();
+            let db = account.open();
+            let peer = account.open();
+            let (release, gate) = oneshot::channel();
+            let runtime = Arc::new(WaitingAntigravity {
+                entered: Notify::new(),
+                gate: Mutex::new(Some(gate)),
+            });
+            let services = ModelServices {
+                connector: Arc::new(crate::ai::management::ModelConnectorAdapter),
+                bridges: Arc::new(crate::ai::management::BridgeRegistryAdapter),
+                catalog: Arc::new(crate::ai::model_catalog::OpenAiModelCatalog::default()),
+                antigravity: runtime.clone(),
+                server: None,
+            };
+            let outer = db.lock_account().unwrap();
+            let mut pending = Box::pin(save(
+                &db,
+                ModelConfigInput {
+                    source: ModelConfigSource::Account,
+                    provider: ModelProviderKind::Antigravity,
+                    base_url: ANTIGRAVITY_BASE_URL.into(),
+                    model: "gemini-4-neon-high".into(),
+                    api_key: None,
+                },
+                &services,
+            ));
+            tokio::time::timeout(std::time::Duration::from_secs(5), async {
+                tokio::select! {
+                    _ = runtime.entered.notified() => {},
+                    result = pending.as_mut() => panic!("antigravity probe did not wait: {result:?}")
+                }
+            })
+            .await
+            .unwrap();
+            assert!(peer_can_lock(&peer));
+            if changed {
+                let _lock = peer.lock_account().unwrap();
+                peer.set_setting("unrelated.antigravity", "changed")
+                    .unwrap();
+            }
+            release.send(()).unwrap();
+            let result = pending.await;
+            if changed {
+                assert!(matches!(result, Err(AppError::Conflict(_))));
+                assert_ne!(
+                    db.model_config().unwrap().provider,
+                    ModelProviderKind::Antigravity
+                );
+            } else {
+                let saved = result.unwrap();
+                assert_eq!(saved.provider, ModelProviderKind::Antigravity);
+                assert_eq!(saved.model, "gemini-4-neon-high");
             }
             assert!(!peer_can_lock(&peer));
             drop(outer);

@@ -13,6 +13,7 @@ pub(crate) fn model_services() -> Arc<crate::application::model_settings::ModelS
         connector: Arc::new(crate::ai::management::ModelConnectorAdapter),
         bridges: Arc::new(crate::ai::management::BridgeRegistryAdapter),
         catalog: Arc::new(crate::ai::model_catalog::OpenAiModelCatalog::default()),
+        antigravity: Arc::new(crate::ai::management::AntigravityRuntimeAdapter),
         server: None,
     })
 }
@@ -52,9 +53,14 @@ impl MarketRuntime {
         let services = self.services.clone();
         let price_accounts = accounts.clone();
         let price_connections = tenant_connections.clone();
+        // Stagger background tasks so boot on 2c4g hosts stays responsive instead of launching
+        // hundreds of concurrent market refreshes and lock contentions simultaneously.
         self.tasks.push(tokio::spawn(async move {
-            tracing::info!("holding closing price background checks started; running immediately and every 5 minutes");
-            let mut interval = tokio::time::interval(std::time::Duration::from_secs(300));
+            tracing::info!("holding closing price background checks started; first run in 30s and every 5 minutes");
+            let mut interval = tokio::time::interval_at(
+                tokio::time::Instant::now() + std::time::Duration::from_secs(30),
+                std::time::Duration::from_secs(300),
+            );
             interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
             loop {
                 interval.tick().await;
@@ -86,11 +92,17 @@ impl MarketRuntime {
         let calendar = self.dividend_calendar.clone();
         let plans = self.dividend_plans.clone();
         self.tasks.push(tokio::spawn(async move {
-            let mut interval = tokio::time::interval(std::time::Duration::from_secs(1800));
+            let mut interval = tokio::time::interval_at(
+                tokio::time::Instant::now() + std::time::Duration::from_secs(90),
+                std::time::Duration::from_secs(1800),
+            );
             interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
             loop {
                 interval.tick().await;
-                let (market, plans) = tokio::join!(catalog.refresh(None, false), async {
+                if let Err(error) = catalog.refresh(None, false).await {
+                    tracing::warn!(%error, "public catalogue refresh failed");
+                }
+                let plans_result = async {
                     let symbols = calendar
                         .companies(&[], crate::models::watch::calendar::CalendarScope::Public)?
                         .into_iter()
@@ -98,11 +110,9 @@ impl MarketRuntime {
                         .filter(|symbol| crate::models::market::is_a_share_stock(symbol))
                         .collect::<Vec<_>>();
                     plans.refresh(&symbols).await
-                });
-                if let Err(error) = market {
-                    tracing::warn!(%error, "public catalogue refresh failed");
                 }
-                if let Err(error) = plans {
+                .await;
+                if let Err(error) = plans_result {
                     tracing::warn!(%error, "public dividend calendar refresh failed");
                 }
             }
@@ -110,7 +120,10 @@ impl MarketRuntime {
         let provider = self.watch_provider.clone();
         let plans = self.dividend_plans.clone();
         self.tasks.push(tokio::spawn(async move {
-            let mut interval = tokio::time::interval(std::time::Duration::from_secs(1800));
+            let mut interval = tokio::time::interval_at(
+                tokio::time::Instant::now() + std::time::Duration::from_secs(60),
+                std::time::Duration::from_secs(1800),
+            );
             interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
             loop {
                 interval.tick().await;
@@ -227,7 +240,10 @@ impl MarketRuntime {
         let refresh_prices = prices.clone();
         let universe_source = crate::market_data::price_universe::Csi300Source::new()?;
         let price_task = tokio::spawn(async move {
-            let mut interval = tokio::time::interval(std::time::Duration::from_secs(300));
+            let mut interval = tokio::time::interval_at(
+                tokio::time::Instant::now() + std::time::Duration::from_secs(15),
+                std::time::Duration::from_secs(300),
+            );
             interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
             loop {
                 interval.tick().await;
@@ -238,7 +254,10 @@ impl MarketRuntime {
             }
         });
         let fx_task = tokio::spawn(async move {
-            let mut interval = tokio::time::interval(std::time::Duration::from_secs(3600));
+            let mut interval = tokio::time::interval_at(
+                tokio::time::Instant::now() + std::time::Duration::from_secs(5),
+                std::time::Duration::from_secs(3600),
+            );
             interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
             loop {
                 interval.tick().await;

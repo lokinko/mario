@@ -4,10 +4,12 @@ use crate::{
     storage::{params, Connection, OptionalRow},
     AppError, AppResult,
 };
-use std::sync::Mutex;
+use std::collections::{BTreeMap, HashMap};
+use std::sync::{Mutex, RwLock};
 use std::time::{Duration, Instant};
 
 const HEALTH_CHECK_INTERVAL: Duration = Duration::from_secs(5);
+const CACHE_TTL: Duration = Duration::from_secs(60);
 
 struct PooledConn {
     connection: Connection,
@@ -27,6 +29,8 @@ impl std::ops::DerefMut for PooledConn {
 
 pub(crate) struct PublicDividends {
     connection: Mutex<PooledConn>,
+    cache: RwLock<HashMap<String, (Option<DividendHistory>, Instant)>>,
+    query_count: std::sync::atomic::AtomicUsize,
     url: String,
     schema: String,
 }
@@ -54,6 +58,8 @@ impl PublicDividends {
                 connection,
                 last_ok: Instant::now(),
             }),
+            cache: RwLock::new(HashMap::new()),
+            query_count: std::sync::atomic::AtomicUsize::new(0),
             url: url.into(),
             schema: schema.into(),
         })
@@ -102,6 +108,18 @@ impl PublicDividends {
     }
 
     pub fn get(&self, symbol: &str) -> AppResult<Option<DividendHistory>> {
+        if let Some((cached, at)) = self
+            .cache
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(symbol)
+        {
+            if at.elapsed() < CACHE_TTL {
+                return Ok(cached.clone());
+            }
+        }
+        self.query_count
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let payload: Option<String> = self.read_with_recovery(|connection| {
             connection
                 .query_row(
@@ -111,19 +129,89 @@ impl PublicDividends {
                 )
                 .optional()
         })?;
-        payload
+        let history = payload
             .as_deref()
             .map(|p| {
                 let history: DividendHistory = serde_json::from_str(p)?;
                 history.validate()?;
-                Ok(history)
+                Ok::<_, AppError>(history)
             })
-            .transpose()
+            .transpose()?;
+        self.cache
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(symbol.to_owned(), (history.clone(), Instant::now()));
+        Ok(history)
+    }
+
+    pub fn get_many(&self, symbols: &[String]) -> AppResult<BTreeMap<String, DividendHistory>> {
+        if symbols.is_empty() {
+            return Ok(BTreeMap::new());
+        }
+        let mut results = BTreeMap::new();
+        let mut missing = Vec::new();
+        {
+            let cache = self
+                .cache
+                .read()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            for symbol in symbols {
+                if let Some((cached, at)) = cache.get(symbol) {
+                    if at.elapsed() < CACHE_TTL {
+                        if let Some(history) = cached {
+                            results.insert(symbol.clone(), history.clone());
+                        }
+                        continue;
+                    }
+                }
+                missing.push(symbol.clone());
+            }
+        }
+        missing.sort();
+        missing.dedup();
+        if !missing.is_empty() {
+            self.query_count
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let rows = self.read_with_recovery(|connection| {
+                connection
+                    .prepare(
+                        "SELECT symbol, payload FROM dividend_histories WHERE symbol = ANY($1)",
+                    )?
+                    .query_map(params![missing.as_slice()], |r| {
+                        Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+                    })?
+                    .collect::<Result<Vec<_>, _>>()
+            })?;
+            let mut fetched = HashMap::with_capacity(rows.len());
+            for (symbol, payload) in rows {
+                let history: DividendHistory = serde_json::from_str(&payload)?;
+                history.validate()?;
+                fetched.insert(symbol, history);
+            }
+            let now = Instant::now();
+            let mut cache = self
+                .cache
+                .write()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            for symbol in missing {
+                let history = fetched.remove(&symbol);
+                cache.insert(symbol.clone(), (history.clone(), now));
+                if let Some(history) = history {
+                    results.insert(symbol, history);
+                }
+            }
+        }
+        Ok(results)
     }
 
     pub fn save(&self, symbol: &str, history: &DividendHistory) -> AppResult<()> {
         let connection = self.conn()?;
-        save(&connection, symbol, history)
+        save(&connection, symbol, history)?;
+        self.cache
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(symbol);
+        Ok(())
     }
 
     #[cfg(test)]
@@ -134,6 +222,10 @@ impl PublicDividends {
             &[],
         )
         .unwrap()
+    }
+    #[cfg(test)]
+    pub(crate) fn query_count(&self) -> usize {
+        self.query_count.load(std::sync::atomic::Ordering::Relaxed)
     }
 }
 
@@ -222,5 +314,48 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
         assert!(reopened.get("600036.SS").unwrap().is_some());
+        // Verify uncached read also recovers cleanly after backend termination.
+        assert!(reopened.get("600001.SS").unwrap().is_none());
+    }
+
+    #[test]
+    fn get_many_batches_into_one_query_caches_hits_and_invalidates_on_save() {
+        let store = PublicDividends::test();
+        let make = |as_of: (i32, u32, u32), fetched_at: &str| DividendHistory {
+            basis: DividendBasis {
+                as_of: chrono::NaiveDate::from_ymd_opt(as_of.0, as_of.1, as_of.2).unwrap(),
+                fetched_at: fetched_at.into(),
+            },
+            sources: vec!["https://example.test/dividends".into()],
+            events: vec![],
+        };
+        let h1 = make((2026, 11, 4), "2026-11-04T15:00:00Z");
+        let h2 = make((2026, 11, 4), "2026-11-04T15:00:00Z");
+        store.save("600036.SS", &h1).unwrap();
+        store.save("601398.SS", &h2).unwrap();
+        let symbols = vec![
+            "600036.SS".to_string(),
+            "601398.SS".to_string(),
+            "600000.SS".to_string(),
+        ];
+        assert_eq!(store.query_count(), 0);
+        let first = store.get_many(&symbols).unwrap();
+        assert_eq!(store.query_count(), 1);
+        assert_eq!(first.len(), 2);
+        assert_eq!(first.get("600036.SS"), Some(&h1));
+        assert!(!first.contains_key("600000.SS"));
+
+        // Second read serves all symbols (including negative cache for 600000.SS) from memory.
+        let second = store.get_many(&symbols).unwrap();
+        assert_eq!(store.query_count(), 1);
+        assert_eq!(second, first);
+
+        // Saving invalidates only that symbol and reloads it on next read.
+        let newer = make((2026, 11, 6), "2026-11-06T15:00:00Z");
+        store.save("600036.SS", &newer).unwrap();
+        let third = store.get_many(&symbols).unwrap();
+        assert_eq!(store.query_count(), 2);
+        assert_eq!(third.get("600036.SS"), Some(&newer));
+        assert_eq!(third.get("601398.SS"), Some(&h2));
     }
 }
