@@ -1,5 +1,5 @@
 //! AI model destinations and bound credentials.
-use crate::models::provider::{model_key_binding, ModelProviderKind};
+use crate::models::provider::{model_key_binding, ModelProviderKind, ANTIGRAVITY_BASE_URL};
 use {
     super::settings::ai::AiSetting,
     crate::{
@@ -41,6 +41,7 @@ impl Database {
             model: value(AiSetting::ModelName, "gpt-4.1-mini")?,
             has_api_key: match provider {
                 ModelProviderKind::CodexBridge => !value(AiSetting::Bridge, "")?.is_empty(),
+                ModelProviderKind::Antigravity => true,
                 _ => has_key,
             },
         })
@@ -60,6 +61,16 @@ impl Database {
                 return Err(AppError::Validation("桥接地址无效".into()));
             }
             ModelProviderKind::CodexBridge => {}
+            ModelProviderKind::Antigravity if base_url != ANTIGRAVITY_BASE_URL => {
+                return Err(AppError::Validation("Antigravity 原生模型地址无效".into()));
+            }
+            ModelProviderKind::Antigravity => {
+                if api_key.is_some() {
+                    return Err(AppError::Validation(
+                        "Antigravity 原生模型无需且不能保存 API Key".into(),
+                    ));
+                }
+            }
             _ => crate::models::endpoint::validate_endpoint(base_url)?,
         }
         let model = model.trim();

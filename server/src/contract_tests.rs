@@ -79,9 +79,22 @@ fn transport_contract_fixture() {
             "requestedOn":"2026-01-02", "observedOn":"2026-01-02", "stalenessDays":0,
             "providerCode":"contract", "providerName":"Contract", "sourceUrl":"", "methodologyUrl":"", "disclaimer":""}]
     })).unwrap();
-    let mut configs = ["openai-chat", "openai-responses", "anthropic", "codex-bridge"].map(|provider| {
-        serde_json::from_value::<crate::models::connection::ModelConfig>(json!({"provider":provider,"baseUrl":"https://example.test","model":"fixture","hasApiKey":false})).unwrap()
-    }).to_vec();
+    let mut configs = [
+        "openai-chat",
+        "openai-responses",
+        "anthropic",
+        "codex-bridge",
+        "antigravity",
+    ]
+    .map(|provider| {
+        let base_url = if provider == "antigravity" {
+            crate::models::provider::ANTIGRAVITY_BASE_URL
+        } else {
+            "https://example.test"
+        };
+        serde_json::from_value::<crate::models::connection::ModelConfig>(json!({"provider":provider,"baseUrl":base_url,"model":"fixture","hasApiKey":provider == "antigravity"})).unwrap()
+    })
+    .to_vec();
     configs.push(serde_json::from_value(json!({"provider":"openai-responses","baseUrl":"https://api.openai.com/v1","model":"site-model","hasApiKey":true,"source":"server","serverModel":"site-model"})).unwrap());
     let bridges = [
         crate::models::connection::CodexBridgeStatus::default(),
@@ -115,6 +128,24 @@ fn transport_contract_fixture() {
     let account_catalogs = [crate::models::connection::AccountModelCatalog {
         models: vec!["gpt-5.4".into(), "claude-sonnet-4-5".into()],
     }];
+    let antigravity_status = [
+        crate::models::connection::AntigravityStatus {
+            available: true,
+            default_model: Some("gemini-4-neon-high".into()),
+            models: vec![crate::models::connection::AntigravityModel {
+                model: "gemini-4-neon-high".into(),
+                display_name: "Gemini 4 Neon (High)".into(),
+                is_default: true,
+            }],
+            error: None,
+        },
+        crate::models::connection::AntigravityStatus {
+            available: false,
+            default_model: None,
+            models: Vec::new(),
+            error: Some("未检测到本机 agy CLI".into()),
+        },
+    ];
     let profiles = [
         crate::models::portfolio::FinancialProfile::default(),
         crate::models::portfolio::FinancialProfile {
@@ -197,6 +228,6 @@ fn transport_contract_fixture() {
     };
     println!(
         "MARIO_CONTRACT:{}",
-        json!({ "amounts": amounts, "profiles": profiles, "rules": rules, "policies": policies, "trades":trades, "tradeUpdates":trade_updates, "fx":fx, "configs":configs, "bridges":bridges, "catalogs":catalogs, "accountCatalogInputs":account_catalog_inputs, "accountCatalogs":account_catalogs, "dailyReviewSettings": daily_review_settings, "dailyReviewFeed": daily_review_feed, "dailyReviewRunResult": daily_review_run_result, "dailyReviewReadResult": daily_review_read_result })
+        json!({ "amounts": amounts, "profiles": profiles, "rules": rules, "policies": policies, "trades":trades, "tradeUpdates":trade_updates, "fx":fx, "configs":configs, "bridges":bridges, "catalogs":catalogs, "accountCatalogInputs":account_catalog_inputs, "accountCatalogs":account_catalogs, "antigravityStatus": antigravity_status, "dailyReviewSettings": daily_review_settings, "dailyReviewFeed": daily_review_feed, "dailyReviewRunResult": daily_review_run_result, "dailyReviewReadResult": daily_review_read_result })
     );
 }

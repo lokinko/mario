@@ -35,7 +35,18 @@ impl Database {
         >,
         today: chrono::NaiveDate,
     ) -> AppResult<crate::models::accounting::DividendIncome> {
-        super::amounts::trailing_dividends(&self.snapshot()?, histories, today)
+        Self::trailing_dividends_for_snapshot(&self.snapshot()?, histories, today)
+    }
+
+    pub fn trailing_dividends_for_snapshot(
+        snapshot: &Snapshot,
+        histories: &std::collections::BTreeMap<
+            String,
+            crate::models::market::dividends::DividendHistory,
+        >,
+        today: chrono::NaiveDate,
+    ) -> AppResult<crate::models::accounting::DividendIncome> {
+        super::amounts::trailing_dividends(snapshot, histories, today)
     }
 
     pub fn base_currency(&self) -> AppResult<String> {

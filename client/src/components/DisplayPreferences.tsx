@@ -16,14 +16,12 @@ export function DisplayPreferences({
 }: Pick<DisplayPreferenceProps, "pnl" | "theme" | "setPnl" | "setTheme">) {
   return (
     <section
-      className="panel form-panel"
+      className="panel form-panel display-preferences"
       id="display-settings"
+      aria-label="显示偏好"
       data-presentation="true"
     >
-      <div className="panel-title">
-        <h2>显示偏好</h2>
-      </div>
-      <div className="form-grid">
+      <div className="form-grid display-preferences-grid">
         <label>
           <span>外观主题</span>
           <select

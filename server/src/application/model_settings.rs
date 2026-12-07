@@ -4,15 +4,17 @@ use crate::db::Database;
 use crate::{
     models::{
         connection::{
-            AccountModelCatalog, AccountModelCatalogInput, ModelConfig, ModelConfigInput,
-            ModelConfigSource, ModelConnectionTest, ServerModelCatalog,
+            AccountModelCatalog, AccountModelCatalogInput, AntigravityStatus, ModelConfig,
+            ModelConfigInput, ModelConfigSource, ModelConnectionTest, ServerModelCatalog,
         },
-        provider::{model_key_binding, ModelProviderKind, ModelTarget},
+        provider::{model_key_binding, ModelProviderKind, ModelTarget, ANTIGRAVITY_BASE_URL},
     },
     ports::{
         account::AccountSession,
         ai_account::{ModelConfiguration, ModelSettingsStore},
-        model::{BridgeRegistry, CatalogProtocol, ModelCatalog, ModelConnector},
+        model::{
+            AntigravityRuntime, BridgeRegistry, CatalogProtocol, ModelCatalog, ModelConnector,
+        },
     },
     AppError, AppResult,
 };
@@ -20,6 +22,7 @@ pub(crate) struct ModelServices {
     pub connector: std::sync::Arc<dyn ModelConnector>,
     pub bridges: std::sync::Arc<dyn BridgeRegistry>,
     pub catalog: std::sync::Arc<dyn ModelCatalog>,
+    pub antigravity: std::sync::Arc<dyn AntigravityRuntime>,
     pub server: Option<ServerOpenAi>,
 }
 
@@ -46,14 +49,37 @@ impl ServerOpenAi {
     }
 }
 
+fn parse_antigravity_default_model(raw: Option<&str>) -> Option<String> {
+    raw.map(str::trim)
+        .filter(|value| {
+            !value.is_empty() && !value.chars().any(|c| c.is_whitespace() || c.is_control())
+        })
+        .map(String::from)
+}
+
+fn antigravity_default_model_from_env() -> Option<String> {
+    parse_antigravity_default_model(
+        std::env::var("MARIO_ANTIGRAVITY_DEFAULT_MODEL")
+            .ok()
+            .as_deref(),
+    )
+}
+
 pub(crate) fn configuration(
     db: &impl ModelConfiguration,
     server: Option<&ServerOpenAi>,
 ) -> AppResult<ModelConfig> {
+    configuration_with_antigravity_default(db, server, antigravity_default_model_from_env())
+}
+
+fn configuration_with_antigravity_default(
+    db: &impl ModelConfiguration,
+    server: Option<&ServerOpenAi>,
+    antigravity_default: Option<String>,
+) -> AppResult<ModelConfig> {
     let mut config = db.model_config()?;
-    if config.source == ModelConfigSource::Server
-        || (server.is_some() && db.model_source()?.is_none())
-    {
+    let saved_source = db.model_source()?;
+    if config.source == ModelConfigSource::Server || (server.is_some() && saved_source.is_none()) {
         config.source = ModelConfigSource::Server;
         config.provider = ModelProviderKind::OpenaiResponses;
         config.base_url = OPENAI_URL.into();
@@ -62,6 +88,14 @@ pub(crate) fn configuration(
             .or_else(|| server.map(|s| s.model.clone()))
             .unwrap_or_default();
         config.has_api_key = server.is_some();
+    } else if server.is_none() && saved_source.is_none() {
+        if let Some(default_model) = antigravity_default {
+            config.source = ModelConfigSource::Account;
+            config.provider = ModelProviderKind::Antigravity;
+            config.base_url = ANTIGRAVITY_BASE_URL.into();
+            config.model = default_model;
+            config.has_api_key = true;
+        }
     }
     config.server_model = server.map(|s| s.model.clone());
     Ok(config)
@@ -95,6 +129,13 @@ pub(crate) async fn server_models(
         models,
         default_model: server.model.clone(),
     })
+}
+
+pub(crate) async fn antigravity_models(
+    db: &impl AccountSession,
+    services: &ModelServices,
+) -> AppResult<AntigravityStatus> {
+    db.without_account_lock(services.antigravity.status()).await
 }
 
 pub(crate) async fn account_models(
@@ -133,7 +174,9 @@ pub(crate) async fn account_models(
         ModelProviderKind::OpenaiResponses | ModelProviderKind::OpenaiChat => {
             CatalogProtocol::Openai
         }
-        ModelProviderKind::CodexBridge => unreachable!("non-native provider rejected above"),
+        ModelProviderKind::CodexBridge | ModelProviderKind::Antigravity => {
+            unreachable!("non-native provider rejected above")
+        }
     };
     let models = db
         .without_account_lock(
@@ -174,11 +217,18 @@ fn frozen_target(
     config: &ModelConfig,
     server: Option<&ServerOpenAi>,
 ) -> AppResult<ModelTarget> {
-    let credential = if config.provider == ModelProviderKind::CodexBridge {
-        super::codex_bridge::id(db)?
-    } else {
-        crate::models::endpoint::validate_endpoint(&config.base_url)?;
-        configured_model_key(db, config, server)?
+    let credential = match config.provider {
+        ModelProviderKind::CodexBridge => super::codex_bridge::id(db)?,
+        ModelProviderKind::Antigravity => {
+            if config.base_url != ANTIGRAVITY_BASE_URL {
+                return Err(AppError::Validation("Antigravity 原生模型地址无效".into()));
+            }
+            String::new()
+        }
+        _ => {
+            crate::models::endpoint::validate_endpoint(&config.base_url)?;
+            configured_model_key(db, config, server)?
+        }
     };
     Ok(ModelTarget {
         config: config.clone(),
@@ -223,13 +273,19 @@ pub(super) fn frozen_credentials(
     server: Option<&ServerOpenAi>,
     config: &ModelConfig,
 ) -> AppResult<Option<String>> {
-    if config.provider != ModelProviderKind::CodexBridge {
-        crate::models::endpoint::validate_endpoint(&config.base_url)?;
+    match config.provider {
+        ModelProviderKind::CodexBridge => Ok(Some(super::codex_bridge::id(db)?)),
+        ModelProviderKind::Antigravity => {
+            if config.base_url != ANTIGRAVITY_BASE_URL {
+                return Err(AppError::Validation("Antigravity 原生模型地址无效".into()));
+            }
+            Ok(None)
+        }
+        _ => {
+            crate::models::endpoint::validate_endpoint(&config.base_url)?;
+            Ok(Some(configured_model_key(db, config, server)?))
+        }
     }
-    Ok(Some(match config.provider {
-        ModelProviderKind::CodexBridge => super::codex_bridge::id(db)?,
-        _ => configured_model_key(db, config, server)?,
-    }))
 }
 
 pub(crate) async fn save(
@@ -273,6 +329,59 @@ pub(crate) async fn save(
     }
     if input.provider == ModelProviderKind::CodexBridge {
         super::codex_bridge::save(db, &input.model, bridges)?;
+        return configuration(db, server);
+    }
+    if input.provider == ModelProviderKind::Antigravity {
+        if input.base_url.trim().trim_end_matches('/') != ANTIGRAVITY_BASE_URL {
+            return Err(AppError::Validation(
+                "Antigravity 原生模型地址必须为 antigravity://local".into(),
+            ));
+        }
+        if input
+            .api_key
+            .as_deref()
+            .is_some_and(|key| !key.trim().is_empty())
+        {
+            return Err(AppError::Validation(
+                "Antigravity 原生模型无需且不能传入 API Key".into(),
+            ));
+        }
+        let model = input.model.trim();
+        if model.is_empty() {
+            return Err(AppError::Validation("请选择 Antigravity 模型".into()));
+        }
+        if model.chars().any(|c| c.is_whitespace() || c.is_control()) {
+            return Err(AppError::Validation(
+                "模型名称不能包含空格或控制字符".into(),
+            ));
+        }
+        let revision = db.revision()?;
+        let status = antigravity_models(db, services).await?;
+        if db.revision()? != revision {
+            return Err(AppError::Conflict(
+                "读取 Antigravity 模型目录期间账号资料已变化，请刷新后重试".into(),
+            ));
+        }
+        if !status.available {
+            let reason = status
+                .error
+                .as_deref()
+                .unwrap_or("未检测到可用的本机 Antigravity CLI");
+            return Err(AppError::Validation(format!(
+                "当前环境不可用 Antigravity 原生模型：{reason}"
+            )));
+        }
+        if !status.models.iter().any(|item| item.model == model) {
+            return Err(AppError::Validation(
+                "此模型不在当前本机 Antigravity 可用模型目录中，请刷新模型列表后重新选择".into(),
+            ));
+        }
+        db.save_model_configuration(
+            ModelProviderKind::Antigravity,
+            ANTIGRAVITY_BASE_URL,
+            model,
+            None,
+        )?;
         return configuration(db, server);
     }
     let previous = db.model_config()?;
@@ -610,12 +719,43 @@ mod tests {
             Ok(vec![format!("{tag}:{base_url}:{key}")])
         }
     }
+    struct TestAntigravity {
+        status: AntigravityStatus,
+    }
+    #[async_trait::async_trait]
+    impl AntigravityRuntime for TestAntigravity {
+        async fn status(&self) -> AntigravityStatus {
+            self.status.clone()
+        }
+    }
+    fn antigravity_fixture_status() -> AntigravityStatus {
+        AntigravityStatus {
+            available: true,
+            default_model: Some("gemini-4-neon-high".into()),
+            models: vec![
+                crate::models::connection::AntigravityModel {
+                    model: "gemini-4-neon-high".into(),
+                    display_name: "Gemini 4 Neon (High)".into(),
+                    is_default: true,
+                },
+                crate::models::connection::AntigravityModel {
+                    model: "claude-opus-5-5-high".into(),
+                    display_name: "Claude Opus 5.5 (High)".into(),
+                    is_default: false,
+                },
+            ],
+            error: None,
+        }
+    }
     fn services(server: Option<ServerOpenAi>) -> ModelServices {
         ModelServices {
             server,
             connector: std::sync::Arc::new(SharedConnector),
             bridges: std::sync::Arc::new(crate::ai::management::BridgeRegistryAdapter),
             catalog: std::sync::Arc::new(TestCatalog),
+            antigravity: std::sync::Arc::new(TestAntigravity {
+                status: antigravity_fixture_status(),
+            }),
         }
     }
 
@@ -776,5 +916,134 @@ mod tests {
         )
         .await
         .is_err());
+        assert!(account_models(
+            &db,
+            AccountModelCatalogInput {
+                provider: ModelProviderKind::Antigravity,
+                base_url: ANTIGRAVITY_BASE_URL.into(),
+                api_key: None,
+            },
+            &services,
+        )
+        .await
+        .is_err());
+    }
+
+    struct AntigravityConnector;
+    #[async_trait::async_trait]
+    impl ModelConnector for AntigravityConnector {
+        async fn test(&self, target: ModelTarget) -> AppResult<ModelConnectionTest> {
+            assert_eq!(target.config.provider, ModelProviderKind::Antigravity);
+            assert_eq!(target.config.base_url, ANTIGRAVITY_BASE_URL);
+            assert!(target.credential.is_empty());
+            Ok(ModelConnectionTest {
+                ok: true,
+                model: target.config.model,
+                latency_ms: 2,
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn antigravity_save_validates_catalog_rejects_bad_inputs_and_tests_without_secret() {
+        let db = Database::test();
+        let services = services(None);
+        let _lock = db.lock_account().unwrap();
+
+        let make_input = || ModelConfigInput {
+            source: ModelConfigSource::Account,
+            provider: ModelProviderKind::Antigravity,
+            base_url: ANTIGRAVITY_BASE_URL.into(),
+            model: "claude-opus-5-5-high".into(),
+            api_key: None,
+        };
+
+        // Reject invalid base URL, non-empty apiKey, and unknown model without mutating account.
+        let before = db.revision().unwrap();
+        for case in 0..3 {
+            let mut bad = make_input();
+            match case {
+                0 => bad.base_url = "https://example.test/v1".into(),
+                1 => bad.api_key = Some("sk-not-allowed".into()),
+                _ => bad.model = "unknown-antigravity-model".into(),
+            }
+            assert!(save(&db, bad, &services).await.is_err());
+        }
+        assert_eq!(db.revision().unwrap(), before);
+        assert!(db.setting("secret.model").unwrap().is_none());
+
+        // Unavailable runtime rejects cleanly.
+        let mut unavailable = self::services(None);
+        unavailable.antigravity = std::sync::Arc::new(TestAntigravity {
+            status: AntigravityStatus {
+                available: false,
+                default_model: None,
+                models: Vec::new(),
+                error: Some("未安装 agy".into()),
+            },
+        });
+        assert!(save(&db, make_input(), &unavailable)
+            .await
+            .unwrap_err()
+            .to_string()
+            .contains("未安装 agy"));
+
+        // Valid save succeeds without writing secret.model and passes connection test.
+        let saved = save(&db, make_input(), &services).await.unwrap();
+        assert_eq!(saved.provider, ModelProviderKind::Antigravity);
+        assert_eq!(saved.base_url, ANTIGRAVITY_BASE_URL);
+        assert_eq!(saved.model, "claude-opus-5-5-high");
+        assert!(saved.has_api_key);
+        assert!(db.setting("secret.model").unwrap().is_none());
+
+        let tested = test_connection(&db, &AntigravityConnector, None)
+            .await
+            .unwrap();
+        assert!(tested.ok);
+        assert_eq!(tested.model, "claude-opus-5-5-high");
+
+        assert_eq!(frozen_credentials(&db, None, &saved).unwrap(), None);
+        let mut tampered = saved.clone();
+        tampered.base_url = "https://example.test/v1".into();
+        assert!(frozen_credentials(&db, None, &tampered).is_err());
+    }
+
+    #[test]
+    fn antigravity_default_model_applies_only_without_saved_source_or_site_openai() {
+        let db = Database::test();
+        let default_model = parse_antigravity_default_model(Some("  gemini-4-neon-high  "));
+        assert_eq!(default_model.as_deref(), Some("gemini-4-neon-high"));
+        assert!(parse_antigravity_default_model(Some("   ")).is_none());
+        assert!(parse_antigravity_default_model(Some("bad model")).is_none());
+
+        // No saved model.source and no site OpenAI -> uses Antigravity default.
+        let fallback =
+            configuration_with_antigravity_default(&db, None, default_model.clone()).unwrap();
+        assert_eq!(fallback.source, ModelConfigSource::Account);
+        assert_eq!(fallback.provider, ModelProviderKind::Antigravity);
+        assert_eq!(fallback.base_url, ANTIGRAVITY_BASE_URL);
+        assert_eq!(fallback.model, "gemini-4-neon-high");
+        assert!(fallback.has_api_key);
+
+        // Site OpenAI takes precedence over MARIO_ANTIGRAVITY_DEFAULT_MODEL.
+        let site = server();
+        let with_site =
+            configuration_with_antigravity_default(&db, Some(&site), default_model.clone())
+                .unwrap();
+        assert_eq!(with_site.source, ModelConfigSource::Server);
+        assert_eq!(with_site.provider, ModelProviderKind::OpenaiResponses);
+
+        // Explicit saved personal model takes precedence over MARIO_ANTIGRAVITY_DEFAULT_MODEL.
+        db.save_model_configuration(
+            ModelProviderKind::OpenaiChat,
+            "https://personal.example.test/v1",
+            "personal-model",
+            None,
+        )
+        .unwrap();
+        let explicit = configuration_with_antigravity_default(&db, None, default_model).unwrap();
+        assert_eq!(explicit.provider, ModelProviderKind::OpenaiChat);
+        assert_eq!(explicit.model, "personal-model");
+        assert!(!explicit.has_api_key);
     }
 }

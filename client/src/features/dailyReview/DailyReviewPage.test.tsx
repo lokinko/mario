@@ -9,6 +9,8 @@ import {
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { DailyReviewPage } from "./DailyReviewPage";
 import * as dailyReviewApi from "../../api/dailyReview";
+import { setWebToken } from "../../lib/webSession";
+import { SERVER_DATA_UPDATED } from "../../lib/syncEvents";
 import type { DailyReviewFeedResponse } from "../../types/ai";
 import type { Snapshot } from "../../types/user";
 
@@ -205,4 +207,145 @@ it("saves schedule settings", async () => {
       webSearch: true,
     }),
   );
+});
+
+it("paginates initial feed cards to 20 and serves cached feed across remounts until invalidated", async () => {
+  const manyItems = Array.from({ length: 25 }, (_, idx) => ({
+    ...sampleFeed.items[0],
+    id: `item-${idx}`,
+    title: `复盘动态 ${idx + 1}`,
+    createdAt: `2026-11-20T${String(23 - Math.floor(idx / 2)).padStart(2, "0")}:${idx % 2 === 0 ? "30" : "00"}:00Z`,
+  }));
+  vi.mocked(dailyReviewApi.getDailyReviewFeed).mockResolvedValue({
+    ...sampleFeed,
+    items: manyItems,
+  });
+  setWebToken("daily-review-cache-token");
+  try {
+    const first = render(
+      <DailyReviewPage
+        snapshot={sampleSnapshot}
+        onAsk={vi.fn()}
+        onOpenSettings={vi.fn()}
+        flash={vi.fn()}
+      />,
+    );
+    expect(await screen.findByText("复盘动态 1")).toBeTruthy();
+    expect(screen.queryByText("复盘动态 25")).toBeNull();
+    fireEvent.click(
+      screen.getByRole("button", { name: "加载更多（剩余 5 条）" }),
+    );
+    expect(screen.getByText("复盘动态 25")).toBeTruthy();
+    expect(dailyReviewApi.getDailyReviewFeed).toHaveBeenCalledTimes(1);
+
+    // Remounting while cache is fresh renders immediately without loading state or extra fetch.
+    first.unmount();
+    render(
+      <DailyReviewPage
+        snapshot={sampleSnapshot}
+        onAsk={vi.fn()}
+        onOpenSettings={vi.fn()}
+        flash={vi.fn()}
+      />,
+    );
+    expect(screen.getByText("复盘动态 1")).toBeTruthy();
+    expect(dailyReviewApi.getDailyReviewFeed).toHaveBeenCalledTimes(1);
+
+    // SERVER_DATA_UPDATED triggers background revalidation without clearing the rendered feed.
+    window.dispatchEvent(new Event(SERVER_DATA_UPDATED));
+    await waitFor(() =>
+      expect(dailyReviewApi.getDailyReviewFeed).toHaveBeenCalledTimes(2),
+    );
+  } finally {
+    cleanup();
+    setWebToken();
+    localStorage.clear();
+    sessionStorage.clear();
+  }
+});
+
+it("uses compact selects for symbols and multi-day filters, hides redundant controls, and resets filtered empty state", async () => {
+  render(
+    <DailyReviewPage
+      snapshot={sampleSnapshot}
+      onAsk={vi.fn()}
+      onOpenSettings={vi.fn()}
+      flash={vi.fn()}
+    />,
+  );
+
+  await screen.findByText("贵州茅台：关于2026年中期利润分配方案的公告");
+  // Single-day feed omits the redundant date select, and symbol filter uses a compact select instead of chip rows.
+  expect(screen.queryByRole("combobox", { name: "按复盘日期筛选" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "全部标的" })).toBeNull();
+  const symbolSelect = screen.getByRole("combobox", {
+    name: "按标的筛选",
+  }) as HTMLSelectElement;
+  expect(symbolSelect.value).toBe("");
+
+  // Switching to a category with zero items offers one-click reset.
+  fireEvent.click(screen.getByRole("button", { name: "持仓变动" }));
+  expect(screen.getByText("当前筛选条件下没有动态")).toBeTruthy();
+  fireEvent.click(screen.getAllByRole("button", { name: "重置筛选" })[0]);
+  expect(
+    screen.getByText("贵州茅台：关于2026年中期利润分配方案的公告"),
+  ).toBeTruthy();
+
+  cleanup();
+  vi.mocked(dailyReviewApi.getDailyReviewFeed).mockResolvedValueOnce({
+    ...sampleFeed,
+    items: [
+      sampleFeed.items[0],
+      {
+        ...sampleFeed.items[1],
+        id: "ai:2026-11-19:0",
+        reviewDay: "2026-11-19",
+        symbol: "601398.SS",
+        assetName: "工商银行",
+      },
+    ],
+  });
+  render(
+    <DailyReviewPage
+      snapshot={sampleSnapshot}
+      onAsk={vi.fn()}
+      onOpenSettings={vi.fn()}
+      flash={vi.fn()}
+    />,
+  );
+  await screen.findByText("贵州茅台：关于2026年中期利润分配方案的公告");
+  fireEvent.change(screen.getByRole("combobox", { name: "按复盘日期筛选" }), {
+    target: { value: "2026-11-19" },
+  });
+  expect(
+    screen.queryByText("贵州茅台：关于2026年中期利润分配方案的公告"),
+  ).toBeNull();
+  expect(screen.getByText("昨日组合复盘：白酒仓位保持稳健")).toBeTruthy();
+
+  fireEvent.change(screen.getByRole("combobox", { name: "按标的筛选" }), {
+    target: { value: "600519.SS" },
+  });
+  expect(screen.getByText("当前筛选条件下没有动态")).toBeTruthy();
+});
+
+it("hides the filter toolbar when there are no feed items yet", async () => {
+  vi.mocked(dailyReviewApi.getDailyReviewFeed).mockResolvedValueOnce({
+    ...sampleFeed,
+    unreadCount: 0,
+    runs: [],
+    items: [],
+  });
+
+  render(
+    <DailyReviewPage
+      snapshot={sampleSnapshot}
+      onAsk={vi.fn()}
+      onOpenSettings={vi.fn()}
+      flash={vi.fn()}
+    />,
+  );
+
+  await screen.findByText("还没有每日复盘动态");
+  expect(screen.queryByRole("group", { name: "动态类型筛选" })).toBeNull();
+  expect(screen.queryByRole("combobox", { name: "按标的筛选" })).toBeNull();
 });

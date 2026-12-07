@@ -66,6 +66,15 @@ pub(crate) trait PortfolioAccount: FxAccount + ValuationAccount {
         histories: &BTreeMap<String, DividendHistory>,
         today: NaiveDate,
     ) -> AppResult<DividendIncome>;
+    fn trailing_dividends_for_snapshot(
+        &self,
+        snapshot: &Snapshot,
+        histories: &BTreeMap<String, DividendHistory>,
+        today: NaiveDate,
+    ) -> AppResult<DividendIncome> {
+        let _ = snapshot;
+        self.trailing_dividends(histories, today)
+    }
 }
 
 pub(crate) trait WatchAccount: AccountSession {

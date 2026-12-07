@@ -910,3 +910,59 @@ it("shows personal summaries before the catalogue finishes and reads full eviden
     expect.any(AbortSignal),
   );
 });
+
+it("keeps watch and calendar subviews alive across mode switches and pauses polling when hidden", async () => {
+  vi.useFakeTimers();
+  vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+  try {
+    const view = render(<BuyWatch {...props()} active={true} />);
+    await vi.waitFor(() => expect(api.getWatchBoard).toHaveBeenCalledTimes(1));
+    await vi.waitFor(() =>
+      expect(api.getWatchCatalog).toHaveBeenCalledTimes(1),
+    );
+
+    // Switch to calendar and back to watch: neither subview should refetch.
+    fireEvent.click(screen.getByRole("radio", { name: "分红日历" }));
+    await vi.waitFor(() =>
+      expect(api.getDividendCalendar).toHaveBeenCalledTimes(1),
+    );
+    fireEvent.click(screen.getByRole("radio", { name: "买点观察" }));
+    fireEvent.click(screen.getByRole("radio", { name: "分红日历" }));
+    expect(api.getWatchBoard).toHaveBeenCalledTimes(1);
+    expect(api.getWatchCatalog).toHaveBeenCalledTimes(1);
+    expect(api.getDividendCalendar).toHaveBeenCalledTimes(1);
+
+    // Switch back to watch and hide the entire page: 30s polling must stay paused.
+    fireEvent.click(screen.getByRole("radio", { name: "买点观察" }));
+    view.rerender(<BuyWatch {...props()} active={false} />);
+    await vi.advanceTimersByTimeAsync(90_000);
+    expect(api.getWatchBoard).toHaveBeenCalledTimes(1);
+    expect(api.getWatchCatalog).toHaveBeenCalledTimes(1);
+    expect(api.getDividendCalendar).toHaveBeenCalledTimes(1);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("keeps clear-filter inline inside the toolbar without an empty meta row and compacts row dates", async () => {
+  vi.mocked(api.getWatchBoard).mockResolvedValue({
+    ...empty,
+    rows: [structuredClone(row)],
+  });
+  const { container } = render(<BuyWatch {...props()} />);
+  const table = await screen.findByRole("table", { name: "观察公司对比" });
+  expect(container.querySelector(".watch-result-meta")).toBeNull();
+  expect(container.querySelector(".watch-row-date")).toBeNull();
+  expect(
+    within(table).getByRole("button", { name: /测试公司.*2026-11-04/ }),
+  ).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "清除筛选" })).toBeNull();
+
+  fireEvent.change(screen.getByRole("textbox", { name: "搜索观察公司" }), {
+    target: { value: "测试" },
+  });
+  const toolbar = container.querySelector(".watch-toolbar") as HTMLElement;
+  expect(
+    within(toolbar).getByRole("button", { name: "清除筛选" }),
+  ).toBeTruthy();
+});

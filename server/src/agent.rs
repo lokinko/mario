@@ -77,12 +77,14 @@ impl AgentExecutor {
     }
 }
 
-/// The remote Agent endpoint, unless the model runs through the user's local ChatGPT bridge.
+/// The remote Agent endpoint, unless the model runs locally (ChatGPT bridge or Antigravity CLI).
 fn remote_agent(config: &ModelConfig) -> AppResult<Option<(String, String)>> {
-    let Some(endpoint) = std::env::var("MARIO_AGENT_URL")
-        .ok()
-        .filter(|_| config.provider != ModelProviderKind::CodexBridge)
-    else {
+    let Some(endpoint) = std::env::var("MARIO_AGENT_URL").ok().filter(|_| {
+        !matches!(
+            config.provider,
+            ModelProviderKind::CodexBridge | ModelProviderKind::Antigravity
+        )
+    }) else {
         return Ok(None);
     };
     let token = std::env::var("MARIO_AGENT_TOKEN")
@@ -106,18 +108,20 @@ fn local_provider(
     config: ModelConfig,
     api_key: Option<String>,
 ) -> AppResult<Box<dyn ModelProvider>> {
-    Ok(if config.provider == ModelProviderKind::CodexBridge {
-        Box::new(crate::ai::bridge::BridgeProvider::new(
+    Ok(match config.provider {
+        ModelProviderKind::CodexBridge => Box::new(crate::ai::bridge::BridgeProvider::new(
             api_key.ok_or_else(|| AppError::Validation("请先配对本机 ChatGPT 桥接".into()))?,
             config.model,
-        ))
-    } else {
-        Box::new(NativeModelProvider::new(
+        )),
+        ModelProviderKind::Antigravity => Box::new(
+            crate::ai::antigravity::AntigravityProvider::new(config.model)?,
+        ),
+        _ => Box::new(NativeModelProvider::new(
             config.provider,
             config.base_url,
             config.model,
             api_key.ok_or_else(|| AppError::Validation("请配置 API Key".into()))?,
-        )?)
+        )?),
     })
 }
 

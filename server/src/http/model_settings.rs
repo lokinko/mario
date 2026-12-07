@@ -2,8 +2,8 @@
 use super::context::ModelSettingsContext;
 use crate::application::model_settings;
 use crate::models::connection::{
-    AccountModelCatalog, AccountModelCatalogInput, ModelConfig, ModelConfigInput,
-    ModelConnectionTest,
+    AccountModelCatalog, AccountModelCatalogInput, AntigravityStatus, ModelConfig,
+    ModelConfigInput, ModelConnectionTest,
 };
 use crate::AppResult;
 use axum::{
@@ -22,6 +22,7 @@ pub(super) fn router() -> Router {
             "/api/model-config/models",
             get(server_models).post(account_models),
         )
+        .route("/api/model-config/antigravity", get(antigravity_models))
         .route("/api/model-key", axum::routing::delete(delete_model_key))
 }
 
@@ -55,6 +56,12 @@ async fn account_models(
 ) -> AppResult<Json<AccountModelCatalog>> {
     Ok(Json(
         model_settings::account_models(state.account(), input, state.services()).await?,
+    ))
+}
+
+async fn antigravity_models(state: ModelSettingsContext) -> AppResult<Json<AntigravityStatus>> {
+    Ok(Json(
+        model_settings::antigravity_models(state.account(), state.services()).await?,
     ))
 }
 

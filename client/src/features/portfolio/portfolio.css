@@ -1,74 +1,87 @@
 /* The portfolio owns density and layout; all visual tokens come from tokens.css. */
 .facts-page .page-header {
-  margin-bottom: var(--space-5);
+  margin-bottom: var(--space-3);
 }
 .facts-heading-actions {
   gap: var(--space-2);
 }
 .facts-page .portfolio-summary {
-  margin-bottom: var(--space-5);
-}
-.facts-page .portfolio-summary .ant-card-body {
-  padding: 0;
+  margin-bottom: var(--space-3);
 }
 .facts-page .asset-overview {
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr);
-  padding: var(--space-5) var(--space-6);
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1.45fr);
+  padding: var(--space-3) var(--space-4);
   margin: 0;
-  border: 0;
-  background: transparent;
-  column-gap: var(--space-6);
-  row-gap: var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  box-shadow: var(--shadow-card);
+  column-gap: var(--space-5);
+  row-gap: var(--space-2);
   align-items: center;
 }
+.facts-page .hero-amount {
+  gap: var(--space-1);
+}
 .facts-page .hero-amount strong {
-  font-size: var(--fs-hero);
+  font-size: var(--fs-figure);
   font-weight: 600;
+  line-height: 1.25;
+}
+.facts-page .hero-net {
+  margin-top: var(--space-1);
 }
 .facts-page .hero-changes {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: var(--space-5);
+  gap: var(--space-4);
   border-left: 1px solid var(--line);
-  padding-left: var(--space-6);
+  padding-left: var(--space-5);
+}
+.facts-page .hero-changes > div {
+  gap: 2px;
 }
 .facts-page .hero-changes strong {
-  font-size: var(--fs-title);
+  font-size: 18px;
+  font-weight: 600;
+  line-height: 1.3;
 }
 .facts-tabs > .ant-tabs-nav {
-  margin-bottom: var(--space-4);
+  margin-bottom: var(--space-3);
 }
 .facts-tab-label {
   font-size: var(--fs-body);
   font-weight: 500;
 }
 .facts-page .investment-overview {
-  margin-bottom: var(--space-4);
+  margin-bottom: var(--space-3);
 }
 .facts-page .investment-overview-grid {
-  background: transparent;
-  border: 0;
-  border-radius: 0;
-  gap: var(--space-3);
-  overflow: visible;
-}
-.facts-page .portfolio-metric-card .ant-card-body {
-  padding: var(--space-4);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-card);
+  gap: 0;
+  overflow: hidden;
 }
 .facts-page .investment-overview-metric {
-  padding: 0;
-  border: 0;
+  padding: 10px var(--space-4);
+  border-right: 1px solid var(--line);
   background: transparent;
-  gap: var(--space-2);
+  gap: 3px;
+}
+.facts-page .investment-overview-metric:last-child {
+  border-right: 0;
 }
 .facts-page .investment-overview-metric > strong {
-  font-size: var(--fs-title);
+  font-size: 18px;
   font-weight: 600;
+  line-height: 1.3;
 }
 .facts-page .investment-metric-ratio {
   font-size: var(--fs-caption);
   color: var(--text-3);
-  line-height: 1.4;
+  line-height: 1.35;
 }
 .facts-page .cash-overview .investment-overview-grid {
   grid-template-columns: minmax(0, 1fr);
@@ -77,17 +90,20 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
+  border-right: 0;
 }
 .facts-page .holdings-toolbar {
-  padding: var(--space-3) var(--space-4);
-  gap: var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  gap: var(--space-2);
 }
 .facts-page .position-filters {
   flex-wrap: wrap;
+  gap: var(--space-2);
 }
-.facts-page .position-filters > strong {
-  color: var(--text-1);
-  font-weight: 600;
+.facts-page .position-filters .closed-toggle {
+  padding: var(--space-1) var(--space-2);
+  min-height: 28px;
+  font-size: var(--fs-caption);
 }
 .facts-page .holdings-tools {
   flex: 1;
@@ -95,7 +111,7 @@
   gap: var(--space-2);
 }
 .facts-page .holdings-search {
-  width: min(280px, 100%);
+  width: min(260px, 100%);
   border: 0;
   padding: 0;
 }
@@ -116,18 +132,17 @@
   outline: none;
 }
 .facts-page .holdings-tools select {
-  display: none;
-  height: 36px;
-  min-height: 36px;
+  height: 32px;
+  min-height: 32px;
   font-size: var(--fs-body-sm);
 }
 .facts-page .holdings-currency-header {
   background: var(--surface-sunken);
-  padding-block: var(--space-2);
+  padding-block: 6px;
 }
 .facts-page .asset-list-row {
-  min-height: 64px;
-  padding-block: var(--space-3);
+  min-height: 48px;
+  padding-block: var(--space-2);
   font-size: var(--fs-body-sm);
 }
 .facts-page .asset-list-row .asset-name strong {
@@ -135,7 +150,7 @@
 }
 .facts-page .asset-list-row small {
   font-size: var(--fs-caption);
-  line-height: 1.45;
+  line-height: 1.4;
 }
 .facts-page .row-actions .menu > button {
   opacity: 1;
@@ -143,11 +158,6 @@
 .facts-page .cash-panel {
   padding: 0;
   overflow: hidden;
-}
-.facts-page .cash-toolbar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
 }
 .facts-page .cash-currency-header > [role="cell"] {
   display: flex;
@@ -166,18 +176,18 @@
 .facts-page .cash-list-header {
   position: static;
   top: auto;
-  padding: var(--space-3) var(--space-4);
+  padding: var(--space-2) var(--space-4);
 }
 .facts-page .cash-list-row {
   padding-inline: var(--space-4);
 }
 .facts-page .empty-state {
-  padding: var(--space-7) var(--space-4);
-  min-height: 160px;
+  padding: var(--space-5) var(--space-4);
+  min-height: 96px;
 }
 .facts-page .profile-panel {
-  margin-top: var(--space-4);
-  padding: var(--space-4) var(--space-5);
+  margin-top: var(--space-3);
+  padding: var(--space-3) var(--space-4);
 }
 .profile-details > summary {
   list-style: none;
@@ -234,6 +244,7 @@
 }
 .detail-grid.holding-detail-summary {
   grid-template-columns: repeat(3, minmax(0, 1fr));
+  margin: var(--space-3) 0;
 }
 .portfolio-form .form-grid {
   gap: var(--space-4);
@@ -314,6 +325,12 @@
   .facts-page .investment-overview-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
+  .facts-page .investment-overview-metric:nth-child(2) {
+    border-right: 0;
+  }
+  .facts-page .investment-overview-metric:nth-child(n + 3) {
+    border-top: 1px solid var(--line);
+  }
   .facts-page .holdings-toolbar {
     align-items: flex-start;
   }
@@ -323,19 +340,19 @@
 }
 @media (max-width: 900px) {
   .facts-page .asset-overview {
-    grid-template-columns: minmax(0, 1fr) auto;
-    padding: var(--space-4) var(--space-5);
+    grid-template-columns: minmax(0, 1fr);
+    padding: var(--space-3) var(--space-4);
   }
   .facts-page .hero-changes {
     border-left: 0;
     padding-left: 0;
     border-top: 1px solid var(--line);
-    padding-top: var(--space-3);
+    padding-top: var(--space-2);
   }
 }
 @media (max-width: 600px) {
   .facts-page .hero-amount strong {
-    font-size: var(--fs-figure);
+    font-size: 22px;
   }
   .facts-page .hero-changes strong {
     font-size: var(--fs-title-sm);
@@ -353,15 +370,16 @@
   }
   .facts-page .holdings-tools select {
     display: block;
+    min-height: 44px;
   }
-  .facts-page .portfolio-metric-card .ant-card-body {
+  .facts-page .investment-overview-metric {
     padding: var(--space-3);
   }
   .facts-page .investment-overview-metric > strong {
     font-size: var(--fs-title-sm);
   }
   .facts-page .profile-panel {
-    padding: var(--space-4);
+    padding: var(--space-3);
   }
   .portfolio-form .form-grid {
     grid-template-columns: minmax(0, 1fr);
@@ -373,7 +391,8 @@
 }
 
 .allocation-panel {
-  margin-top: var(--space-5);
+  margin-top: var(--space-3);
+  padding: var(--space-3) var(--space-4);
 }
 .allocation-header {
   display: flex;
@@ -386,30 +405,29 @@
   font-size: var(--fs-body);
 }
 .allocation-body {
-  display: flex;
+  display: grid;
+  grid-template-columns: 144px minmax(0, 1fr);
   align-items: center;
-  gap: var(--space-6, 32px);
-  margin-top: var(--space-4);
+  gap: var(--space-5);
+  margin-top: var(--space-3);
 }
 .allocation-chart {
-  flex: 0 0 180px;
-  width: 180px;
-  height: 180px;
+  width: 144px;
+  height: 144px;
 }
 .allocation-legend {
-  flex: 1;
-  max-width: 420px;
   display: grid;
-  gap: var(--space-2);
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  gap: var(--space-2) var(--space-5);
   margin: 0;
   padding: 0;
   list-style: none;
 }
 .allocation-legend li {
   display: grid;
-  grid-template-columns: 10px minmax(0, 1fr) 64px minmax(110px, auto);
+  grid-template-columns: 10px minmax(0, 1fr) 52px minmax(92px, auto);
   align-items: center;
-  gap: var(--space-3);
+  gap: var(--space-2);
   font-size: var(--fs-body-sm);
 }
 .allocation-legend i {
@@ -426,17 +444,20 @@
   color: var(--text-3);
 }
 .allocation-note {
-  margin: var(--space-4) 0 0;
+  margin: var(--space-3) 0 0;
   color: var(--text-3);
   font-size: 12px;
 }
 @media (max-width: 600px) {
   .allocation-body {
-    flex-direction: column;
-    align-items: stretch;
+    grid-template-columns: minmax(0, 1fr);
+    justify-items: stretch;
   }
   .allocation-chart {
-    align-self: center;
+    justify-self: center;
+  }
+  .allocation-legend {
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 @media (max-width: 480px) {

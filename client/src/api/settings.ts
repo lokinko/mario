@@ -29,6 +29,21 @@ export function fetchAccountModels(
   });
 }
 
+export type AntigravityModel = {
+  model: string;
+  displayName: string;
+  isDefault: boolean;
+};
+export type AntigravityStatus = {
+  available: boolean;
+  defaultModel?: string | null;
+  models: AntigravityModel[];
+  error?: string | null;
+};
+export function getAntigravityStatus(): Promise<AntigravityStatus> {
+  return httpRequest<AntigravityStatus>("/model-config/antigravity");
+}
+
 export async function saveModelConfig(
   config: Omit<ModelConfig, "hasApiKey" | "serverModel"> & { apiKey?: string },
 ): Promise<ModelConfig> {
