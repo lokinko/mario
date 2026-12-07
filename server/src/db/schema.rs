@@ -57,40 +57,6 @@ pub(super) fn initialize(connection: &Connection) -> AppResult<()> {
            quantity DOUBLE PRECISION,
            current_price DOUBLE PRECISION
          );
-         CREATE TABLE IF NOT EXISTS analyses (
-           id TEXT PRIMARY KEY,
-           question TEXT NOT NULL,
-           answer TEXT NOT NULL,
-           audit TEXT,
-           trace TEXT,
-           created_at TEXT NOT NULL
-         );
-         CREATE TABLE IF NOT EXISTS research_evidence (
-           id TEXT PRIMARY KEY,
-           asset_name TEXT NOT NULL,
-           title TEXT NOT NULL,
-           publisher TEXT NOT NULL,
-           source_url TEXT NOT NULL,
-           source_tier TEXT NOT NULL,
-           evidence_type TEXT NOT NULL,
-           stance TEXT NOT NULL,
-           as_of_date TEXT NOT NULL,
-           claim TEXT NOT NULL,
-           notes TEXT NOT NULL,
-           active INTEGER NOT NULL,
-           captured_at TEXT NOT NULL,
-           category TEXT NOT NULL DEFAULT ''
-         );
-         CREATE TABLE IF NOT EXISTS research_attachments (
-           id TEXT PRIMARY KEY,
-           evidence_id TEXT NOT NULL REFERENCES research_evidence(id) ON DELETE CASCADE DEFERRABLE INITIALLY IMMEDIATE,
-           name TEXT NOT NULL,
-           byte_size INTEGER NOT NULL,
-           data_base64 TEXT NOT NULL,
-           extracted_text TEXT NOT NULL,
-           extraction_note TEXT NOT NULL
-         );
-         CREATE INDEX IF NOT EXISTS research_attachments_evidence ON research_attachments(evidence_id);
          CREATE TABLE IF NOT EXISTS holding_valuations (
            holding_id TEXT PRIMARY KEY REFERENCES holdings(id) ON DELETE CASCADE DEFERRABLE INITIALLY IMMEDIATE,
            symbol TEXT NOT NULL,
@@ -115,18 +81,6 @@ pub(super) fn initialize(connection: &Connection) -> AppResult<()> {
          CREATE TABLE IF NOT EXISTS settings (
            key TEXT PRIMARY KEY,
            value TEXT NOT NULL
-         );
-         CREATE TABLE IF NOT EXISTS analysis_memories (
-           id TEXT PRIMARY KEY,
-           kind TEXT NOT NULL CHECK (kind IN ('preference','viewpoint','context')),
-           origin TEXT NOT NULL CHECK (origin IN ('userStated','modelInferred')),
-           statement TEXT NOT NULL,
-           rationale TEXT NOT NULL,
-           source_analysis_ids TEXT NOT NULL,
-           quote TEXT NOT NULL,
-           active INTEGER NOT NULL CHECK (active IN (0,1)),
-           created_at TEXT NOT NULL,
-           updated_at TEXT NOT NULL
          );
          CREATE TABLE IF NOT EXISTS daily_review_runs (
            id TEXT PRIMARY KEY,
@@ -161,12 +115,12 @@ pub(super) fn initialize(connection: &Connection) -> AppResult<()> {
            payload TEXT NOT NULL
          );
          CREATE INDEX IF NOT EXISTS holding_options_underlying ON holding_options(underlying_id);
-         CREATE INDEX IF NOT EXISTS idx_analyses_created_at ON analyses(created_at DESC, id DESC);
-         CREATE INDEX IF NOT EXISTS idx_research_evidence_list ON research_evidence(active DESC, captured_at DESC, id ASC);
          CREATE INDEX IF NOT EXISTS idx_watch_observations_unread ON watch_observations(symbol) WHERE alert = 1 AND read_at IS NULL;
          CREATE INDEX IF NOT EXISTS idx_watch_observations_day_symbol ON watch_observations(day, symbol);
          CREATE INDEX IF NOT EXISTS idx_holdings_created_at ON holdings(created_at);
-         DROP TABLE IF EXISTS trade_settlements;",
+         DROP TABLE IF EXISTS trade_settlements;
+         DROP TABLE IF EXISTS research_attachments, research_evidence, analyses, analysis_memories;
+         DELETE FROM settings WHERE key IN ('investment.methodology', 'analysis.settings', 'memory.dream_state');",
     )?;
     super::financial::initialize(connection)?;
     Ok(())

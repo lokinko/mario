@@ -1,9 +1,6 @@
 use {
     crate::{
-        models::{
-            market::quotes::SecurityPriceQuote, portfolio::HoldingInput,
-            research::ResearchEvidenceInput,
-        },
+        models::{market::quotes::SecurityPriceQuote, portfolio::HoldingInput},
         AppError, AppResult,
     },
     chrono::{Local, NaiveDate, Utc},
@@ -261,36 +258,4 @@ fn validate_percentage(value: f64, label: &str) -> AppResult<()> {
         return Err(AppError::Validation(format!("{label}必须在 0—100% 之间")));
     }
     Ok(())
-}
-
-pub(super) fn validate_research_evidence(input: &ResearchEvidenceInput) -> AppResult<()> {
-    crate::attachments::validate(&input.attachments)?;
-    if input.content.trim().is_empty() && input.attachments.is_empty() {
-        return Err(AppError::Validation("请填写原始资料内容".into()));
-    }
-    if input.content.chars().count() > 20_000 {
-        return Err(AppError::Validation("原始资料不能超过 20000 个字符".into()));
-    }
-    Ok(())
-}
-
-pub(super) fn research_evidence_tags(
-    asset_name: &str,
-    category: &str,
-) -> AppResult<crate::models::research::ResearchEvidenceTagsInput> {
-    let tags = crate::models::research::ResearchEvidenceTagsInput {
-        asset_name: asset_name.trim().to_owned(),
-        category: category.trim().to_owned(),
-    };
-    if tags.asset_name.chars().count() > 80 || tags.asset_name.contains(char::is_control) {
-        return Err(AppError::Validation(
-            "关联股票需在 80 个字符以内且为单行".into(),
-        ));
-    }
-    if tags.category.chars().count() > 20 || tags.category.contains(char::is_control) {
-        return Err(AppError::Validation(
-            "信息类型需在 20 个字符以内且为单行".into(),
-        ));
-    }
-    Ok(tags)
 }

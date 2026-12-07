@@ -1,9 +1,6 @@
 //! Daily automated review use case: aggregates prior-day portfolio moves, statutory
 //! CNINFO announcements, dividend plans, watch signals and AI microblog-style insights.
-use super::{
-    analysis::frozen_credentials,
-    model_settings::{configuration, ServerOpenAi},
-};
+use super::model_settings::{configuration, frozen_credentials, ServerOpenAi};
 use crate::{
     models::{
         daily_review::{
@@ -234,8 +231,6 @@ impl<'a, A: DailyReviewAccount> DailyReviewService<'a, A> {
                 })
                 .collect(),
             watch_signals: ctx.watch_signals.iter().take(10).cloned().collect(),
-            active_rules: ctx.active_rules.clone(),
-            methodology_prompt: ctx.methodology_prompt.clone(),
         };
 
         let (ai_status, ai_model, degraded_reason, ai_posts) =
@@ -262,7 +257,6 @@ impl<'a, A: DailyReviewAccount> DailyReviewService<'a, A> {
                 metrics: Vec::new(),
                 sources: post.sources,
                 tags: post.tags,
-                ask_prompt: post.ask_prompt,
                 read_at: None,
                 created_at: created_at.clone(),
             });
@@ -491,10 +485,6 @@ fn build_deterministic_items(
             metrics,
             sources: Vec::new(),
             tags: vec!["昨日盘面".into(), "账本事实".into()],
-            ask_prompt: format!(
-                "请结合我 {} 的持仓变化、仓位分布和投资规则，做一次系统复盘并指出最需要关注的风险点。",
-                ctx.review_day
-            ),
             read_at: None,
             created_at: created_at.into(),
         });
@@ -602,10 +592,6 @@ fn build_deterministic_items(
             metrics,
             sources: Vec::new(),
             tags: vec!["持仓异动".into(), asset.asset_class.clone()],
-            ask_prompt: format!(
-                "请分析 {}（{}）在 {} 的波动原因，核对近期公告与财报基本面，并结合我的仓位和投资规则给出观察建议。",
-                asset.name, asset.symbol, ctx.review_day
-            ),
             read_at: None,
             created_at: created_at.into(),
         });
@@ -657,11 +643,11 @@ fn build_deterministic_items(
                 publisher: ann.source_name.clone(),
                 published_on: ann.published_on.clone(),
             }],
-            tags: vec![relation.into(), ann.category.clone(), ann.source_name.clone()],
-            ask_prompt: format!(
-                "请解读 {}（{}）于 {} 发布的官方公告《{}》，说明对公司基本面、分红或估值的实质影响，并对照我的投资原则评估。",
-                ann.stock_name, ann.symbol, ann.published_on, ann.title
-            ),
+            tags: vec![
+                relation.into(),
+                ann.category.clone(),
+                ann.source_name.clone(),
+            ],
             read_at: None,
             created_at: ann.published_at.clone(),
         });
@@ -693,7 +679,10 @@ fn build_deterministic_items(
             asset.name, plan.symbol
         );
         items.push(DailyReviewFeedItem {
-            id: format!("dividend:{}:{}:{report_period}", ctx.review_day, plan.symbol),
+            id: format!(
+                "dividend:{}:{}:{report_period}",
+                ctx.review_day, plan.symbol
+            ),
             run_id: run_id.into(),
             review_day: ctx.review_day.clone(),
             kind: DailyReviewItemKind::DividendUpdate,
@@ -726,10 +715,6 @@ fn build_deterministic_items(
                 })
                 .collect(),
             tags: vec!["分红计划".into(), stage_label.into()],
-            ask_prompt: format!(
-                "请核对 {}（{}）的 {report_period} 分红方案（{stage_label}），结合历史派息率与现金流评估分红可持续性。",
-                asset.name, plan.symbol
-            ),
             read_at: None,
             created_at: created_at.into(),
         });
@@ -746,16 +731,15 @@ fn build_deterministic_items(
             importance: DailyReviewImportance::High,
             title: format!("买点观察触发：{}（{}）", signal.name, signal.symbol),
             summary: signal.summary.clone(),
-            body: format!("观测日期 {}：{}。观察信号仅用于研究提醒，不构成自动交易决定。", signal.day, signal.summary),
+            body: format!(
+                "观测日期 {}：{}。观察信号仅用于研究提醒，不构成自动交易决定。",
+                signal.day, signal.summary
+            ),
             symbol: Some(signal.symbol.clone()),
             asset_name: Some(signal.name.clone()),
             metrics: Vec::new(),
             sources: Vec::new(),
             tags: vec!["买点观察".into(), "信号触发".into()],
-            ask_prompt: format!(
-                "{}（{}）在 {} 触发了我的买点观察条件（{}），请帮我评估当前是否具备介入价值以及主要证伪风险。",
-                signal.name, signal.symbol, signal.day, signal.summary
-            ),
             read_at: None,
             created_at: created_at.into(),
         });
@@ -805,15 +789,6 @@ mod tests {
     }
     #[async_trait::async_trait]
     impl AnalysisExecutor for FakeExecutor {
-        async fn execute(
-            &self,
-            _: ModelConfig,
-            _: Option<String>,
-            _: crate::models::analysis::AnalysisRequest,
-            _: crate::context::BuiltContext,
-        ) -> AppResult<crate::models::analysis::AnalysisResult> {
-            unreachable!()
-        }
         async fn daily_review(
             &self,
             _config: ModelConfig,
@@ -835,7 +810,6 @@ mod tests {
                     symbol: Some("600519.SS".into()),
                     asset_name: Some("贵州茅台".into()),
                     tags: vec!["AI复盘".into()],
-                    ask_prompt: "请进一步拆解茅台派息率变化".into(),
                     sources: Vec::new(),
                 }],
                 model_name: "fixture-model".into(),

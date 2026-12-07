@@ -436,9 +436,14 @@ fn is_valid_model_id(token: &str) -> bool {
     ) && !lower.ends_with(':')
 }
 
+struct AntigravityRunOutput {
+    content: String,
+    #[cfg_attr(not(test), allow(dead_code))]
+    usage: ModelUsage,
+}
+
 pub(crate) struct AntigravityProvider {
     model: String,
-    events: Option<crate::ports::analysis::EventSender>,
     #[cfg(test)]
     binary_override: Option<PathBuf>,
     #[cfg(test)]
@@ -458,20 +463,11 @@ impl AntigravityProvider {
         }
         Ok(Self {
             model,
-            events: None,
             #[cfg(test)]
             binary_override: None,
             #[cfg(test)]
             timeout_override: None,
         })
-    }
-
-    pub(crate) fn with_events(
-        mut self,
-        events: Option<crate::ports::analysis::EventSender>,
-    ) -> Self {
-        self.events = events;
-        self
     }
 
     #[cfg(test)]
@@ -509,8 +505,8 @@ impl AntigravityProvider {
     async fn run_prompt(
         &self,
         messages: Vec<ChatMessage>,
-        on_delta: Option<super::streaming::DeltaCallback>,
-    ) -> AppResult<ModelCompletion> {
+        on_delta: Option<super::provider::DeltaCallback>,
+    ) -> AppResult<AntigravityRunOutput> {
         let binary = self.effective_binary()?;
         let prompt = format_prompt(&messages);
         if prompt.len() > MAX_PROMPT_BYTES {
@@ -524,13 +520,10 @@ impl AntigravityProvider {
         let limiter = concurrency_limiter().clone();
         let _permit = match limiter.clone().try_acquire_owned() {
             Ok(permit) => permit,
-            Err(_) => {
-                super::streaming::status(&self.events, "正在等待本机 Antigravity 模型通道空闲…");
-                limiter
-                    .acquire_owned()
-                    .await
-                    .map_err(|_| AppError::Model("Antigravity 并发通道已关闭".into()))?
-            }
+            Err(_) => limiter
+                .acquire_owned()
+                .await
+                .map_err(|_| AppError::Model("Antigravity 并发通道已关闭".into()))?,
         };
 
         let sandbox = tempfile::tempdir().map_err(|error| {
@@ -716,11 +709,7 @@ impl AntigravityProvider {
                 ));
             };
 
-            Ok(ModelCompletion {
-                content,
-                usage,
-                request_count: 1,
-            })
+            Ok(AntigravityRunOutput { content, usage })
         };
 
         tokio::time::timeout(timeout, execution)
@@ -743,27 +732,14 @@ impl ModelProvider for AntigravityProvider {
     }
 
     async fn complete(&self, messages: Vec<ChatMessage>) -> AppResult<ModelCompletion> {
-        self.run_prompt(messages, None).await
-    }
-
-    async fn complete_stream(
-        &self,
-        messages: Vec<ChatMessage>,
-        on_delta: super::streaming::DeltaCallback,
-    ) -> AppResult<ModelCompletion> {
-        self.run_prompt(messages, Some(on_delta)).await
-    }
-
-    fn provider_name(&self) -> &str {
-        "antigravity"
+        let result = self.run_prompt(messages, None).await?;
+        Ok(ModelCompletion {
+            content: result.content,
+        })
     }
 
     fn model_name(&self) -> &str {
         &self.model
-    }
-
-    fn accepts_concurrent_calls(&self) -> bool {
-        true
     }
 }
 
@@ -935,12 +911,14 @@ echo '{{"event":"result","result":{{"status":"SUCCESS","response":"第一段第�
         let deltas = Arc::new(StdMutex::new(Vec::<String>::new()));
         let captured = deltas.clone();
         let completion = provider
-            .complete_stream(
+            .run_prompt(
                 vec![
                     ChatMessage::system("仅输出测试回复"),
                     ChatMessage::user("请回答"),
                 ],
-                Box::new(move |chunk: &str| captured.lock().unwrap().push(chunk.to_string())),
+                Some(Box::new(move |chunk: &str| {
+                    captured.lock().unwrap().push(chunk.to_string())
+                })),
             )
             .await
             .unwrap();
@@ -948,7 +926,6 @@ echo '{{"event":"result","result":{{"status":"SUCCESS","response":"第一段第�
         assert_eq!(completion.content, "第一段第二段");
         assert_eq!(completion.usage.input_tokens, Some(120));
         assert_eq!(completion.usage.output_tokens, Some(35));
-        assert_eq!(completion.request_count, 1);
         assert_eq!(*deltas.lock().unwrap(), vec!["第一段", "第二段"]);
 
         // Subprocess ran in a clean temp dir rather than the repo working tree.

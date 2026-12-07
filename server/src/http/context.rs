@@ -11,12 +11,11 @@ use crate::{
     },
     db::Database,
     ports::{
-        ai_account::{AnalysisAccount, DailyReviewAccount, MemoryAccount, ModelSettingsStore},
-        ai_records::{AnalysisArchive, AnalysisPresets},
+        ai_account::{DailyReviewAccount, ModelSettingsStore},
         analysis::AnalysisExecutor,
         market::SecurityMarketProvider,
         user_account::PortfolioAccount,
-        user_records::{EvidenceAccount, LedgerAccount, MethodologyAccount, WatchManagement},
+        user_records::{LedgerAccount, WatchManagement},
     },
     AppResult,
 };
@@ -63,10 +62,6 @@ impl RequestContext {
     #[cfg(test)]
     pub fn database(&self) -> &Database {
         &self.parts.db
-    }
-    #[cfg(test)]
-    pub fn test_model_services(&self) -> &ModelServices {
-        &self.parts.model_services
     }
     #[cfg(test)]
     pub fn test_catalog(&self) -> &Arc<WatchCatalogService> {
@@ -128,46 +123,6 @@ impl WatchContext {
     }
 }
 
-scoped_context!(EvidenceContext);
-impl EvidenceContext {
-    pub fn account(&self) -> &impl EvidenceAccount {
-        &self.0.parts.db
-    }
-}
-scoped_context!(MethodologyContext);
-impl MethodologyContext {
-    pub fn account(&self) -> &impl MethodologyAccount {
-        &self.0.parts.db
-    }
-}
-
-scoped_context!(AnalysisContext);
-impl AnalysisContext {
-    pub fn account(&self) -> &impl AnalysisAccount {
-        &self.0.parts.db
-    }
-    pub fn archive(&self) -> &impl AnalysisArchive {
-        &self.0.parts.db
-    }
-    pub fn server(&self) -> Option<&ServerOpenAi> {
-        self.0.parts.model_services.server.as_ref()
-    }
-    pub fn executor(&self) -> &dyn AnalysisExecutor {
-        self.0.parts.analysis_executor.as_ref()
-    }
-}
-scoped_context!(MemoryContext);
-impl MemoryContext {
-    pub fn account(&self) -> &impl MemoryAccount {
-        &self.0.parts.db
-    }
-    pub fn server(&self) -> Option<&ServerOpenAi> {
-        self.0.parts.model_services.server.as_ref()
-    }
-    pub fn executor(&self) -> &dyn AnalysisExecutor {
-        self.0.parts.analysis_executor.as_ref()
-    }
-}
 scoped_context!(DailyReviewContext);
 impl DailyReviewContext {
     pub fn account(&self) -> &impl DailyReviewAccount {
@@ -189,9 +144,6 @@ impl DailyReviewContext {
 scoped_context!(ModelSettingsContext);
 impl ModelSettingsContext {
     pub fn account(&self) -> &impl ModelSettingsStore {
-        &self.0.parts.db
-    }
-    pub fn presets(&self) -> &impl AnalysisPresets {
         &self.0.parts.db
     }
     pub fn services(&self) -> &ModelServices {
@@ -237,10 +189,6 @@ mod tests {
     async fn every_business_scope_requires_the_authenticated_account_context() {
         requires_account::<PortfolioContext>().await;
         requires_account::<WatchContext>().await;
-        requires_account::<EvidenceContext>().await;
-        requires_account::<MethodologyContext>().await;
-        requires_account::<AnalysisContext>().await;
-        requires_account::<MemoryContext>().await;
         requires_account::<DailyReviewContext>().await;
         requires_account::<ModelSettingsContext>().await;
         requires_account::<BridgeContext>().await;

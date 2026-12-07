@@ -12,8 +12,6 @@ pub struct ModelUsage {
 #[derive(Debug, Clone)]
 pub struct ModelCompletion {
     pub content: String,
-    pub usage: ModelUsage,
-    pub request_count: usize,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -37,6 +35,8 @@ impl ChatMessage {
     }
 }
 
+pub(crate) type DeltaCallback = Box<dyn Fn(&str) + Send + Sync>;
+
 #[async_trait]
 pub trait ModelProvider: Send + Sync {
     async fn search(&self, _messages: Vec<ChatMessage>) -> AppResult<SearchCompletion> {
@@ -45,22 +45,7 @@ pub trait ModelProvider: Send + Sync {
         ))
     }
     async fn complete(&self, messages: Vec<ChatMessage>) -> AppResult<ModelCompletion>;
-    async fn complete_stream(
-        &self,
-        messages: Vec<ChatMessage>,
-        on_delta: super::streaming::DeltaCallback,
-    ) -> AppResult<ModelCompletion> {
-        let result = self.complete(messages).await?;
-        on_delta(&result.content);
-        Ok(result)
-    }
-    fn provider_name(&self) -> &str;
     fn model_name(&self) -> &str;
-    /// False when the provider serves one request at a time and rejects overlapping ones,
-    /// so callers must issue independent calls sequentially.
-    fn accepts_concurrent_calls(&self) -> bool {
-        true
-    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

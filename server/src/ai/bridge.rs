@@ -411,28 +411,16 @@ pub(crate) async fn start_oauth(id: &str, new_account: bool) -> AppResult<String
 pub(crate) struct BridgeProvider {
     id: String,
     model: String,
-    events: Option<crate::ports::analysis::EventSender>,
 }
 impl BridgeProvider {
     pub fn new(id: String, model: String) -> Self {
-        Self {
-            id,
-            model,
-            events: None,
-        }
-    }
-    pub(crate) fn with_events(
-        mut self,
-        events: Option<crate::ports::analysis::EventSender>,
-    ) -> Self {
-        self.events = events;
-        self
+        Self { id, model }
     }
     async fn generate(
         &self,
         messages: Vec<ChatMessage>,
         search: bool,
-        delta: Option<super::streaming::DeltaCallback>,
+        delta: Option<super::provider::DeltaCallback>,
     ) -> AppResult<SearchCompletion> {
         let connection = registry()
             .lock()
@@ -490,11 +478,7 @@ impl BridgeProvider {
                     Some(Event::Complete { result }) if !result.content.trim().is_empty() => {
                         return Ok(result)
                     }
-                    Some(Event::Heartbeat) => {}
-                    Some(Event::Status { message }) => super::streaming::status(
-                        &self.events,
-                        message.chars().take(300).collect::<String>(),
-                    ),
+                    Some(Event::Heartbeat) | Some(Event::Status { .. }) => {}
                     Some(Event::Failure { reason }) => return Err(reason.into()),
                     _ => {
                         return Err(AppError::Model(
@@ -530,33 +514,13 @@ impl ModelProvider for BridgeProvider {
         let result = self.generate(messages, false, None).await?;
         Ok(ModelCompletion {
             content: result.content,
-            usage: result.usage,
-            request_count: result.api_calls,
-        })
-    }
-    async fn complete_stream(
-        &self,
-        messages: Vec<ChatMessage>,
-        delta: super::streaming::DeltaCallback,
-    ) -> AppResult<ModelCompletion> {
-        let result = self.generate(messages, false, Some(delta)).await?;
-        Ok(ModelCompletion {
-            content: result.content,
-            usage: result.usage,
-            request_count: result.api_calls,
         })
     }
     async fn search(&self, messages: Vec<ChatMessage>) -> AppResult<SearchCompletion> {
         self.generate(messages, true, None).await
     }
-    fn provider_name(&self) -> &str {
-        "codex-bridge"
-    }
     fn model_name(&self) -> &str {
         &self.model
-    }
-    fn accepts_concurrent_calls(&self) -> bool {
-        false
     }
 }
 
@@ -571,10 +535,9 @@ mod tests {
         (id, connection, runner)
     }
     #[tokio::test]
-    async fn bridge_forwards_retry_progress_and_preserves_safe_failure_category() {
+    async fn bridge_accepts_retry_status_and_preserves_safe_failure_category() {
         let (id, connection, runner) = setup();
-        let (sender, mut receiver) = mpsc::channel(8);
-        let provider = BridgeProvider::new(id.clone(), "fixture".into()).with_events(Some(sender));
+        let provider = BridgeProvider::new(id.clone(), "fixture".into());
         let task = tokio::spawn(async move { provider.complete(vec![]).await });
         let job = connection.poll(&runner, "fixture").await.unwrap().unwrap();
         connection
@@ -586,10 +549,6 @@ mod tests {
                 },
             )
             .unwrap();
-        let event = receiver.recv().await.unwrap();
-        assert!(
-            matches!(event,crate::models::inference::AnalysisEvent::Status {message} if message.contains("自动重试"))
-        );
         connection
             .event(
                 &runner,

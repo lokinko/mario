@@ -129,7 +129,6 @@ impl Database {
         super::amounts::validate(&transaction)?;
         super::cash::validate(&transaction)?;
         super::corporate::validate(&transaction)?;
-        super::memory::validate(&transaction)?;
         transaction.commit()?;
         Ok(())
     }

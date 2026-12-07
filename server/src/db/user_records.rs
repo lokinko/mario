@@ -3,25 +3,18 @@ use crate::db::Database;
 use crate::{
     models::{
         daily::{AmountInput, CompareQuery, DailyComparison},
-        methodology::{InvestmentMethodology, InvestmentMethodologyInput},
         options::OptionPriceInput,
         portfolio::{
             ConfirmCorporateActionInput, FinancialProfile, HoldingDeleteInput,
             HoldingTradeDeleteInput, HoldingTradeInput, HoldingTradeSummary,
             HoldingTradeUpdateInput, ManualCorporateActionInput, Snapshot, TradeRepairInput,
         },
-        research::{
-            ResearchAttachmentDownload, ResearchEvidence, ResearchEvidenceInput,
-            ResearchEvidenceTagsInput,
-        },
         watch::{grid::GridPlan, rules::WatchRules, WatchEntry, WatchInput, WatchRow},
     },
     AppResult,
 };
 
-use crate::ports::user_records::{
-    EvidenceAccount, LedgerAccount, MethodologyAccount, WatchManagement,
-};
+use crate::ports::user_records::{LedgerAccount, WatchManagement};
 
 impl LedgerAccount for Database {
     fn save_profile(&self, profile: &FinancialProfile) -> AppResult<Snapshot> {
@@ -124,46 +117,5 @@ impl WatchManagement for Database {
     }
     fn set_watch_grid(&self, symbol: &str, plan: Option<GridPlan>) -> AppResult<()> {
         Database::set_watch_grid(self, symbol, plan)
-    }
-}
-
-impl EvidenceAccount for Database {
-    fn research_evidence(&self) -> AppResult<Vec<ResearchEvidence>> {
-        Database::research_evidence(self)
-    }
-    fn research_evidence_summary(&self) -> AppResult<Vec<ResearchEvidence>> {
-        Database::research_evidence_summary(self)
-    }
-    fn add_research_evidence(&self, input: &ResearchEvidenceInput) -> AppResult<ResearchEvidence> {
-        Database::add_research_evidence(self, input)
-    }
-    fn research_attachment(
-        &self,
-        id: &str,
-        attachment_id: &str,
-    ) -> AppResult<ResearchAttachmentDownload> {
-        Database::research_attachment(self, id, attachment_id)
-    }
-    fn set_research_evidence_status(&self, id: &str, active: bool) -> AppResult<ResearchEvidence> {
-        Database::set_research_evidence_status(self, id, active)
-    }
-    fn set_research_evidence_tags(
-        &self,
-        id: &str,
-        input: &ResearchEvidenceTagsInput,
-    ) -> AppResult<ResearchEvidence> {
-        Database::set_research_evidence_tags(self, id, input)
-    }
-}
-
-impl MethodologyAccount for Database {
-    fn investment_methodology(&self) -> AppResult<InvestmentMethodology> {
-        Database::investment_methodology(self)
-    }
-    fn save_investment_methodology(
-        &self,
-        input: InvestmentMethodologyInput,
-    ) -> AppResult<InvestmentMethodology> {
-        Database::save_investment_methodology(self, input)
     }
 }

@@ -77,12 +77,13 @@ fn current_backup_round_trip_preserves_data_and_excludes_private_settings() {
         .unwrap();
     source.add_holding(&detailed_holding_input()).unwrap();
     source
-        .add_research_evidence(&ResearchEvidenceInput {
-            content: "待核对资料\n来源：https://example.com/source\n原文".into(),
-            ..Default::default()
+        .save_daily_review_settings(&crate::models::daily_review::DailyReviewSettings {
+            enabled: true,
+            schedule_time: "08:00".into(),
+            scope: crate::models::daily_review::DailyReviewScope::HoldingsOnly,
+            web_search: false,
         })
         .unwrap();
-    source.conn().unwrap().execute_batch("INSERT INTO analyses(id,question,answer,created_at) VALUES ('analysis','问题','完整回答','2026-01-01T00:00:00Z');").unwrap();
     source
         .set_setting("private-setting", "private-value")
         .unwrap();
@@ -96,7 +97,10 @@ fn current_backup_round_trip_preserves_data_and_excludes_private_settings() {
     let target = Database::test();
     target.import_sync_data(&exported).unwrap();
     assert_eq!(target.export_sync_data().unwrap().tables, exported.tables);
-    assert_eq!(target.analysis("analysis").unwrap().answer, "完整回答");
+    assert_eq!(
+        target.daily_review_settings().unwrap().schedule_time,
+        "08:00"
+    );
 }
 
 fn verified_quote() -> SecurityPriceQuote {
@@ -527,240 +531,6 @@ fn foreign_currency_is_normalized_and_base_changes_invalidate_old_rates() {
         )
         .unwrap();
     assert_eq!(normalized.total_value, 142.0);
-}
-
-#[test]
-fn stores_analysis_transparency_audit() {
-    let db = Database::test();
-    let result = AnalysisResult {
-        id: "analysis-1".into(),
-        answer: "先控制风险".into(),
-        stages: vec!["本地风险检查".into()],
-        transparency: crate::models::analysis::AnalysisTransparency {
-            provider: "mock".into(),
-            model: "mock-model".into(),
-            context_groups: vec!["本次问题".into(), "规则型风险检查".into()],
-            payload_bytes: 512,
-            context_revision: "ctx-test".into(),
-            evidence_items_used: 0,
-            citations_required: false,
-            model_calls: 3,
-            total_latency_ms: 1200,
-            input_tokens: Some(400),
-            output_tokens: Some(100),
-            structured_output_validated: true,
-            output_repairs: 0,
-            memory_notes_used: 0,
-            external_data_used: false,
-            api_key_sent: false,
-        },
-        workflow_trace: crate::models::analysis::AnalysisWorkflowTrace {
-            version: "investment-workflow-v1".into(),
-            structured_report: Some(crate::models::analysis::StructuredAnalysis {
-                answer: "先控制风险".into(),
-                suggestions: vec![crate::models::analysis::AnalysisSuggestion {
-                    action: "核对目标权重".into(),
-                    why: "风险预算已超出".into(),
-                    fact_indices: vec![0],
-                    unless_when: "风险回到预算内".into(),
-                }],
-                facts: vec![crate::models::analysis::AnalysisClaim {
-                    statement: "风险预算已超出".into(),
-                    basis: "user_data".into(),
-                    evidence_ids: Vec::new(),
-                    source_refs: vec!["/question".into()],
-                }],
-                question: None,
-            }),
-            output_validation: Some(crate::models::analysis::OutputValidationTrace {
-                status: "valid".into(),
-                attempts: 1,
-                errors: Vec::new(),
-                rejected_output: None,
-            }),
-            ..crate::models::analysis::AnalysisWorkflowTrace::default()
-        },
-        created_at: "2026-01-01T00:00:00Z".into(),
-        disclaimer: "测试".into(),
-    };
-    db.save_analysis(&result, "如何控制风险？").unwrap();
-    let history = db.analysis_history().unwrap();
-    let audit = history[0].transparency.as_ref().unwrap();
-    assert_eq!(audit.model_calls, 3);
-    assert!(!audit.api_key_sent);
-    assert_eq!(
-        history[0].workflow_version.as_deref(),
-        Some("investment-workflow-v1")
-    );
-    assert_eq!(history[0].verdict.as_deref(), Some("先控制风险"));
-    let history_json = serde_json::to_value(&history[0]).unwrap();
-    assert!(history_json.get("workflowTrace").is_none());
-    assert_eq!(history_json["workflowVersion"], "investment-workflow-v1");
-    assert!(audit.structured_output_validated);
-    let stored = db.analysis("analysis-1").unwrap();
-    assert_eq!(stored.question, "如何控制风险？");
-    assert_eq!(stored.answer, "先控制风险");
-    assert_eq!(
-        stored.workflow_trace.unwrap().version,
-        "investment-workflow-v1"
-    );
-    let mut valued_result = result.clone();
-    valued_result.id = "analysis-valued".into();
-    valued_result.workflow_trace.valuation_evidence =
-        vec![crate::models::portfolio::HoldingValuationEvidence {
-            holding_id: "h1".into(),
-            symbol: "600036.SS".into(),
-            quantity: 100.5,
-            unit_price: 38.5,
-            market_value: 3869.25,
-            currency: "CNY".into(),
-            requested_on: "2026-11-20".into(),
-            observed_on: "2026-11-20".into(),
-            staleness_days: 0,
-            provider_code: "test".into(),
-            provider_name: "Test".into(),
-            exchange: "SSE".into(),
-            mic_code: "XSHG".into(),
-            instrument_type: "equity".into(),
-            price_basis: "close".into(),
-            source_url: "https://example.test/quote".into(),
-            methodology_url: "https://example.test/method".into(),
-            disclaimer: String::new(),
-            captured_at: "2026-11-20T08:00:00Z".into(),
-        }];
-    db.save_analysis(&valued_result, "核对结论").unwrap();
-    let valued_trace = db
-        .analysis("analysis-valued")
-        .unwrap()
-        .workflow_trace
-        .unwrap();
-    assert_eq!(valued_trace.valuation_evidence[0].market_value, 3869.25);
-    assert!(matches!(db.analysis("missing"), Err(AppError::NotFound(_))));
-}
-
-#[test]
-fn reads_analysis_audit_created_before_evidence_fields_existed() {
-    let db = Database::test();
-    db.conn()
-        .unwrap()
-        .execute(
-            "INSERT INTO analyses (id, question, answer, audit, created_at)
-             VALUES ('legacy','旧问题','旧回答',$1,'2026-01-01')",
-            [r#"{"provider":"mock","model":"old","contextGroups":[],"payloadBytes":1,"contextRevision":"ctx-old","externalDataUsed":false,"apiKeySent":false}"#],
-        )
-        .unwrap();
-    let audit = db.analysis_history().unwrap()[0]
-        .transparency
-        .clone()
-        .unwrap();
-    assert_eq!(audit.evidence_items_used, 0);
-    assert!(!audit.citations_required);
-    assert_eq!(audit.model_calls, 0);
-    assert!(!audit.structured_output_validated);
-    assert_eq!(audit.output_repairs, 0);
-    assert!(db.analysis_history().unwrap()[0].workflow_version.is_none());
-}
-
-#[test]
-fn ignores_unknown_fields_in_stored_workflow_trace() {
-    let db = Database::test();
-    db.conn()
-        .unwrap()
-        .execute(
-            "INSERT INTO analyses (id,question,answer,audit,trace,created_at)
-             VALUES ('extra-trace','分析','回答',NULL,$1,'2026-01-01')",
-            [r#"{"version":"investment-workflow-v1","unknownExtra":"ignored","calls":[]}"#],
-        )
-        .unwrap();
-
-    assert_eq!(
-        db.analysis_history().unwrap()[0]
-            .workflow_version
-            .as_deref(),
-        Some("investment-workflow-v1")
-    );
-    let trace = db.analysis("extra-trace").unwrap().workflow_trace.unwrap();
-    assert_eq!(trace.version, "investment-workflow-v1");
-    assert!(trace.structured_report.is_none());
-    assert!(trace.output_validation.is_none());
-    assert!(trace.evidence_catalog.is_empty());
-}
-
-#[test]
-fn stores_immutable_research_evidence_and_allows_archiving() {
-    let db = Database::test();
-    let created = db
-        .add_research_evidence(&ResearchEvidenceInput {
-            content: "基金年度报告：报告披露了费用与跟踪误差\n复核费用变化".into(),
-            ..Default::default()
-        })
-        .unwrap();
-    let archived = db.set_research_evidence_status(&created.id, false).unwrap();
-
-    assert!(!archived.active);
-    assert_eq!(archived.claim, created.claim);
-    assert_eq!(db.research_evidence().unwrap().len(), 1);
-}
-
-#[test]
-fn research_evidence_tags_are_editable_without_changing_content_and_survive_backups() {
-    let db = Database::test();
-    let created = db
-        .add_research_evidence(&ResearchEvidenceInput {
-            content: "年报：分红率维持".into(),
-            asset_name: " 招商银行 600036.SS ".into(),
-            category: "年报".into(),
-            ..Default::default()
-        })
-        .unwrap();
-    assert_eq!(
-        (created.asset_name.as_str(), created.category.as_str()),
-        ("招商银行 600036.SS", "年报")
-    );
-    let retagged = db
-        .set_research_evidence_tags(
-            &created.id,
-            &crate::models::research::ResearchEvidenceTagsInput {
-                asset_name: String::new(),
-                category: "公告".into(),
-            },
-        )
-        .unwrap();
-    assert_eq!(retagged.asset_name, "");
-    assert_eq!(retagged.category, "公告");
-    assert_eq!(retagged.claim, created.claim);
-    for (asset_name, category) in [
-        ("甲\n乙", ""),
-        ("", "超过二十个字符的信息类型名称超过二十个字符"),
-    ] {
-        assert!(db
-            .set_research_evidence_tags(
-                &created.id,
-                &crate::models::research::ResearchEvidenceTagsInput {
-                    asset_name: asset_name.into(),
-                    category: category.into(),
-                },
-            )
-            .is_err());
-    }
-    assert!(db
-        .set_research_evidence_tags("missing", &Default::default())
-        .is_err());
-
-    let export = db.export_sync_data().unwrap();
-    let copy = Database::test();
-    copy.import_sync_data(&export).unwrap();
-    assert_eq!(copy.research_evidence().unwrap()[0].category, "公告");
-}
-
-#[test]
-fn rejects_retired_structured_write_formats() {
-    assert!(
-        serde_json::from_value::<ResearchEvidenceInput>(serde_json::json!({
-            "assetName":"指数", "claim":"旧表单"
-        }))
-        .is_err()
-    );
 }
 
 fn detailed_holding_input() -> HoldingInput {

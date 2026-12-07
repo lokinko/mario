@@ -57,31 +57,6 @@ impl WatchRules {
         }
         Ok(())
     }
-
-    pub fn description(&self) -> String {
-        format!(
-            "已实施税前现金分红TTM股息率至少{}%；日线{}；周线{}",
-            self.min_yield_bps as f64 / 100.0,
-            self.daily.description(),
-            self.weekly.description()
-        )
-    }
-}
-
-impl BandRule {
-    pub fn description(&self) -> String {
-        let reference = match self.reference {
-            BandReference::Lower => "下轨",
-            BandReference::Middle => "中轨",
-            BandReference::Upper => "上轨",
-        };
-        let pct = self.offset_bps as f64 / 100.0;
-        match self.mode {
-            BandMode::Near => format!("BOLL(20,2){reference} ±{pct}%"),
-            BandMode::AtOrBelow => format!("收盘价≤BOLL(20,2){reference}×(1+{pct}%)"),
-            BandMode::AtOrAbove => format!("收盘价≥BOLL(20,2){reference}×(1+{pct}%)"),
-        }
-    }
 }
 
 impl Band {

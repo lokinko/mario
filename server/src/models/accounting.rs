@@ -1,4 +1,3 @@
-pub(crate) mod analysis;
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
@@ -178,27 +177,6 @@ pub struct ProfileAmounts {
     pub monthly_expense: String,
     pub emergency_fund: String,
     pub liabilities: String,
-}
-
-impl crate::models::portfolio::FinancialProfile {
-    pub fn field_provided(&self, field: crate::models::portfolio::ProfileField) -> bool {
-        use crate::models::portfolio::ProfileField;
-        if let Some(fields) = &self.provided_fields {
-            return fields.contains(&field);
-        }
-        // Historical profiles have no presence information. Keep their previous
-        // conservative interpretation until the user explicitly edits a field.
-        match field {
-            ProfileField::MonthlyIncome => self.monthly_income > 0.0,
-            ProfileField::MonthlyExpense => self.monthly_expense > 0.0,
-            ProfileField::EmergencyFund => self.emergency_fund > 0.0,
-            ProfileField::Liabilities => self.liabilities > 0.0,
-            ProfileField::HorizonYears => self.horizon_years > 0 && self.horizon_years != 5,
-            ProfileField::MaxDrawdownPct => {
-                self.max_drawdown_pct > 0.0 && self.max_drawdown_pct != 15.0
-            }
-        }
-    }
 }
 
 pub(crate) fn normalize_profile(

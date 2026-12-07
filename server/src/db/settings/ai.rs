@@ -7,8 +7,6 @@ pub(in crate::db) enum AiSetting {
     ServerModel,
     KeyBinding,
     Bridge,
-    Presets,
-    DreamState,
     DailyReviewSettings,
     ModelCredential,
 }
@@ -22,8 +20,6 @@ impl AiSetting {
             Self::ServerModel => "model.server_name",
             Self::KeyBinding => "model.key_binding",
             Self::Bridge => "model.codex_bridge_id",
-            Self::Presets => "analysis.settings",
-            Self::DreamState => "memory.dream_state",
             Self::DailyReviewSettings => "daily_review.settings",
             Self::ModelCredential => "secret.model",
         }

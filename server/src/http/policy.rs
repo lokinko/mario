@@ -8,8 +8,7 @@ pub(crate) fn requires_revision(method: &Method, path: &str) -> bool {
     method != Method::GET
         && !matches!(
             path,
-            "/api/analysis/preview"
-                | "/api/activity"
+            "/api/activity"
                 | "/api/codex-bridge/oauth"
                 | "/api/model-config/models"
                 | "/api/model-config/test"
@@ -22,9 +21,8 @@ pub(crate) fn requires_revision(method: &Method, path: &str) -> bool {
 mod tests {
     use super::*;
     #[test]
-    fn data_changes_are_writes_but_analysis_previews_and_connection_tests_are_not() {
+    fn data_changes_are_writes_but_connection_tests_and_previews_are_not() {
         assert!(requires_revision(&Method::POST, "/api/fx-settings/refresh"));
-        assert!(!requires_revision(&Method::POST, "/api/analysis/preview"));
         assert!(!requires_revision(
             &Method::POST,
             "/api/model-config/models"
@@ -45,9 +43,11 @@ mod tests {
         assert!(requires_revision(&Method::DELETE, "/api/watch/catalog"));
         assert!(!requires_revision(&Method::POST, "/api/watch/grid-preview"));
         assert!(requires_revision(&Method::PUT, "/api/watch/600036.SS/grid"));
-        assert!(!requires_revision(&Method::GET, "/api/memory"));
-        assert!(requires_revision(&Method::POST, "/api/memory/dream"));
-        assert!(requires_revision(&Method::PUT, "/api/memory/mem-1/status"));
-        assert!(requires_revision(&Method::DELETE, "/api/memory/mem-1"));
+        assert!(!requires_revision(&Method::GET, "/api/daily-review"));
+        assert!(requires_revision(&Method::POST, "/api/daily-review/run"));
+        assert!(requires_revision(
+            &Method::PUT,
+            "/api/daily-review/settings"
+        ));
     }
 }

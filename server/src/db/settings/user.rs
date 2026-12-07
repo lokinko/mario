@@ -1,6 +1,5 @@
 //! Persisted user settings; key names remain compatible with existing accounts.
 pub(in crate::db) enum UserSetting<'a> {
-    Methodology,
     WatchRules,
     FxBook(&'a str),
     FxQuote {
@@ -14,7 +13,6 @@ impl UserSetting<'_> {
     pub(in crate::db) const FX_QUOTE_PREFIX: &'static str = "fx.quote.";
     pub(in crate::db) fn key(&self) -> String {
         match self {
-            Self::Methodology => "investment.methodology".into(),
             Self::WatchRules => "watch.rules".into(),
             Self::FxBook(base) => format!("{}{base}", Self::FX_BOOK_PREFIX),
             Self::FxQuote { from, to, on_date } => {

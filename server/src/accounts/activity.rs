@@ -21,10 +21,7 @@ pub(super) fn initialize(conn: &Connection) -> AppResult<()> {
 pub(crate) enum Page {
     Watch,
     Facts,
-    Evidence,
     Review,
-    Advisor,
-    Methodology,
     Settings,
 }
 impl Page {
@@ -32,10 +29,7 @@ impl Page {
         match self {
             Self::Watch => "watch",
             Self::Facts => "facts",
-            Self::Evidence => "evidence",
             Self::Review => "review",
-            Self::Advisor => "advisor",
-            Self::Methodology => "methodology",
             Self::Settings => "settings",
         }
     }

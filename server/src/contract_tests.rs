@@ -79,26 +79,6 @@ fn transport_contract_fixture() {
             "requestedOn":"2026-01-02", "observedOn":"2026-01-02", "stalenessDays":0,
             "providerCode":"contract", "providerName":"Contract", "sourceUrl":"", "methodologyUrl":"", "disclaimer":""}]
     })).unwrap();
-    let result: crate::models::analysis::AnalysisResult = serde_json::from_value(json!({
-        "id":"contract-result", "answer":"完整回复", "stages":[], "createdAt":"2026-01-02T00:00:00Z", "disclaimer":"fixture",
-        "transparency":{"provider":"fixture", "model":"fixture", "contextGroups":[], "payloadBytes":0,
-            "contextRevision":"fixture", "externalDataUsed":false, "apiKeySent":false}
-    })).unwrap();
-    let events = [
-        crate::models::inference::AnalysisEvent::Status {
-            message: "生成中".into(),
-        },
-        crate::models::inference::AnalysisEvent::Draft {
-            proposal: "P1".into(),
-            answer: "部分回复".into(),
-        },
-        crate::models::inference::AnalysisEvent::Complete {
-            result: Box::new(result),
-        },
-        crate::models::inference::AnalysisEvent::Error {
-            message: "fixture failure".into(),
-        },
-    ];
     let mut configs = [
         "openai-chat",
         "openai-responses",
@@ -232,7 +212,6 @@ fn transport_contract_fixture() {
                 published_on: "2026-11-20".into(),
             }],
             tags: vec!["总览".into()],
-            ask_prompt: "请分析昨日变化".into(),
             read_at: None,
             created_at: "2026-11-21T00:00:00+00:00".into(),
         }],
@@ -249,6 +228,6 @@ fn transport_contract_fixture() {
     };
     println!(
         "MARIO_CONTRACT:{}",
-        json!({ "amounts": amounts, "profiles": profiles, "rules": rules, "policies": policies, "trades":trades, "tradeUpdates":trade_updates, "fx":fx, "events":events, "configs":configs, "bridges":bridges, "catalogs":catalogs, "accountCatalogInputs":account_catalog_inputs, "accountCatalogs":account_catalogs, "antigravityStatus": antigravity_status, "dailyReviewSettings": daily_review_settings, "dailyReviewFeed": daily_review_feed, "dailyReviewRunResult": daily_review_run_result, "dailyReviewReadResult": daily_review_read_result })
+        json!({ "amounts": amounts, "profiles": profiles, "rules": rules, "policies": policies, "trades":trades, "tradeUpdates":trade_updates, "fx":fx, "configs":configs, "bridges":bridges, "catalogs":catalogs, "accountCatalogInputs":account_catalog_inputs, "accountCatalogs":account_catalogs, "antigravityStatus": antigravity_status, "dailyReviewSettings": daily_review_settings, "dailyReviewFeed": daily_review_feed, "dailyReviewRunResult": daily_review_run_result, "dailyReviewReadResult": daily_review_read_result })
     );
 }
