@@ -147,7 +147,7 @@ import { resolve, join } from 'node:path';
 const root = resolve(import.meta.dirname, '..');
 export async function run(command, args, env) {
   appendFileSync(join(root, 'calls.jsonl'), JSON.stringify({ tool: command, args, ...env }) + '\n');
-  if (args.some(arg => arg.startsWith('SELECT schemaname'))) return 'mario_auth.users\nmario_market.dividend_histories\nmario_market.dividend_plan_snapshots\nmario_market.watch_snapshots';
+  if (args.some(arg => arg.startsWith('SELECT schemaname'))) return 'mario_auth.users\nmario_market.annual_snapshots\nmario_market.dividend_histories\nmario_market.dividend_plan_snapshots\nmario_market.watch_snapshots';
   return 'same-restored-checksum';
 }
 export async function withDisposableCluster(name, callback) {

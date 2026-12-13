@@ -13,6 +13,8 @@ mod financial_tests;
 mod fx;
 mod portfolio;
 mod public_announcements;
+mod public_annuals;
+pub(crate) use public_annuals::PublicAnnuals;
 mod public_dividend_plans;
 mod public_dividends;
 mod snapshot;

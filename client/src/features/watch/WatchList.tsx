@@ -12,6 +12,7 @@ const marker = (r: RuleKey) => (
 );
 export const WatchList = memo(function WatchList(p: {
   rows: Pres.WatchDisplayRow[];
+  supplement: boolean;
   held: Set<string>;
   busy: boolean;
   rules: WatchRules;
@@ -34,6 +35,13 @@ export const WatchList = memo(function WatchList(p: {
     rule?: RuleKey,
     abs = false,
   ) => {
+    if (p.supplement)
+      return (
+        <th scope="col" className={rule && `rule-${rule}`}>
+          {rule && marker(rule)}
+          {label}
+        </th>
+      );
     const dir =
       p.sort === first
         ? firstDir
@@ -70,7 +78,7 @@ export const WatchList = memo(function WatchList(p: {
   };
   return (
     <div className="panel watch-overview table-scroll">
-      <table aria-label="观察公司对比">
+      <table aria-label={p.supplement ? "补充候选对比" : "观察公司对比"}>
         <thead>
           <tr>
             <th>公司 / 行情日</th>
@@ -96,7 +104,7 @@ export const WatchList = memo(function WatchList(p: {
               "weekly",
               true,
             )}
-            <th>观察状态</th>
+            <th>{p.supplement ? "达标与差距" : "达标与变化"}</th>
           </tr>
         </thead>
         <tbody>
@@ -104,8 +112,14 @@ export const WatchList = memo(function WatchList(p: {
             const refPrice = row.dividendPrices.find(
               (x) => x.yieldPct === minYield,
             )?.price;
+            const warning = row.company.symbol.endsWith(".BJ")
+              ? "仅收录目录"
+              : Pres.dataWarning(row);
+            const met = Pres.countMet(row);
+            const change = row.watch && Pres.changeLabel(row.watch);
+            const gap = Pres.gapLabel(row);
             const pinned = row.watch?.entry.pinned,
-              saved = p.favorites.has(row.company.symbol),
+              saved = p.favorites.has(Pres.canonical(row.company.symbol)),
               PinIcon = pinned ? Icons.PinOff : Icons.Pin;
             return (
               <tr
@@ -118,8 +132,10 @@ export const WatchList = memo(function WatchList(p: {
                       <strong>{row.company.name}</strong>
                       <small>
                         {row.company.symbol} ·{" "}
-                        {p.held.has(row.company.symbol) ? "已持有" : "未持有"} ·{" "}
-                        {row.latest?.observedOn ?? "尚无行情"}
+                        {p.held.has(Pres.canonical(row.company.symbol))
+                          ? "已持有"
+                          : "未持有"}{" "}
+                        <span>· {row.latest?.observedOn ?? "尚无行情"}</span>
                       </small>
                     </Act>
                     {row.watch && (
@@ -143,6 +159,9 @@ export const WatchList = memo(function WatchList(p: {
                   className={`watch-numeric rule-yield ${Pres.checks(row)[0] === true ? "watch-met" : ""}`}
                 >
                   <span className="watch-value">
+                    {row.latest?.yieldMatchesRule && (
+                      <span aria-label="已达标">✓ </span>
+                    )}
                     {Pres.number(row.latest?.yieldPct, "%")}
                   </span>
                 </td>
@@ -159,22 +178,21 @@ export const WatchList = memo(function WatchList(p: {
                     className={`watch-numeric rule-${k} ${row.latest?.[k]?.matchesRule ? "watch-met" : ""}`}
                   >
                     <span className="watch-value">
+                      {row.latest?.[k]?.matchesRule && (
+                        <span aria-label="已达标">✓ </span>
+                      )}
                       {Pres.distance(row.latest?.[k]?.distancePct)}
                     </span>
                   </td>
                 ))}
                 <td data-label="状态">
                   <div className="watch-row-status">
-                    <Badge
-                      tone={
-                        row.latest?.status === "attention"
-                          ? "success"
-                          : "neutral"
-                      }
-                    >
-                      {row.latest
-                        ? Pres.statuses[row.latest.status]
-                        : "等待首次检查"}
+                    <Badge tone={!warning && met === 3 ? "success" : "neutral"}>
+                      {warning
+                        ? row.latest
+                          ? "待核实"
+                          : warning
+                        : `${met} / 3 达标`}
                     </Badge>
                     {row.watch?.alert && (
                       <Act
@@ -202,22 +220,22 @@ export const WatchList = memo(function WatchList(p: {
                       </Act>
                     )}
                   </div>
-                  {(row.refreshFailed ||
-                    Boolean(row.latest?.issues.length)) && (
-                    <div className="watch-data-issue">
-                      <span>
-                        {row.refreshFailed
-                          ? "本次来源读取失败，保留上次结果与日期。"
-                          : row.latest?.issues
-                              .map((i) => Pres.issueLabels[i])
-                              .join("；")}
-                      </span>
-                      {row.watch && (
-                        <Act c="text-button" d={p.busy} on={p.onRetry}>
-                          重新检查数据
-                        </Act>
+                  {warning && row.latest && (
+                    <div className="watch-data-issue">{warning}</div>
+                  )}
+                  {change && (
+                    <div className="watch-change">
+                      {!warning && row.watch?.previousClose && (
+                        <span>较 {row.watch.previousClose.day} </span>
                       )}
+                      <strong>{change}</strong>
                     </div>
+                  )}
+                  {gap && <div className="watch-gap">{gap}</div>}
+                  {row.watch && warning && (
+                    <Act c="text-button watch-retry" d={p.busy} on={p.onRetry}>
+                      重新检查数据
+                    </Act>
                   )}
                 </td>
               </tr>

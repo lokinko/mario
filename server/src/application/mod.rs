@@ -1,5 +1,6 @@
 //! Use cases shared by local and hosted HTTP adapters.
 pub(crate) mod announcements;
+pub(crate) mod annuals;
 pub(crate) mod codex_bridge;
 pub(crate) mod daily_review;
 pub(crate) mod dividend_calendar;

@@ -1,7 +1,7 @@
 //! Public catalogue contracts; no account metadata is stored in public snapshots.
 use super::{dividend_prices, rules::WatchRules, DividendPrice, Observation, WatchInput};
 use crate::{AppError, AppResult};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 dto! {
     #[serde(deny_unknown_fields)] pub struct Catalog { pub version: u32, pub verified_on: String, pub industries: Vec<Industry> }
     #[serde(deny_unknown_fields)] pub struct Industry { pub id: String, pub name: String, pub companies: Vec<Company> }
@@ -9,16 +9,49 @@ dto! {
     #[derive(Default)] #[serde(deny_unknown_fields)] pub struct CatalogSnapshot { pub latest: Option<Observation>, pub checked_at: Option<String>, pub checked_for: Option<String>, pub refresh_failed: bool }
 }
 sdto! {
-    pub struct CatalogRow { pub company: Company, pub industry_id: String, #[serde(flatten)] pub snapshot: CatalogSnapshot, pub dividend_prices: Vec<DividendPrice> }
+    pub struct CatalogRow { pub screen: Option<super::screen::Screen>, pub company: Company, pub industry_id: String, #[serde(flatten)] pub snapshot: CatalogSnapshot, pub dividend_prices: Vec<DividendPrice> }
     pub struct CatalogBoard { pub revision: i64, pub can_edit: bool, pub catalog: Catalog, pub rows: Vec<CatalogRow>, pub rules: WatchRules }
 }
 const DIVIDEND_ETF_GROUP: &str = "dividend-etfs";
-st! { #[derive(serde::Deserialize)] struct DividendIndex { members: Vec<String> } }
-fn dividend_index_members() -> AppResult<BTreeSet<String>> {
-    let indexes: Vec<DividendIndex> = serde_json::from_str(include_str!(
-        "../../../data/watch-catalog-dividend-indexes-20261118.json"
-    ))?;
-    Ok(indexes.into_iter().flat_map(|i| i.members).collect())
+#[derive(serde::Deserialize)]
+struct RetiredBatch {
+    sources: BTreeMap<String, String>,
+    companies: BTreeMap<String, (String, Vec<String>)>,
+}
+impl RetiredBatch {
+    fn v7() -> AppResult<Self> {
+        Ok(serde_json::from_str(include_str!(
+            "../../../data/watch-catalog-retired-v7.json"
+        ))?)
+    }
+    fn unchanged(&self, c: &Company) -> bool {
+        let Some((name, ids)) = self.companies.get(&c.symbol) else {
+            return false;
+        };
+        if *name != c.name {
+            return false;
+        }
+        if c.sources_checked_on.is_none() {
+            return ids.len() == c.sources.len()
+                && ids
+                    .iter()
+                    .zip(&c.sources)
+                    .all(|(id, url)| self.sources.get(id) == Some(url));
+        }
+        // v7 metadata repair only wrote the exchange profile followed by a CNINFO annual report.
+        let code = &c.symbol[..6];
+        let profile = if c.symbol.ends_with(".SS") {
+            format!("https://www.sse.com.cn/assortment/stock/list/info/company/index.shtml?COMPANY_CODE={code}")
+        } else if c.symbol.ends_with(".SZ") {
+            format!("https://www.szse.cn/certificate/individual/index.html?code={code}")
+        } else {
+            return false;
+        };
+        matches!(c.sources.as_slice(), [url, report]
+            if *url == profile
+                && report.starts_with("https://static.cninfo.com.cn/finalpage/")
+                && report.ends_with(".PDF"))
+    }
 }
 impl Company {
     fn validate_identity(&self) -> AppResult<()> {
@@ -68,7 +101,7 @@ impl Catalog {
     pub fn validate(&self) -> AppResult<()> {
         let (mut industries, mut symbols) = (BTreeSet::new(), BTreeSet::new());
         reject!(
-            !matches!(self.version, 1..=7)
+            !matches!(self.version, 1..=8)
                 || chrono::NaiveDate::parse_from_str(&self.verified_on, "%Y-%m-%d").is_err()
                 || self.industries.is_empty(),
             "行业目录版本或核查日期无效"
@@ -187,41 +220,27 @@ impl Catalog {
                 self.apply_additions(seed, json, group_only, target_v)?;
             }
         }
-        if self.version == 6 && seed.version >= 7 {
-            self.upgrade_v7(seed)?;
+        // Older installations go straight from v6 to v8. Never insert the retired group.
+        if self.version == 7 && seed.version == 8 {
+            self.retire_index_members()?;
+        }
+        if matches!(self.version, 6 | 7) && seed.version == 8 {
+            self.version = 8;
         }
         reject!(self.version != seed.version, "目录升级版本不受支持");
         self.verified_on.clone_from(&seed.verified_on);
         self.validate()?;
         Ok(true)
     }
-    fn upgrade_v7(&mut self, seed: &Catalog) -> AppResult<()> {
-        let tpl = seed.industry(DIVIDEND_ETF_GROUP)?;
-        let existing = self.existing_symbols();
-        let mut additions = Vec::new();
-        for symbol in dividend_index_members()? {
-            if !existing.contains(&symbol) {
-                let c = seed
-                    .industries
-                    .iter()
-                    .flat_map(|i| &i.companies)
-                    .find(|c| c.symbol == symbol)
-                    .ok_or_else(|| {
-                        AppError::Validation(format!("红利指数成分缺少目录记录：{symbol}"))
-                    })?;
-                additions.push(c.clone());
+    fn retire_index_members(&mut self) -> AppResult<()> {
+        let retired = RetiredBatch::v7()?;
+        self.industries.retain_mut(|group| {
+            if group.id == DIVIDEND_ETF_GROUP {
+                group.companies.retain(|c| !retired.unchanged(c));
+                return !group.companies.is_empty();
             }
-        }
-        if let Some(g) = self.industries.iter_mut().find(|i| i.id == tpl.id) {
-            g.companies.extend(additions);
-        } else {
-            self.industries.push(Industry {
-                id: tpl.id.clone(),
-                name: tpl.name.clone(),
-                companies: additions,
-            });
-        }
-        self.version = 7;
+            true
+        });
         Ok(())
     }
     fn upgrade_v1(&mut self, seed: &Catalog) -> AppResult<()> {
@@ -305,6 +324,7 @@ impl CatalogRow {
     pub fn new(company: Company, industry_id: String, snapshot: CatalogSnapshot) -> Self {
         let dividend_prices = dividend_prices(snapshot.latest.as_ref());
         Self {
+            screen: None,
             company,
             industry_id,
             snapshot,
@@ -327,5 +347,85 @@ impl CatalogBoard {
             rows,
             rules: WatchRules::default(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn v7() -> Catalog {
+        let mut catalog = Catalog::bundled().unwrap();
+        let retired = RetiredBatch::v7().unwrap();
+        assert_eq!(retired.companies.len(), 193);
+        catalog.version = 7;
+        catalog.industries.push(Industry {
+            id: DIVIDEND_ETF_GROUP.into(),
+            name: "红利 ETF 成分".into(),
+            companies: retired
+                .companies
+                .into_iter()
+                .map(|(symbol, (name, ids))| Company {
+                    symbol,
+                    name,
+                    sources: ids
+                        .into_iter()
+                        .map(|id| retired.sources[&id].clone())
+                        .collect(),
+                    sources_checked_on: None,
+                })
+                .collect(),
+        });
+        catalog.validate().unwrap();
+        catalog
+    }
+    #[test]
+    fn v8_retires_only_seeded_members_and_skips_v7_for_older_installations() {
+        let seed = Catalog::bundled().unwrap();
+        assert_eq!(
+            (
+                seed.version,
+                seed.industries.len(),
+                seed.existing_symbols().len()
+            ),
+            (8, 11, 70)
+        );
+        let mut old = v7();
+        let first = &mut old.industries.last_mut().unwrap().companies[0];
+        first.sources = vec![
+            "https://www.szse.cn/certificate/individual/index.html?code=000001".into(),
+            "https://static.cninfo.com.cn/finalpage/2026/test.PDF".into(),
+        ];
+        first.sources_checked_on = Some("2026-11-20".into());
+        assert!(old.upgrade(&seed).unwrap());
+        assert_eq!(old.existing_symbols(), seed.existing_symbols());
+        assert!(old.industry(DIVIDEND_ETF_GROUP).is_err());
+        assert!(!old.upgrade(&seed).unwrap());
+        old.version = 6;
+        old.industries[0].companies.pop();
+        assert!(old.upgrade(&seed).unwrap());
+        assert_eq!(old.existing_symbols().len(), 69);
+    }
+
+    #[test]
+    fn v8_keeps_manual_edits_including_renames_moves_and_deletions() {
+        let mut old = v7();
+        let deleted = old.industries[0].companies.pop().unwrap().symbol;
+        let group = old.industries.last_mut().unwrap();
+        let moved = group.companies.pop().unwrap();
+        group.companies[0].name = "人工名称".into();
+        group.companies[1].sources = vec!["https://oss-ch.csindex.com.cn/static/html/csindex/public/uploads/file/autofile/cons/other.xls".into()];
+        group.companies.push(Company {
+            symbol: "600456.SS".into(),
+            name: "人工新增".into(),
+            sources: vec![],
+            sources_checked_on: None,
+        });
+        old.industries[1].companies.push(moved.clone());
+        let seed = Catalog::bundled().unwrap();
+        assert!(old.upgrade(&seed).unwrap());
+        assert_eq!(old.industries[1].companies.last().unwrap(), &moved);
+        assert!(!old.existing_symbols().contains(&deleted));
+        assert_eq!(old.industry(DIVIDEND_ETF_GROUP).unwrap().companies.len(), 3);
+        assert!(!old.upgrade(&seed).unwrap());
     }
 }

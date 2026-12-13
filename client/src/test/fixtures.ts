@@ -47,7 +47,7 @@ export const emptyPortfolio = {
 export const emptyCatalog = (industries: unknown[] = []) => ({
   revision: 1,
   canEdit: false,
-  catalog: { version: 7, verifiedOn: "2026-11-18", industries },
+  catalog: { version: 8, verifiedOn: "2026-12-13", industries },
   rows: [],
   rules: defaultRules,
 });

@@ -40,11 +40,13 @@ dto! {
     #[serde(deny_unknown_fields)] struct WatchPinInput { pinned: bool }
 }
 fn current_board(state: &WatchContext) -> AppResult<WatchBoard> {
-    state.account().watch_board(
+    let mut board = state.account().watch_board(
         chrono::Utc::now()
             .with_timezone(&chrono_tz::Asia::Shanghai)
             .date_naive(),
-    )
+    )?;
+    state.catalog().screen_personal(&mut board.rows, false);
+    Ok(board)
 }
 fn require_super(state: &WatchContext) -> AppResult<()> {
     if !state.is_superuser() {
@@ -57,6 +59,7 @@ fn require_super(state: &WatchContext) -> AppResult<()> {
 fn decorate_catalog(state: &WatchContext, mut b: CatalogBoard) -> AppResult<CatalogBoard> {
     b.can_edit = state.is_superuser();
     b.apply_rules(state.account().watch_rules()?);
+    state.catalog().screen_catalog(&mut b.rows, false);
     Ok(b)
 }
 handlers! {
@@ -65,8 +68,8 @@ handlers! {
         s.calendar().board(&inputs, q.scope, q.from.unwrap_or_else(crate::application::dividend_calendar::today))?
     };
     catalog(s: WatchContext) -> CatalogBoard => decorate_catalog(&s, s.catalog().board()?)?;
-    detail(s: WatchContext, Path(sym): Path<String>) -> WatchRow => s.account().watch_row(&sym)?;
-    catalog_detail(s: WatchContext, Path(sym): Path<String>) -> CatalogRow => { let mut r = s.catalog().detail(&sym)?; r.apply_rules(&s.account().watch_rules()?); r };
+    detail(s: WatchContext, Path(sym): Path<String>) -> WatchRow => { let mut row=s.account().watch_row(&sym)?; s.catalog().screen_personal(std::slice::from_mut(&mut row),true); row };
+    catalog_detail(s: WatchContext, Path(sym): Path<String>) -> CatalogRow => { let mut r = s.catalog().detail(&sym)?; r.apply_rules(&s.account().watch_rules()?); s.catalog().screen_catalog(std::slice::from_mut(&mut r),true); r };
     resolve_company(s: WatchContext, Json(i): Json<CompanyQuery>) -> Company => { require_super(&s)?; s.account().without_account_lock(s.catalog().resolve(&i.query)).await?? };
     save_catalog(s: WatchContext, Json(i): Json<CatalogSaveInput>) -> CatalogBoard => { require_super(&s)?; decorate_catalog(&s, s.catalog().save(&i.catalog, i.revision, s.user_id())?)? };
     refresh_catalog(s: WatchContext, Json(i): Json<CatalogRefreshInput>) -> CatalogBoard => decorate_catalog(&s, s.account().without_account_lock(s.catalog().refresh(Some(&i.industry_id), true)).await??)?;
@@ -78,5 +81,5 @@ handlers! {
     remove(s: WatchContext, Path(sym): Path<String>) -> serde_json::Value => { s.account().delete_watch(&sym)?; serde_json::json!({"ok":true}) };
     read(s: WatchContext, Path(sym): Path<String>) -> serde_json::Value => { s.account().read_watch_alerts(&sym)?; serde_json::json!({"ok":true}) };
     pin(s: WatchContext, Path(sym): Path<String>, Json(i): Json<WatchPinInput>) -> WatchEntry => s.account().set_watch_pinned(&sym, i.pinned)?;
-    refresh(s: WatchContext) -> WatchBoard => crate::application::watch::refresh(s.account(), s.provider(), true).await?;
+    refresh(s: WatchContext) -> WatchBoard => { let mut b=crate::application::watch::refresh(s.account(), s.provider(), true).await?; s.catalog().screen_personal(&mut b.rows,false); b };
 }

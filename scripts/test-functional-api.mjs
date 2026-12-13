@@ -141,12 +141,16 @@ try {
   const watchVersion = await api("/sync/version");
   assert.equal((await fetch(base + "/watch/catalog")).status, 401);
   const catalog = await api("/watch/catalog");
-  assert.equal(catalog.catalog.version, 7);
-  assert.deepEqual(catalog.catalog.industries.map(i => i.name), ["银行", "能源", "电力", "通信运营", "运输", "白酒", "白色家电", "保险", "中药", "消费", "券商", "红利 ETF 成分"]);
-  assert.equal(catalog.rows.length, 263);
-  const beijing = await api("/watch/catalog/920599.BJ/observation");
-  assert.equal(beijing.company.name, "同力股份");
-  assert.equal(beijing.latest, null);
+  assert.equal(catalog.catalog.version, 8);
+  assert.deepEqual(catalog.catalog.industries.map(i => i.name), ["银行", "能源", "电力", "通信运营", "运输", "白酒", "白色家电", "保险", "中药", "消费", "券商"]);
+  assert.equal(catalog.rows.length, 70);
+  assert.equal(new Set(catalog.rows.map(row => row.company.symbol)).size, 70);
+  const detail = await api("/watch/catalog/600036.SS/observation");
+  assert.equal(detail.screen.evidence.dividends.length, 5);
+  assert(Array.isArray(detail.screen.evidence.reports));
+  assert(detail.screen.evidence.dividendSources.length > 0);
+  assert.equal(detail.previousClose, undefined);
+  await api("/watch/catalog/920599.BJ/observation", "GET", undefined, 404);
   assert.equal((await fetch(base + "/watch/dividend-calendar")).status, 401);
   const calendarVersion = await api("/sync/version");
   const calendar = await api("/watch/dividend-calendar");
@@ -161,6 +165,9 @@ try {
   await api("/watch/catalog/resolve", "POST", { query: "国电电力" }, 403);
   await api("/watch/catalog", "PUT", { catalog: catalog.catalog, revision: catalog.revision }, 403);
   for (const row of catalog.rows) {
+    assert.equal(row.screen.evidence, undefined);
+    assert.equal(row.previousClose, undefined);
+    for (const field of ["continuousDividends", "profitable", "roePassed"]) assert([null, true, false].includes(row.screen[field]));
     for (const privateKey of ["entry", "thesis", "pinned", "gridPlan", "alert", "trades"]) assert.equal(row[privateKey], undefined);
   }
   await api("/watch/catalog/refresh", "POST", { industryId: "unknown" }, 400);
@@ -189,6 +196,14 @@ try {
   assert.equal(watched.pinned, false);
   assert.equal((await api("/watch")).rows[0].entry.thesis, "核查分红持续性");
   const referenceVersion = await api("/sync/version");
+  const unobserved = (await api("/watch")).rows[0];
+  assert.equal(unobserved.previousClose, null);
+  assert.equal(unobserved.screen.gap, null);
+  assert.equal(unobserved.screen.evidence, undefined);
+  const personalDetail = await api("/watch/600036.SS/observation");
+  assert.equal(personalDetail.screen.evidence.dividends.length, 5);
+  assert.equal(personalDetail.previousClose, null);
+  assert.equal(personalDetail.entry.thesis, watched.thesis);
   assert.deepEqual((await api("/watch")).rows[0].dividendPrices, [], "unobserved stocks have no invented reference prices");
   assert.deepEqual(await api("/sync/version"), referenceVersion, "reference projections must not mutate observations");
   await api("/watch", "PUT", { symbol: "0941.HK", name: "港股", thesis: "" }, 400);

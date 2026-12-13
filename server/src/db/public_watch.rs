@@ -255,6 +255,73 @@ impl PublicWatch {
 mod tests {
     use super::*;
     #[test]
+    fn upgrade_advances_revision_once_and_keeps_private_references_and_market_snapshots() {
+        use crate::models::watch::{
+            catalog::{Company, Industry},
+            WatchInput,
+        };
+        let url = std::env::var("MARIO_TEST_DATABASE_URL").unwrap();
+        let schema = format!("market_test_{}", uuid::Uuid::new_v4().simple());
+        let symbol = "000001.SZ";
+        let db = crate::db::Database::postgres(&url, &uuid::Uuid::new_v4().to_string()).unwrap();
+        let private = db
+            .save_watch(WatchInput {
+                symbol: symbol.into(),
+                name: "个人命名".into(),
+                thesis: "仅个人可见".into(),
+            })
+            .unwrap();
+        let store = PublicWatch::open(&url, &schema).unwrap();
+        let (original, revision) = store.catalog_shared().unwrap();
+        let mut legacy = (*original).clone();
+        legacy.version = 7;
+        legacy.industries.push(Industry {
+            id: "dividend-etfs".into(),
+            name: "红利 ETF 成分".into(),
+            companies: vec![Company {
+                symbol: symbol.into(),
+                name: "平安银行".into(),
+                sources: vec![
+                    "https://www.szse.cn/certificate/individual/index.html?code=000001".into(),
+                    "https://static.cninfo.com.cn/finalpage/2026/test.PDF".into(),
+                ],
+                sources_checked_on: Some("2026-11-30".into()),
+            }],
+        });
+        store
+            .db
+            .conn()
+            .unwrap()
+            .execute(
+                "UPDATE watch_catalog SET payload=$1",
+                [serde_json::to_string(&legacy).unwrap()],
+            )
+            .unwrap();
+        store
+            .save(
+                symbol,
+                &CatalogSnapshot {
+                    checked_for: Some("2026-11-30".into()),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        drop(store);
+        for _ in 0..2 {
+            let upgraded = PublicWatch::open(&url, &schema).unwrap();
+            let (catalog, rev) = upgraded.catalog_shared().unwrap();
+            assert_eq!(catalog.version, 8);
+            assert_eq!(rev, revision + 1);
+            assert!(!upgraded.industries().unwrap().contains_key(symbol));
+            assert!(!upgraded.summaries().unwrap().contains_key(symbol));
+            assert_eq!(
+                upgraded.get(symbol).unwrap().checked_for.as_deref(),
+                Some("2026-11-30")
+            );
+            assert_eq!(db.watch_row(symbol).unwrap().entry, private);
+        }
+    }
+    #[test]
     fn catalog_and_industries_hit_memory_cache_and_invalidate_on_writes() {
         let store = PublicWatch::test();
         assert_eq!(store.catalog_load_count(), 0);

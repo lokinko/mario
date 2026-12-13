@@ -50,7 +50,7 @@ export const checks = (row: WatchApi.WatchMarketRow) => [
     : row.latest.weekly.matchesRule,
 ];
 export const sortOptions = {
-  default: "变化与达标优先",
+  default: "未读与达标优先",
   yield: "股息率从高到低",
   "yield-asc": "股息率从低到高",
   "price-asc": "收盘价从低到高",
@@ -89,36 +89,207 @@ const cmpNum = (
     : b == null || !Number.isFinite(b)
       ? -1
       : dir * (a - b);
+export interface WatchCriteria {
+  query: string;
+  ownership: string;
+  met: string;
+  fundamentals: Fundamental[];
+}
+export const defaultCriteria: WatchCriteria = {
+  query: "",
+  ownership: "all",
+  met: "all",
+  fundamentals: [],
+};
+
 export function selectRows(
   rows: WatchDisplayRow[],
-  query: string,
-  sort: WatchSort,
+  { query, ownership, met }: WatchCriteria,
   held: Set<string>,
-  ownership: string,
+  sort?: WatchSort,
 ) {
-  const term = query.trim().toLocaleLowerCase();
-  const rank = (r: WatchDisplayRow) =>
-    r.watch?.alert ? -4 : -checks(r).filter((m) => m === true).length;
-  return rows
-    .filter(
-      (r) =>
-        (!term ||
-          `${r.company.name} ${r.company.symbol} ${r.watch?.entry.thesis ?? ""}`
-            .toLocaleLowerCase()
-            .includes(term)) &&
-        (ownership === "all" ||
-          held.has(r.company.symbol) === (ownership === "held")),
+  const term = canonical(query).toLocaleLowerCase();
+  const filtered = rows.filter(
+    (r) =>
+      matchesMet(r, met) &&
+      (!term ||
+        `${r.company.name} ${r.company.symbol} ${r.watch?.entry.thesis ?? ""}`
+          .toLocaleLowerCase()
+          .includes(term)) &&
+      (ownership === "all" ||
+        held.has(canonical(r.company.symbol)) === (ownership === "held")),
+  );
+  if (!sort) return filtered;
+  const rank = (r: WatchDisplayRow) => (dataWarning(r) ? 1 : -countMet(r));
+  return filtered.sort((a, b) => {
+    const pin =
+      Number(Boolean(b.watch?.entry.pinned)) -
+      Number(Boolean(a.watch?.entry.pinned));
+    if (pin) return pin;
+    const sym = a.company.symbol.localeCompare(b.company.symbol);
+    if (sort === "name")
+      return a.company.name.localeCompare(b.company.name, "zh-CN") || sym;
+    if (sort === "default")
+      return (
+        Number(!!b.watch?.alert) - Number(!!a.watch?.alert) ||
+        rank(a) - rank(b) ||
+        cmpNum(a.latest?.yieldPct, b.latest?.yieldPct, -1) ||
+        sym
+      );
+    const [val, dir] = metrics[sort];
+    return cmpNum(val(a), val(b), dir) || sym;
+  });
+}
+
+export const fundamentalOptions = {
+  continuousDividends: "连续 5 年现金分红",
+  profitable: "连续 3 年扣非盈利",
+  roePassed: "3 年平均 ROE ≥ 10%",
+} as const;
+export type Fundamental = keyof typeof fundamentalOptions;
+export const fundamentalKeys = Object.keys(fundamentalOptions) as Fundamental[];
+export const conditionNames = ["股息率", "日线", "周线"] as const;
+
+export function dataWarning(row: WatchApi.WatchMarketRow) {
+  if (row.refreshFailed)
+    return row.latest ? "检查失败，保留上次结果" : "检查失败，暂无结果";
+  if (!row.latest) return "等待首次检查";
+  if (
+    row.latest.status === "incomplete" ||
+    row.latest.issues.length ||
+    checks(row).includes(null)
+  )
+    return (
+      row.latest.issues.map((i) => issueLabels[i]).join("、") || "数据待补齐"
+    );
+  const ref = row.screen?.referenceDay;
+  if (!ref) return "交易日待核实";
+  if (row.latest.observedOn !== ref) return "行情待更新 · 基准 " + ref;
+  return "";
+}
+
+export const countMet = (row: WatchApi.WatchMarketRow) =>
+  checks(row).filter((m) => m === true).length;
+export const matchesRules = (a: WatchApi.WatchRules, b: WatchApi.WatchRules) =>
+  a.minYieldBps === b.minYieldBps &&
+  (["daily", "weekly"] as const).every(
+    (k) =>
+      a[k].mode === b[k].mode &&
+      a[k].offsetBps === b[k].offsetBps &&
+      a[k].reference === b[k].reference,
+  );
+
+export function changeLabel(row: WatchApi.WatchRow) {
+  const prev = row.previousClose;
+  if (dataWarning(row)) {
+    const last =
+      row.latest &&
+      row.latest.status !== "incomplete" &&
+      !row.latest.issues.length &&
+      !checks(row).includes(null)
+        ? { day: row.latest.observedOn, checks: checks(row) }
+        : prev;
+    if (last)
+      return (
+        "上次有效 " +
+        last.day +
+        " · " +
+        (last.checks.every(Boolean)
+          ? "三项满足"
+          : last.checks.filter(Boolean).length + " / 3 达标")
+      );
+    return "";
+  }
+  if (!prev) return "首次有效观察";
+  const current = checks(row);
+  const diff = conditionNames.flatMap((name, i) =>
+    prev.checks[i] === current[i]
+      ? []
+      : [name + (current[i] ? "达标" : "不再达标")],
+  );
+  const before = prev.checks.every(Boolean),
+    now = current.every(Boolean);
+  const label = now
+    ? before
+      ? "持续满足"
+      : "新进入"
+    : before
+      ? "已退出"
+      : diff.length
+        ? "条件变化"
+        : "继续等待";
+  return [label, ...diff].join(" · ");
+}
+export function gapLabel(row: WatchApi.WatchMarketRow) {
+  const gap = row.screen?.gap;
+  if (!gap || dataWarning(row)) return "";
+  const name = { yield: "股息率", daily: "日线", weekly: "周线" }[
+    gap.condition
+  ];
+  if (gap.changePct == null || gap.boundary == null)
+    return name + "暂无有效参考价";
+  const delta = Math.abs(gap.changePct);
+  const amount = delta > 0 && delta < 0.01 ? "<0.01" : number(delta);
+  const direction = gap.changePct < 0 ? "下跌" : "上涨";
+  const boundary =
+    gap.boundary > 0 && gap.boundary < 0.0001
+      ? "<0.0001"
+      : formatNumber(gap.boundary, 4);
+  return `还差${name} · ${direction}${amount}% · 边界 ${boundary}`;
+}
+export function filterFundamentals(
+  rows: WatchDisplayRow[],
+  active: Fundamental[],
+) {
+  let missing = 0;
+  const matches = rows.filter((row) => {
+    if (active.some((k) => row.screen?.[k] === false)) return false;
+    if (active.some((k) => row.screen?.[k] == null)) {
+      missing++;
+      return false;
+    }
+    return true;
+  });
+  return { matches, missing };
+}
+export function candidates(
+  rows: WatchDisplayRow[],
+  favorites: Set<string>,
+  filters: Fundamental[],
+) {
+  const eligible = rows.filter(
+    (r) =>
+      !favorites.has(canonical(r.company.symbol)) &&
+      !r.company.symbol.endsWith(".BJ") &&
+      !dataWarning(r) &&
+      countMet(r) >= 2,
+  );
+  const { matches, missing } = filterFundamentals(eligible, filters);
+  const top = matches
+    .sort(
+      (a, b) =>
+        countMet(b) - countMet(a) ||
+        cmpNum(
+          Math.abs(a.screen?.gap?.changePct ?? NaN),
+          Math.abs(b.screen?.gap?.changePct ?? NaN),
+          1,
+        ) ||
+        cmpNum(a.latest?.yieldPct, b.latest?.yieldPct, -1) ||
+        a.company.symbol.localeCompare(b.company.symbol),
     )
-    .sort((a, b) => {
-      const pin =
-        Number(Boolean(b.watch?.entry.pinned)) -
-        Number(Boolean(a.watch?.entry.pinned));
-      if (pin) return pin;
-      const sym = a.company.symbol.localeCompare(b.company.symbol);
-      if (sort === "name")
-        return a.company.name.localeCompare(b.company.name, "zh-CN") || sym;
-      if (sort === "default") return rank(a) - rank(b) || sym;
-      const [val, dir] = metrics[sort];
-      return cmpNum(val(a), val(b), dir) || sym;
-    });
+    .slice(0, 5);
+  return { matches: top, missing };
+}
+
+export const metOptions = [
+  ["all", "全部达标情况"],
+  ["3", "满足 3 项"],
+  ["2", "满足 2 项"],
+  ["1", "满足 1 项"],
+  ["0", "满足 0 项"],
+  ["unknown", "数据待核实"],
+] as const;
+function matchesMet(row: WatchDisplayRow, met: string) {
+  if (met === "all") return true;
+  return dataWarning(row) ? met === "unknown" : String(countMet(row)) === met;
 }

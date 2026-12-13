@@ -45,7 +45,7 @@ test('site activity cannot inspect tenant ledgers or private workflows', () => {
 });
 test('shared public dividend data stays separate from accounts and private analysis', () => {
   for (const target of ['accounts', 'db', 'application', 'market_data'])
-    assert(serverFileViolation('db/public_dividends.rs', target));
+    for (const file of ['db/public_annuals.rs', 'db/public_dividends.rs']) assert(serverFileViolation(file, target));
   for (const target of ['accounts', 'ai', 'market_data'])
     assert(serverFileViolation('application/watch_market.rs', target));
   assert.equal(serverFileViolation('db/public_dividends.rs', 'storage'), undefined);
@@ -277,7 +277,7 @@ test('owned contracts preserve user to market and AI to authorized user directio
 test('market sources and public repositories never depend on user watch contracts or account ports', async () => {
   const { serverSymbolViolation, rustPaths } = await import('./check-architecture.mjs');
   for (const source of ['market_data/watch.rs', 'market_data/watch_catalog.rs', 'market_data/watch_archive.rs',
-    'ports/market.rs', 'application/watch_market.rs', 'application/public_prices/monitor.rs', 'db/public_dividends.rs']) {
+    'ports/market.rs', 'application/annuals.rs', 'db/public_annuals.rs', 'application/watch_market.rs', 'application/public_prices/monitor.rs', 'db/public_dividends.rs']) {
     for (const target of ['models::watch', 'models::watch::WatchInput', 'models::watch::MIN_YIELD_PCT',
       'models::portfolio::Snapshot', 'models::daily_review::DailyReviewSettings', 'ports::user_account',
       'ports::account::AccountSession', 'application::watch::refresh'])
@@ -358,12 +358,13 @@ test('stored table and settings ownership catches direct SQL bypasses without mi
   ]);
   for (const [source, sql] of [
     ['db/portfolio.rs', 'DELETE FROM daily_review_runs'], ['db/daily_review.rs', 'UPDATE holdings SET name=$1'],
-    ['db/public_prices.rs', 'SELECT * FROM watch_catalog'], ['db/settings.rs', 'INSERT INTO daily_review_runs VALUES ($1)'],
+    ['db/public_prices.rs', 'SELECT * FROM watch_catalog'], ['db/public_annuals.rs', 'SELECT * FROM watch_entries'],
+    ['db/public_watch.rs', 'SELECT * FROM annual_snapshots'], ['db/settings.rs', 'INSERT INTO daily_review_runs VALUES ($1)'],
     ['db/fx.rs', "UPDATE settings SET value=$1 WHERE key='secret.model'"],
     ['db/portfolio.rs', 'SELECT value FROM settings WHERE key=$1'],
     ['db/portfolio.rs', 'DELETE FROM {table}'], ['db/daily_review.rs', 'CREATE TABLE unowned (id TEXT)'],
   ]) assert(sqlStorageViolations(source, sql).length, `${source}: ${sql}`);
-  for (const [source, sql] of [['db/portfolio.rs', 'UPDATE holdings SET name=$1'], ['db/public_watch.rs', 'SELECT * FROM watch_catalog'],
+  for (const [source, sql] of [['db/portfolio.rs', 'UPDATE holdings SET name=$1'], ['db/public_watch.rs', 'SELECT * FROM watch_catalog'], ['db/public_annuals.rs', 'SELECT * FROM annual_snapshots'],
     ['db/schema.rs', 'CREATE TABLE daily_review_runs (id TEXT)'], ['db/sync_store.rs', 'INSERT INTO {table} VALUES ($1)'],
     ['db/fx.rs', 'SELECT value FROM settings WHERE key=$1']]) assert.deepEqual(sqlStorageViolations(source, sql), [], `${source}: ${sql}`);
   assert(storageImportViolation('db/fx.rs', 'db::settings::ai::AiSetting'));

@@ -1,4 +1,5 @@
 pub(crate) mod announcements;
+pub(crate) mod annuals;
 mod history;
 pub(crate) mod price_universe;
 pub(crate) mod watch;

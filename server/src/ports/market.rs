@@ -86,3 +86,17 @@ pub(crate) trait AnnouncementProvider: Send + Sync {
         t: NaiveDate,
     ) -> R<Vec<ma::OfficialAnnouncement>>;
 }
+
+#[async_trait]
+pub(crate) trait AnnualProvider: Send + Sync {
+    async fn annuals(&self, symbol: &str) -> R<crate::models::market::annuals::AnnualHistory>;
+}
+
+/// Cache-only public reads. Callers never receive an acquisition or account capability.
+pub(crate) trait WatchFactsReader: Send + Sync {
+    fn facts(
+        &self,
+        symbols: &[String],
+        through: NaiveDate,
+    ) -> crate::models::market::annuals::WatchFacts;
+}

@@ -3,6 +3,7 @@ pub(crate) mod calendar;
 pub(crate) mod catalog;
 pub(crate) mod grid;
 pub(crate) mod rules;
+pub(crate) mod screen;
 pub(crate) mod trends;
 use crate::models::market::dividends::{trailing_dividends, DividendBasis, DividendEvent};
 use crate::{models::market::series::SecurityMarketData, AppError, AppResult};
@@ -26,7 +27,7 @@ dto! {
     #[derive(PartialEq)] #[serde(deny_unknown_fields)] pub struct DividendWindow { pub start: NaiveDate, pub end: NaiveDate, pub events: Vec<DividendEvent> }
 }
 sdto! {
-    pub struct WatchRow { pub entry: WatchEntry, pub latest: Option<Observation>, pub dividend_prices: Vec<DividendPrice>, pub grid_projection: Option<grid::GridProjection>, pub alert: bool, pub checked_at: Option<String>, pub checked_for: Option<String>, pub refresh_failed: bool }
+    pub struct WatchRow { pub screen: Option<screen::Screen>, pub previous_close: Option<screen::PreviousClose>, pub entry: WatchEntry, pub latest: Option<Observation>, pub dividend_prices: Vec<DividendPrice>, pub grid_projection: Option<grid::GridProjection>, pub alert: bool, pub checked_at: Option<String>, pub checked_for: Option<String>, pub refresh_failed: bool }
     pub struct DividendPrice { pub yield_pct: f64, pub price: String, pub reached: Option<bool>, pub change_pct: Option<f64> }
     pub struct WatchBoard { pub default_rules: WatchRules, pub rows: Vec<WatchRow>, pub week_start: String, pub week_end: String, pub weekly: Vec<Observation>, pub rules: WatchRules }
 }

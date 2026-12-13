@@ -166,11 +166,13 @@ pub(crate) mod tests {
         let service = DividendCalendarService::new(watch_store.clone(), plans);
 
         let first = service.board(&[], CalendarScope::Public, today()).unwrap();
-        assert!(
-            first.coverage.len() >= 200,
-            "expected full public catalog coverage, got {}",
-            first.coverage.len()
-        );
+        let expected = watch_store.industries().unwrap();
+        assert_eq!(first.coverage.len(), expected.len());
+        assert!(first
+            .coverage
+            .iter()
+            .all(|item| expected.contains_key(&item.company.symbol)));
+        assert_eq!(first.coverage.len(), 70);
         assert_eq!(plan_store.query_count(), 1);
         assert_eq!(watch_store.catalog_load_count(), 1);
 

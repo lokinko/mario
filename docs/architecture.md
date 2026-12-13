@@ -10,12 +10,12 @@
 | --- | --- | --- |
 | 用户 | 账号与会话、个人数据管理 | 身份、会话、账号隔离、数据版本；协调个人备份与导入 |
 | 用户 | 财务事实、账本、个人资产估值 | 收支、负债、期限、持仓、现金、真实成交、期权、每日资产、会计与风险规划结果 |
-| 用户 | 买点观察 | 个人自选、人工维护的共享候选目录、观察规则、历史结果、提醒、个人分红日历、网格测算 |
-| 市场 | 公共市场数据 | 证券基础信息、价格、汇率、公司分红事实与已披露计划、A 股法定官方公告，以及来源、缓存、采集和质量状态 |
+| 用户 | 买点观察 | 个人自选、人工维护的共享候选目录、观察规则、候选排序、基本面筛选、收盘变化、历史结果、提醒、个人分红日历、网格测算 |
+| 市场 | 公共市场数据 | 证券基础信息、价格、汇率、公司分红事实与已披露计划、年报指标、A 股法定官方公告，以及来源、缓存、采集和质量状态 |
 | AI | 每日自动复盘与公开样本解读 | 每日自动复盘信息流、运行记录、调度配置，以及公开红利观察逐股预生成解读 |
 | AI | 模型连接与执行 | 模型配置、供应商适配、模型目录、本机模型授权与桥接、Antigravity 原生模型通道 |
 
-业务归属与数据可见范围分别判断。共享观察候选目录属于用户域，不因存储在公共 schema 就成为市场事实；每日复盘运行记录与动态按账号隔离，但其行为规则仍属于 AI 域。证券基础目录属于市场域。共享候选目录由用户域的[目录升级逻辑](../server/src/models/watch/catalog.rs)按版本采用经确认的指数成分清单，由[共享目录仓储](../server/src/db/public_watch.rs)在启动事务中写入；成分身份和来源与市场行情、分红及核查状态分别管理。
+业务归属与数据可见范围分别判断。共享观察候选目录属于用户域，不因存储在公共 schema 就成为市场事实；每日复盘运行记录与动态按账号隔离，但其行为规则仍属于 AI 域。证券基础目录属于市场域。共享候选目录由用户域的[目录升级逻辑](../server/src/models/watch/catalog.rs)按版本更新内置范围并保留人工调整，由[共享目录仓储](../server/src/db/public_watch.rs)在启动事务中写入。候选公司与公共行情、分红、年报及核查状态分别管理。
 
 公司分红事实属于市场域，个人实际到账属于用户账本。公共报价属于市场域，用户采用的估值、人工汇率配置与相应会计结果属于用户域。
 
@@ -23,7 +23,7 @@
 
 箭头表示使用能力的方向：
 
-- **用户 → 市场**：取得证券、日期、价格和分红等数据，由用户域完成个人估值与观察计算。
+- **用户 → 市场**：取得证券、日期、价格、年报和分红等数据，由用户域完成个人估值与观察计算。
 - **AI → 用户、市场的只读授权接口**：每日复盘读取冻结昨日持仓与买点观察摘要，结合市场域的官方公告与分红计划生成复盘动态。模型执行阶段只使用冻结资料，不自行读取账号数据库。
 - **支撑部分 → 各域入口**：组合页面、装配服务、执行认证与启动后台任务；领域业务规则仍归所属域。
 
@@ -57,8 +57,8 @@ AI 用例负责冻结输入及保存每日复盘结果；模型执行器负责�
 | --- | --- | --- |
 | 用户账号与数据管理 | [account](../client/src/features/account/) | [accounts](../server/src/accounts.rs)、[hosted](../server/src/hosted.rs)、[同步仓储](../server/src/db/sync_store.rs) |
 | 用户财务账本与估值 | [portfolio](../client/src/features/portfolio/) | [portfolio 用例](../server/src/application/portfolio.rs)、[个人价格更新](../server/src/application/prices.rs)、[个人汇率用例](../server/src/application/fx.rs)、[财务仓储](../server/src/db/financial.rs)、[成交仓储](../server/src/db/trades.rs)、[估值](../server/src/valuation.rs)、[风险](../server/src/risk.rs)、[规划](../server/src/planning.rs) |
-| 用户买点观察 | [watch](../client/src/features/watch/) | [观察用例](../server/src/application/watch.rs)、[候选目录用例](../server/src/application/watch_catalog.rs)、[观察仓储](../server/src/db/watch.rs)、[观察规则与计算](../server/src/models/watch.rs) |
-| 市场公共数据 | 由用户页面、[公开红利观察](../client/src/features/watch/dividend-preview/DividendPreview.tsx)、每日复盘和运营看板消费。公开红利观察读取内置历史样本。[分红卡片模型](../client/src/features/watch/dividend-preview/card.ts)将逐股解读和[归档行情指标](../client/src/features/watch/dividend-preview/returns.ts)组装成页面与分享长图共用的内容 | [数据来源适配](../server/src/market_data.rs)、[巨潮公告适配](../server/src/market_data/announcements.rs)、[公共价格服务](../server/src/application/public_prices.rs)、[公共公告服务](../server/src/application/announcements.rs)、[共享分红查询](../server/src/application/watch_market.rs)、[公共价格仓储](../server/src/db/public_prices.rs)、[公共公告仓储](../server/src/db/public_announcements.rs)、[公共分红仓储](../server/src/db/public_dividends.rs) |
+| 用户买点观察 | [watch](../client/src/features/watch/) | [观察用例](../server/src/application/watch.rs)、[候选目录用例](../server/src/application/watch_catalog.rs)、[观察仓储](../server/src/db/watch.rs)、[观察规则与计算](../server/src/models/watch.rs)、[条件距离和基本面判断](../server/src/models/watch/screen.rs) |
+| 市场公共数据 | 由用户页面、[公开红利观察](../client/src/features/watch/dividend-preview/DividendPreview.tsx)、每日复盘和运营看板消费。公开红利观察读取内置历史样本。[分红卡片模型](../client/src/features/watch/dividend-preview/card.ts)将逐股解读和[归档行情指标](../client/src/features/watch/dividend-preview/returns.ts)组装成页面与分享长图共用的内容 | [数据来源适配](../server/src/market_data.rs)、[巨潮公告适配](../server/src/market_data/announcements.rs)、[公共价格服务](../server/src/application/public_prices.rs)、[公共公告服务](../server/src/application/announcements.rs)、[共享分红查询](../server/src/application/watch_market.rs)、[公共价格仓储](../server/src/db/public_prices.rs)、[公共公告仓储](../server/src/db/public_announcements.rs)、[公共分红仓储](../server/src/db/public_dividends.rs)、[年报服务](../server/src/application/annuals.rs)与[年报仓储](../server/src/db/public_annuals.rs) |
 | AI 每日复盘与样本解读 | [每日复盘](../client/src/features/dailyReview/DailyReviewPage.tsx)、[红利样本解读](../client/src/features/watch/dividend-preview/briefs.ts) | [每日复盘用例](../server/src/application/daily_review.rs)、[AI 执行模块](../server/src/ai/)、[每日复盘仓储](../server/src/db/daily_review.rs) |
 | AI 模型连接 | [settings](../client/src/features/settings/)中的模型配置与桥接 | [模型配置用例](../server/src/application/model_settings.rs)、[模型管理端口](../server/src/ports/model.rs)、[Antigravity 原生提供器](../server/src/ai/antigravity.rs)、[本机授权](../server/src/chatgpt_auth.rs)、[系统加密](../server/src/chatgpt_auth/crypto.rs)、[worker](../server/src/codex_bridge_worker.rs) |
 
@@ -66,6 +66,7 @@ AI 用例负责冻结输入及保存每日复盘结果；模型执行器负责�
 
 - **AI 账号访问能力**：[账号端口](../server/src/ports/ai_account.rs)区分只读模型配置、可写模型设置、每日复盘只读来源与结果保存；[存储适配](../server/src/db/ai_access.rs)复用现有事务与账号隔离。每日复盘、模型配置与桥接用例按泛型端口编译，不能取得具体 Database、连接、任意配置键或用户账本写入方法。模型密钥绑定是[模型规则](../server/src/models/provider.rs)，移除密钥的业务校验由模型设置用例负责。每日复盘输入通过 `DailyReviewUserContext` 冻结昨日持仓与买点信号摘要，AI 接口不再接收完整 Snapshot。
 - **用户账号访问能力**：[用户端口](../server/src/ports/user_account.rs)分别约束组合、估值、汇率和个人观察用例；它们不再依赖具体 Database，也不能调用模型配置、密钥、AI 复盘或任意设置键。汇率旧缓存由存储适配通过具名报价读取。账号锁协调在公共[账号端口](../server/src/ports/account.rs)和[锁适配](../server/src/db/account_access.rs)；[用户适配](../server/src/db/user_access.rs)继续调用原仓储方法，沿用事务、版本校验和现金一致性规则。
+- **市场年报与用户筛选**由[应用装配](../server/src/composition.rs)汇总公共目录和各账号自选中的证券代码，去重后交给市场域的采集服务。市场以代码保存公开年报指标，仓储不持有账号、规则或筛选结果。用户观察用例通过 [WatchFactsReader](../server/src/ports/market.rs) 批量读取年报、分红和交易日缓存，结合当前账号的规则和历史生成视图。个人历史、备份和 AI 复盘输入不增加筛选状态。
 - **市场分红计划与用户日历**：[计划类型](../server/src/models/market/dividend_plans.rs)、[公共计划仓储](../server/src/db/public_dividend_plans.rs)与[采集服务](../server/src/application/dividend_plans.rs)属于市场域，只处理证券代码和公共计划。仓储继续使用既有 `mario_market.dividend_plan_snapshots` 表，不初始化用户候选目录。用户 [日历用例](../server/src/application/dividend_calendar.rs)按账号自选和共享候选目录确定展示范围，仅持有 `DividendPlanReader` 缓存读端口。后台装配协调刷新范围，采集服务不读取账号或用户目录。
 - **HTTP 账号能力**：认证层在[请求装配](../server/src/http/context.rs)中选择账号并持有具体存储；财务、观察、每日复盘、模型设置和桥接路由分别提取自己的上下文。上下文内部字段私有，账号访问通过不暴露具体 Database 的能力接口返回。用户记录能力见 [user_records](../server/src/ports/user_records.rs)，由所属存储适配委托原事务方法。备份上下文只协调版本、导出和导入；认证中间件仍在同一账号连接上持锁，处理全局版本与财务回执后再执行业务路由。
 - **仓储内部边界**：[仓储归属登记](../scripts/storage-boundaries.mjs)覆盖生产仓储模块、账号方法和当前表；业务仓储禁止跨域调用或直接操作其他域表。AI 授权适配只允许读取明列的用户来源（`snapshot`、`watch_board`、`daily_history`），迁移和备份负责共享事务协调。生产文件显式导入所属类型与辅助方法，db 根模块不再提供混合业务类型总入口。用户设置与 AI 设置分别通过 [UserSetting](../server/src/db/settings/user.rs)、[AiSetting](../server/src/db/settings/ai.rs)构造，原字符串键读写仅供测试夹具；模型凭据固定为原有 model 槽位。备份 SQL 筛选与输入校验共同引用设置类型，沿用原有键名、加密账号范围及导入格式。

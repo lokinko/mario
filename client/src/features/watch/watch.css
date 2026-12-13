@@ -1,25 +1,95 @@
 .watch-page {
   max-width: 1440px;
 }
-.watch-industry-tabs .ui-tabs-header {
+.watch-page .text-button,
+.watch-detail-body .text-button {
+  border: 0;
+  padding: 3px 0;
+  background: transparent;
+  color: var(--brand);
+  font-size: var(--fs-body-sm);
+}
+.watch-detail-body .text-button.danger {
+  color: var(--danger);
+}
+.watch-page .text-button:hover:not(:disabled),
+.watch-detail-body .text-button:hover:not(:disabled) {
+  text-decoration: underline;
+}
+.watch-page .watch-toolbar label {
+  flex-direction: row;
+}
+.watch-primary-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+.watch-scope .ui-tabs-header {
   margin-bottom: var(--space-2);
 }
-.watch-industry-tabs .ui-tab {
-  white-space: nowrap;
+.watch-filters,
+.watch-filters label,
+.watch-supplement-heading {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
 }
-.watch-industry-tabs .ui-tab:first-child {
-  position: relative;
-  margin-right: var(--space-4);
-  padding-right: var(--space-4);
+.watch-filters {
+  flex-basis: 100%;
+  gap: var(--space-2) var(--space-4);
+  color: var(--text-2);
+  font-size: var(--fs-body-sm);
+  padding: var(--space-1) 0;
 }
-.watch-industry-tabs .ui-tab:first-child::after {
-  content: "";
-  position: absolute;
-  right: 0;
-  top: 26%;
-  bottom: 26%;
-  width: 1px;
-  background: var(--line-strong);
+.watch-filters label {
+  gap: var(--space-1);
+  cursor: pointer;
+  min-height: 26px;
+  margin: 0;
+}
+.watch-filters input {
+  margin: 0;
+  accent-color: var(--brand);
+}
+.watch-filter-count {
+  margin-left: auto;
+  color: var(--text-3);
+  font-size: var(--fs-caption);
+}
+.watch-supplement {
+  margin-top: var(--space-6);
+}
+.watch-supplement-heading {
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+.watch-supplement-heading h3 {
+  margin: 0;
+  font-size: var(--fs-title-sm);
+}
+.watch-supplement > p {
+  margin: var(--space-1) 0 var(--space-3);
+  font-size: var(--fs-body-sm);
+  color: var(--text-3);
+  line-height: 1.6;
+}
+.watch-supplement .watch-muted {
+  border: 1px dashed var(--line);
+  border-radius: var(--radius-md);
+  padding: var(--space-4);
+}
+.watch-fundamentals .watch-meta a {
+  color: var(--brand);
+  margin-left: var(--space-2);
+}
+.watch-fundamentals .watch-events caption {
+  white-space: normal;
+  line-height: 1.5;
+}
+.watch-fundamentals .watch-events td,
+.watch-fundamentals .watch-events th {
+  padding: 6px 8px;
 }
 .watch-editor {
   display: grid;
@@ -198,11 +268,19 @@
   min-width: 200px;
 }
 .watch-search .ui-input-affix {
-  min-height: 32px;
+  width: 100%;
+  height: 34px;
+}
+.watch-search .ui-input-affix > input {
+  border: 0;
+  background: transparent;
+  padding: 0;
+  font-size: var(--fs-body-sm);
 }
 .watch-search .ui-input-prefix {
+  display: flex;
   color: var(--text-3);
-  margin-right: var(--space-2);
+  margin-right: 2px;
 }
 .watch-select {
   position: relative;
@@ -225,7 +303,7 @@
   font-size: var(--fs-body-sm);
 }
 .watch-toolbar .watch-sort {
-  display: none;
+  display: flex;
   align-items: center;
   gap: 8px;
   margin: 0;
@@ -242,6 +320,7 @@
   align-items: center;
 }
 .watch-overview {
+  container: company-list / inline-size;
   padding: 0 !important;
   overflow-x: auto;
 }
@@ -259,12 +338,14 @@
   letter-spacing: 0.02em;
   white-space: nowrap;
   text-align: left;
-  padding: 8px 12px;
+  padding: 8px 10px;
 }
 .watch-overview th:first-child {
+  width: 20%;
   border-top-left-radius: calc(var(--radius-md) - 1px);
 }
 .watch-overview th:last-child {
+  width: 26%;
   border-top-right-radius: calc(var(--radius-md) - 1px);
 }
 .watch-overview td {
@@ -306,6 +387,7 @@
 }
 .watch-company {
   display: block;
+  overflow-wrap: anywhere;
   text-align: left;
   background: none;
   border: 0;
@@ -320,13 +402,15 @@
   font-size: 14px;
   font-weight: 600;
 }
+.watch-company small span {
+  white-space: nowrap;
+}
 .watch-company small {
   display: block;
   font-size: 11px;
   color: var(--text-3);
   font-weight: 400;
   margin-top: 2px;
-  white-space: nowrap;
 }
 .watch-met {
   color: var(--danger);
@@ -435,14 +519,30 @@
   font-size: 12px;
   line-height: 1.6;
   color: var(--warning);
-  max-width: 260px;
 }
-.watch-data-issue button {
-  display: inline;
-  white-space: nowrap;
-  margin-left: 6px;
+.watch-overview .watch-retry {
   font-size: 12px;
+  padding: 0;
 }
+.watch-gap,
+.watch-change {
+  font-size: 12px;
+  line-height: 1.6;
+  margin-top: 3px;
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+}
+.watch-change span {
+  color: var(--text-3);
+}
+.watch-change strong {
+  font-weight: 500;
+}
+.watch-overview td:last-child {
+  min-width: 175px;
+  max-width: 310px;
+}
+
 .watch-metrics {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -493,6 +593,70 @@
   background: var(--surface);
   border-radius: var(--radius-md);
   padding: 10px 12px;
+}
+.watch-band-title,
+.watch-band-labels {
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.watch-band-labels,
+.watch-band-empty span {
+  color: var(--text-3);
+  font-size: var(--fs-caption);
+  font-variant-numeric: tabular-nums;
+}
+.watch-band-empty {
+  display: grid;
+  gap: 4px;
+}
+.watch-band-track {
+  position: relative;
+  border-radius: 3px;
+  height: 6px;
+  margin: 13px 0 10px;
+  background: var(--surface-sunken);
+}
+.watch-band-track > * {
+  position: absolute;
+  height: 100%;
+}
+.watch-band-zone {
+  left: var(--zone-start);
+  width: var(--zone-width);
+  min-width: 1px;
+  background: var(--success);
+  opacity: 0.32;
+  border-radius: 3px;
+}
+.watch-band-track i {
+  top: -2px;
+  height: 10px;
+  width: 1px;
+  background: var(--text-3);
+}
+.watch-band-track .lower {
+  left: var(--lower);
+}
+.watch-band-track .middle {
+  left: var(--middle);
+}
+.watch-band-track .upper {
+  left: var(--upper);
+}
+.watch-band-track .price {
+  left: var(--price);
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  background: var(--brand);
+  box-shadow: 0 0 0 2px var(--surface);
+}
+.watch-band.near .watch-band-title b {
+  color: var(--success);
 }
 .watch-yield-grid {
   padding-top: 12px;
@@ -621,16 +785,42 @@
   border-radius: var(--radius-sm);
   background: var(--surface);
 }
-.watch-trends-chart {
+.watch-trend-chart svg,
+.watch-trend-chart input[type="range"] {
   width: 100%;
   height: auto;
   display: block;
 }
-.watch-trend-band-upper,
-.watch-trend-band-lower {
-  fill: none;
-  stroke: var(--line-strong);
-  stroke-dasharray: 4 3;
+.watch-trend-axis {
+  fill: var(--text-3);
+  font-size: 11px;
+}
+.watch-trend-grid {
+  stroke: var(--line);
+}
+.watch-trend-cursor {
+  stroke: var(--text-3);
+  stroke-dasharray: 3 3;
+}
+.watch-trend-cross {
+  fill: var(--brand);
+  stroke: var(--surface);
+}
+.watch-trend-band {
+  opacity: 0.14;
+}
+.watch-trend-legend i {
+  display: inline-block;
+  width: 15px;
+  margin-right: 5px;
+  border-color: var(--series-color);
+  vertical-align: middle;
+}
+.watch-trend-legend dd {
+  margin: 0;
+  color: var(--text-1);
+  font-weight: 600;
+  font-family: var(--font-num);
 }
 .watch-trend-legend {
   display: flex;
@@ -907,13 +1097,84 @@
 .dividend-plan-meta a:hover {
   text-decoration: underline;
 }
-@media (max-width: 960px) and (min-width: 641px) {
+@container company-list (min-width: 991px) {
+  .watch-overview table {
+    table-layout: fixed;
+  }
+  .watch-overview th:nth-child(2) {
+    width: 8%;
+  }
+  .watch-overview th:nth-child(4) {
+    width: 10.5%;
+  }
+  .watch-overview th {
+    padding-inline: 8px;
+  }
+}
+@container company-list (min-width: 600px) and (max-width: 990px) {
+  .watch-overview table,
+  .watch-overview thead,
+  .watch-overview tbody {
+    display: block;
+  }
+  .watch-overview tr {
+    display: grid;
+    grid-template-columns: minmax(160px, 1.6fr) 0.68fr repeat(4, minmax(0, 1fr));
+  }
   .watch-overview th,
   .watch-overview td {
-    padding: 10px 8px;
+    padding: 8px 7px;
+    align-content: center;
+    min-width: 0;
+  }
+  .watch-overview th:first-child {
+    width: auto;
+  }
+  .watch-overview th:last-child {
+    display: none;
   }
   .watch-overview .watch-numeric {
     font-size: 13px;
+  }
+  .watch-overview td:last-child {
+    display: flex;
+    align-items: center;
+    gap: 4px 16px;
+    grid-column: 1/-1;
+    flex-wrap: wrap;
+    max-width: none;
+    padding: 0 8px 8px;
+    border: 0;
+  }
+  .watch-data-issue,
+  .watch-gap,
+  .watch-change {
+    margin: 0;
+  }
+  .watch-rule-marker {
+    display: none;
+  }
+  .watch-sort-header {
+    gap: 1px;
+  }
+}
+@container company-list (min-width: 600px) and (max-width: 710px) {
+  .watch-overview td.watch-met .watch-value {
+    margin-inline: -3px;
+    padding-inline: 3px;
+  }
+  .watch-overview th,
+  .watch-overview td {
+    padding-inline: 5px;
+  }
+  .watch-overview th {
+    font-size: 11px;
+  }
+  .watch-sort-header svg {
+    width: 10px;
+  }
+  .watch-overview .watch-numeric {
+    font-size: 12px;
   }
 }
 @media (max-width: 820px) {
@@ -922,6 +1183,25 @@
   }
 }
 @media (max-width: 640px) {
+  .watch-page .page-header {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    gap: var(--space-2);
+  }
+  .watch-page .page-actions {
+    display: contents;
+  }
+  .watch-page .watch-mode-bar {
+    justify-self: end;
+  }
+  .watch-primary-actions {
+    grid-column: 1/-1;
+  }
+  .watch-primary-actions > button {
+    flex: 1;
+    padding-inline: 8px;
+    height: 32px;
+  }
   .watch-rule-strip {
     font-size: 11px;
     gap: 6px;
@@ -939,10 +1219,23 @@
     display: grid;
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   }
-  .watch-toolbar .watch-sort {
-    display: flex;
-    grid-column: 1 / -1;
-    grid-row: 3;
+  .watch-toolbar .watch-sort,
+  .watch-group,
+  .watch-filters {
+    grid-column: 1/-1;
+  }
+  .watch-toolbar select {
+    min-width: 0;
+  }
+  .watch-filters {
+    gap: 2px var(--space-3);
+    font-size: 12px;
+  }
+  .watch-filters label {
+    font-size: 12px;
+  }
+  .watch-filter-count {
+    margin-left: 0;
   }
   .watch-toolbar .watch-sort select {
     flex: 1;
@@ -984,6 +1277,7 @@
   }
   .watch-overview td {
     display: flex;
+    flex-wrap: wrap;
     justify-content: space-between;
     align-items: center;
     border: 0;
@@ -1006,6 +1300,9 @@
     display: none;
   }
   .watch-overview td:last-child {
+    max-width: none;
+    min-width: 0;
+    text-align: left;
     grid-column: 1/-1;
     flex-wrap: wrap;
     border-top: 1px solid var(--line);
@@ -1019,6 +1316,10 @@
   }
   .watch-overview .watch-numeric {
     font-size: 13px;
+  }
+  .watch-change,
+  .watch-gap {
+    flex-basis: 100%;
   }
   .watch-data-issue {
     max-width: 100%;

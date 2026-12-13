@@ -126,6 +126,17 @@ OAuth 的 `url` 用于浏览器跳转，不是模型 API endpoint；回调后的
 | POST | `/api/watch/catalog/resolve` | —；管理 | B `{query:string}` → `Company` | 解析公司信息，不自动加入目录 |
 | GET | `/api/watch/dividend-calendar` | — | Q `scope?:all/favorites/public=all; from?:date` → `CalendarBoard` | 默认从服务的当前日期查看，从市场计划缓存只读生成账号日历与覆盖情况，不触发采集 |
 
+所有返回 `WatchBoard` 和 `CatalogBoard` 的路由在 `rows[]` 中附带 [screen](../server/src/models/watch/screen.rs) 摘要。两个单标的详情另带逐年证据。接口仍返回完整的账号自选或共享目录，搜索、去重、基本面开关、排序及补充名额由[列表](../client/src/features/watch/presentation.ts)处理，不新增写入或触发年报取源。
+
+| 字段 | 含义 |
+| --- | --- |
+| `WatchRow.previousClose` | 个人行独有，`{day,checks:[boolean,boolean,boolean]}` 或 `null`。比最新观察日更早的最近一个有效收盘，按当前规则重算，依次为股息率、日线、周线。公共行无此字段 |
+| `screen.referenceDay` | 市场缓存能确认的最近可观察收盘日，未知为 `null`。应同时核对 `latest.observedOn`、`latest.issues` 和 `refreshFailed` |
+| `screen.gap` | 仅完整且恰有两项达标时返回 `{condition:yield/daily/weekly,boundary:number/null,changePct:number/null}`，否则为 `null`。变化是有符号的百分数，无正边界时两个数值为空 |
+| `screen.continuousDividends, profitable, roePassed` | 分别为连续分红、扣非盈利、平均加权 ROE 达标，每项为 `true`、`false` 或 `null`（未知） |
+| `screen.averageRoe, lastReportYear, dividendAsOf, annualRefreshFailed` | 平均 ROE 百分数十进制字符串、最近报告年度整数、分红资料截止日期（前三项均可为空）、最近年报采集失败标记 |
+| `screen.evidence` | 详情独有。`dividends[]` 为逐年 `{year,paid:boolean/null,events:DividendEvent[]}`，`dividendSources[]`、`dividendFetchedAt` 记录来源和采集时间。`reports[]` 为 [AnnualReport](../server/src/models/market/annuals.rs)，含 `period,disclosedOn,adjustedProfit,weightedRoe`，金额（元）和百分数均为十进制字符串或 `null`。`annualSource`、`fetchedAt` 对应年报查询 URL 和采集时间，无资料时来源与时间可为空 |
+
 ## 3. 市场域接口
 
 这些入口位于[财务 HTTP](../server/src/http/portfolio.rs)，由[市场用例](../server/src/application/portfolio.rs)提供能力。公共价格在底层复用，但 HTTP 入口均需账号 token。
@@ -239,7 +250,7 @@ OAuth 的 `url` 用于浏览器跳转，不是模型 API endpoint；回调后的
 | GridPlan | `budget,basePrice:string; sizeUnit:amount/budgetPct; levels:{price:string,size:string}[]`，金额/价格均为十进制字符串，size 按 sizeUnit 解释。投影与合法范围见[网格类型](../server/src/models/watch/grid.rs) |
 | Catalog / Company | Catalog 为 `version:integer; verifiedOn:string; industries:{id:string,name:string,companies:Company[]}[]`；Company 为 `symbol,name:string; sources?:string[]; sourcesCheckedOn?:string/null`，见[用户共享候选目录类型](../server/src/models/watch/catalog.rs) |
 
-官方资料解析内部使用市场 [SecuritySources](../server/src/models/market/securities.rs)，再转换为用户目录 Company。目录 v7 的 Company 也可使用北交所 `.BJ` 代码；这类条目可读取目录详情，个人自选仍接受沪深 A 股代码。观察响应中的公共分红字段见[市场分红类型](../server/src/models/market/dividends.rs)，观察阈值和结果仍见用户观察类型。
+官方资料解析内部使用市场 [SecuritySources](../server/src/models/market/securities.rs)，再转换为用户目录 Company。目录 v8 的 Company 也可使用北交所 `.BJ` 代码；这类条目可读取目录详情，个人自选仍接受沪深 A 股代码。观察响应中的公共分红字段见[市场分红类型](../server/src/models/market/dividends.rs)，观察阈值和结果仍见用户观察类型。
 
 ### 6.3 AI 输入与共用输出
 

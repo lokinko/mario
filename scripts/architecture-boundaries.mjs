@@ -52,7 +52,7 @@ export const serverApplicationOwners = {
   codex_bridge: 'ai', daily_review: 'ai', model_settings: 'ai',
   fx: 'user', portfolio: 'user', prices: 'user', watch: 'user',
   watch_catalog: 'user', dividend_calendar: 'user', watch_export: 'user',
-  announcements: 'market', public_prices: 'market', watch_market: 'market', dividend_plans: 'market',
+  annuals: 'market', announcements: 'market', public_prices: 'market', watch_market: 'market', dividend_plans: 'market',
 };
 export const serverPortOwners = {
   account: 'support', ai_account: 'ai', analysis: 'ai', model: 'ai', market: 'market', user_account: 'user', user_records: 'user',
@@ -142,9 +142,9 @@ export function serverBusinessViolation(source, target) {
       return 'AI accesses user data through its authorized read capability, not user workflows or write ports';
     return contractOwnerViolation(owner, targetOwner);
   }
-  const ownRepository = ['public_announcements', 'public_prices', 'public_dividends', 'public_dividend_plans']
+  const ownRepository = ['public_annuals', 'public_announcements', 'public_prices', 'public_dividends', 'public_dividend_plans']
     .some(name => (source === `db/${name}.rs` || source.startsWith(`db/${name}/`)) && module === name);
-  if (owner === 'market' && layer === 'db' && !ownRepository && !['PublicAnnouncements', 'PublicPrices', 'PublicDividends', 'PublicDividendPlans'].includes(module))
+  if (owner === 'market' && layer === 'db' && !ownRepository && !['PublicAnnuals', 'PublicAnnouncements', 'PublicPrices', 'PublicDividends', 'PublicDividendPlans'].includes(module))
     return 'market services may only obtain public market repositories';
   if (source.startsWith('application/') && ['user', 'ai'].includes(owner) && layer === 'db'
       && [undefined, 'self', '*', 'Database'].includes(module))

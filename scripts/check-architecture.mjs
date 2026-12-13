@@ -335,7 +335,7 @@ export function serverFileViolation(source, target) {
     return 'site model catalog only lists provider metadata, without account data or analysis context';
   if (source === 'accounts/activity.rs' && !['accounts', 'storage', 'error'].includes(target))
     return 'usage metadata belongs to account authority and cannot read tenant ledgers or execute workflows';
-  if (['db/public_dividends.rs', 'db/public_watch.rs', 'db/public_dividend_plans.rs', 'db/public_prices.rs', 'db/public_prices/monitor.rs'].includes(source) && !['models', 'storage', 'error'].includes(target))
+  if (['db/public_annuals.rs', 'db/public_dividends.rs', 'db/public_watch.rs', 'db/public_dividend_plans.rs', 'db/public_prices.rs', 'db/public_prices/monitor.rs'].includes(source) && !['models', 'storage', 'error'].includes(target))
     return 'public market storage only depends on public contracts and the database driver boundary';
   if ((source === 'application/public_prices.rs' || source.startsWith('application/public_prices/')) && !['models', 'db', 'ports', 'error'].includes(target))
     return 'public price orchestration cannot depend on accounts, HTTP or concrete sources';

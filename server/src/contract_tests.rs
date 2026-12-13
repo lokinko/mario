@@ -49,6 +49,38 @@ fn transport_contract_fixture() {
             rules.push(rule);
         }
     }
+    let (market, day) = crate::models::watch::tests::market_fixture();
+    let symbol = "600900.SS";
+    let mut observation =
+        crate::models::watch::evaluate(&WatchRules::default(), symbol, &market, day, String::new());
+    let previous_close = observation.previous_close().unwrap();
+    observation.apply_rules(&WatchRules {
+        min_yield_bps: 600,
+        ..Default::default()
+    });
+    let mut facts = crate::models::market::annuals::WatchFacts {
+        reference_day: Some(day),
+        ..Default::default()
+    };
+    facts.annuals.insert(
+        symbol.into(),
+        crate::models::market::annuals::AnnualSnapshot {
+            history: Some(crate::models::market::annuals::AnnualHistory {
+                reports: vec![crate::models::market::annuals::AnnualReport {
+                    period: "2025-12-31".parse().unwrap(),
+                    disclosed_on: "2026-04-10".parse().unwrap(),
+                    adjusted_profit: Some("123.45".into()),
+                    weighted_roe: Some("10.25".into()),
+                }],
+                source: "https://example.test/reports".into(),
+                fetched_at: "2026-04-10T01:00:00Z".into(),
+            }),
+            failed: false,
+        },
+    );
+    let screens = [false, true].map(|detail| {
+        crate::models::watch::screen::project(symbol, Some(&observation), &facts, day, detail)
+    });
     let mut trades = Vec::new();
     let mut trade_updates = Vec::new();
     for kind in ["buy", "sell", "dividend", "expire"] {
@@ -227,6 +259,6 @@ fn transport_contract_fixture() {
     };
     println!(
         "MARIO_CONTRACT:{}",
-        json!({ "amounts": amounts, "profiles": profiles, "rules": rules, "policies": policies, "trades":trades, "tradeUpdates":trade_updates, "fx":fx, "configs":configs, "bridges":bridges, "catalogs":catalogs, "accountCatalogInputs":account_catalog_inputs, "accountCatalogs":account_catalogs, "antigravityStatus": antigravity_status, "dailyReviewSettings": daily_review_settings, "dailyReviewFeed": daily_review_feed, "dailyReviewRunResult": daily_review_run_result, "dailyReviewReadResult": daily_review_read_result })
+        json!({ "amounts": amounts, "profiles": profiles, "rules": rules, "screens":screens, "previousClose":previous_close, "policies": policies, "trades":trades, "tradeUpdates":trade_updates, "fx":fx, "configs":configs, "bridges":bridges, "catalogs":catalogs, "accountCatalogInputs":account_catalog_inputs, "accountCatalogs":account_catalogs, "antigravityStatus": antigravity_status, "dailyReviewSettings": daily_review_settings, "dailyReviewFeed": daily_review_feed, "dailyReviewRunResult": daily_review_run_result, "dailyReviewReadResult": daily_review_read_result })
     );
 }

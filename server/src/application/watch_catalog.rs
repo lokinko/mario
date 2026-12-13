@@ -3,24 +3,54 @@ use crate::db::PublicWatch;
 use crate::models::market::is_a_share_stock;
 use crate::models::watch::catalog::{Catalog, CatalogBoard, CatalogRow, CatalogSnapshot, Company};
 use crate::models::watch::{evaluate, WatchStatus};
-use crate::ports::market::{SecurityMarketProvider, SecuritySourceProvider};
+use crate::ports::market::{SecurityMarketProvider, SecuritySourceProvider, WatchFactsReader};
 use crate::{AppError as E, AppResult as R};
 use chrono::{Datelike, NaiveDate, Utc};
 use std::{collections::BTreeMap, sync::Arc, time::Duration};
 use tokio::sync::{Mutex, Semaphore};
 const REFRESH_CONCURRENCY: usize = 6;
-st! { pub(crate) struct WatchCatalogService { store: Arc<PublicWatch>, provider: Arc<dyn SecurityMarketProvider>, sources: Arc<dyn SecuritySourceProvider>, locks: Mutex<BTreeMap<String, Arc<Mutex<()>>>> } }
+st! { pub(crate) struct WatchCatalogService { store: Arc<PublicWatch>, provider: Arc<dyn SecurityMarketProvider>, sources: Arc<dyn SecuritySourceProvider>, facts: Arc<dyn WatchFactsReader>, locks: Mutex<BTreeMap<String, Arc<Mutex<()>>>> } }
 impl WatchCatalogService {
     pub fn new(
         store: Arc<PublicWatch>,
         provider: Arc<dyn SecurityMarketProvider>,
         sources: Arc<dyn SecuritySourceProvider>,
+        facts: Arc<dyn WatchFactsReader>,
     ) -> Self {
         Self {
             store,
             provider,
             sources,
+            facts,
             locks: Mutex::new(BTreeMap::new()),
+        }
+    }
+    pub fn screen_personal(&self, rows: &mut [crate::models::watch::WatchRow], detail: bool) {
+        let symbols: Vec<_> = rows.iter().map(|r| r.entry.input.symbol.clone()).collect();
+        let facts = self.facts.facts(&symbols, super::watch::cutoff());
+        let today = crate::application::dividend_calendar::today();
+        for row in rows {
+            row.screen = Some(crate::models::watch::screen::project(
+                &row.entry.input.symbol,
+                row.latest.as_ref(),
+                &facts,
+                today,
+                detail,
+            ));
+        }
+    }
+    pub fn screen_catalog(&self, rows: &mut [CatalogRow], detail: bool) {
+        let symbols: Vec<_> = rows.iter().map(|r| r.company.symbol.clone()).collect();
+        let facts = self.facts.facts(&symbols, super::watch::cutoff());
+        let today = crate::application::dividend_calendar::today();
+        for row in rows {
+            row.screen = Some(crate::models::watch::screen::project(
+                &row.company.symbol,
+                row.snapshot.latest.as_ref(),
+                &facts,
+                today,
+                detail,
+            ));
         }
     }
     pub async fn resolve(&self, query: &str) -> R<Company> {
@@ -277,6 +307,11 @@ pub(crate) mod tests {
     use crate::models::market::dividends::{DividendBasis, DividendHistory};
     use crate::models::market::{securities::SecuritySources, series::SecurityMarketData};
     struct Stub;
+    impl WatchFactsReader for Stub {
+        fn facts(&self, _: &[String], _: NaiveDate) -> crate::models::market::annuals::WatchFacts {
+            Default::default()
+        }
+    }
     #[async_trait::async_trait]
     impl SecuritySourceProvider for Stub {
         async fn resolve(&self, q: &str) -> R<SecuritySources> {
@@ -308,6 +343,7 @@ pub(crate) mod tests {
         let s = Arc::new(Stub);
         Arc::new(WatchCatalogService::new(
             Arc::new(PublicWatch::test()),
+            s.clone(),
             s.clone(),
             s,
         ))

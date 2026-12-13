@@ -8,7 +8,7 @@ export const storageOwners = {
   snapshot: 'user', trades: 'user',
   user_access: 'user', user_records: 'user', validation: 'user', watch: 'user',
   ai_access: 'ai', daily_review: 'ai', model_settings: 'ai', secrets: 'ai',
-  public_announcements: 'market', public_prices: 'market', public_dividends: 'market', public_dividend_plans: 'market',
+  public_annuals: 'market', public_announcements: 'market', public_prices: 'market', public_dividends: 'market', public_dividend_plans: 'market',
 };
 export function storageOwner(source) {
   if (source === 'db.rs') return 'assembly';
@@ -25,7 +25,7 @@ export const tableOwners = Object.fromEntries(Object.entries({
     'holding_valuations', 'holdings', 'profile', 'trading_quarantine',
     'watch_catalog', 'watch_dividends', 'watch_entries', 'watch_observations', 'watch_snapshots'],
   ai: ['daily_review_items', 'daily_review_runs'],
-  market: ['announcement_snapshots', 'dividend_histories', 'dividend_plan_snapshots', 'price_fetch_days', 'price_histories', 'price_monitor_days', 'price_universe'],
+  market: ['annual_snapshots', 'announcement_snapshots', 'dividend_histories', 'dividend_plan_snapshots', 'price_fetch_days', 'price_histories', 'price_monitor_days', 'price_universe'],
   shared: ['settings', 'data_revision'],
 }).flatMap(([owner, names]) => names.map(name => [name, owner])));
 
@@ -41,7 +41,7 @@ export function storageImportViolation(source, target) {
   if (sharedStorageImports.has(target)) return;
   const parts = target.split('::').slice(1);
   if (parts[0] === 'Database' || parts[0] === 'Self') return; // Calls are checked by declared method ownership.
-  const targetOwner = ['PublicAnnouncements', 'PublicPrices', 'PublicDividends', 'PublicDividendPlans'].includes(parts[0]) ? 'market'
+  const targetOwner = ['PublicAnnuals', 'PublicAnnouncements', 'PublicPrices', 'PublicDividends', 'PublicDividendPlans'].includes(parts[0]) ? 'market'
     : parts[0] === 'PublicWatch' ? 'user' : storageOwner('db/' + parts.join('/') + '.rs');
   if (!targetOwner || targetOwner === 'assembly' || targetOwner !== owner)
     return 'owned repositories import only their domain helpers or explicit shared metadata and validation';

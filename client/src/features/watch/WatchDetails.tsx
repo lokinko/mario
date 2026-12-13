@@ -3,12 +3,15 @@ import * as WatchApi from "../../api/watch";
 import { Act, Callout, Drawer } from "../../components/ui";
 import { formatAmount } from "../../lib/format";
 import type { Snapshot } from "../../types/user";
+import { FundamentalEvidence } from "./FundamentalEvidence";
 import { gridDividend } from "./gridDraft";
 import {
   bandRuleLabel,
   canonical,
   checks,
   distance,
+  dataWarning,
+  gapLabel,
   number,
   referenceLabels,
   statuses,
@@ -34,7 +37,6 @@ function useWatchDetail<T extends WatchApi.WatchMarketRow>(
       error?: string;
     } | null>(null);
   useEffect(() => {
-    if (!summary.latest) return;
     const ctrl = new AbortController();
     void load(symbol, ctrl.signal).then(
       (detail) =>
@@ -49,7 +51,7 @@ function useWatchDetail<T extends WatchApi.WatchMarketRow>(
     result?.summary === summary && result.attempt === attempt ? result : null;
   return {
     row: cur?.detail ?? summary,
-    loading: !!summary.latest && !cur,
+    loading: !cur,
     error: cur?.error ?? "",
     retry: () => setAttempt((v) => v + 1),
   };
@@ -154,6 +156,9 @@ function WatchEvidence({
       hist && latest?.dividendBasis && latest.dividendBasis.asOf >= hist.end;
   return (
     <>
+      {dataWarning(row) && !row.refreshFailed && (
+        <Callout tone="warning">{dataWarning(row)}</Callout>
+      )}
       <div className="watch-metrics">
         <div>
           <span>收盘价 · {latest?.observedOn ?? "—"}</span>
@@ -185,6 +190,11 @@ function WatchEvidence({
           </span>
         ))}
       </div>
+      {gapLabel(row) && (
+        <p className="watch-gap">
+          {gapLabel(row)}（按当日分红和 BOLL 轨道静态计算）
+        </p>
+      )}
       <div className="watch-bands">
         <BandTrack
           label="日线"
@@ -199,6 +209,7 @@ function WatchEvidence({
           rule={rules.weekly}
         />
       </div>
+      <FundamentalEvidence screen={row.screen} loading={loading} />
       {loading ? (
         <p role="status">正在读取完整观察资料…</p>
       ) : detailError ? (
@@ -214,6 +225,7 @@ function WatchEvidence({
       <section className="watch-yield-grid" aria-label="股息率参考价格">
         <div className="watch-section-title">
           <strong>股息率参考价</strong>
+          <span>按每股分红计算，向下取整至分</span>
         </div>
         {row.dividendPrices.length ? (
           <div className="watch-price-cells">
@@ -328,12 +340,16 @@ export function WatchCatalogDetails(p: {
   return (
     <Drawer
       title={row.company.name}
+      subtitle={row.company.symbol}
       onClose={p.onClose}
       busy={p.busy}
       size="xl"
     >
       <div className="watch-detail-body">
         {p.error && <Callout tone="danger">{p.error}</Callout>}
+        {row.refreshFailed && (
+          <Callout tone="warning">{dataWarning(row)}</Callout>
+        )}
         <WatchEvidence
           row={row}
           rules={row.latest?.rules ?? p.rules}
@@ -351,7 +367,7 @@ export function WatchCatalogDetails(p: {
                   加入自选
                 </Act>
               </div>
-              {!p.canAdd && (
+              {!p.canAdd && !p.error && (
                 <p>自选已达 50 家，请先在自选中移除公司后再添加。</p>
               )}
             </>
@@ -397,7 +413,7 @@ export function WatchDetails(p: {
       subtitle={
         editingGrid
           ? `${entry.name} · ${entry.symbol}`
-          : `${entry.symbol} · ${latest ? statuses[latest.status] : "等待首次检查"}`
+          : `${entry.symbol} · ${dataWarning(row) || (latest && statuses[latest.status])}`
       }
       onClose={() => (editingGrid && p.onGridClosed(), p.onClose())}
       busy={p.busy}

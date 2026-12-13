@@ -1,5 +1,7 @@
 use crate::models::market::dividends::DividendHistory;
-use crate::models::watch::{dividend_prices, grid::GridPlan, Observation, WatchBoard};
+use crate::models::watch::{
+    dividend_prices, grid::GridPlan, BandReference, Observation, WatchBoard,
+};
 use crate::models::watch::{WatchEntry, WatchInput, WatchRow, WatchStatus, MAX_WATCHES};
 use crate::{db::Database, storage::params, AppError, AppResult};
 mod rules;
@@ -10,22 +12,56 @@ fn summary_payload(observation: &Observation) -> AppResult<String> {
     summary.dividend_history = None;
     Ok(serde_json::to_string(&summary)?)
 }
-/// One query for entry state, the latest observation and unread status. The list
+/// One query for entry state, latest observation, prior valid close and unread status. The list
 /// projection reads the persisted `summary_payload` directly without runtime JSONB stripping.
 fn watch_rows(
     conn: &crate::storage::Connection,
     symbol: Option<&str>,
     rules: &crate::models::watch::rules::WatchRules,
 ) -> AppResult<Vec<WatchRow>> {
+    let reference = |v| match v {
+        BandReference::Lower => "lower",
+        BandReference::Middle => "middle",
+        BandReference::Upper => "upper",
+    };
+    // Probe the (symbol, day) index in reverse. A changed reference can make a
+    // formerly non-positive band usable, so validate the selected tracks here.
     let values = conn.query_all(
-        "SELECT e.payload,e.checked_at,e.checked_for,e.refresh_failed, CASE WHEN $1::text IS NULL THEN COALESCE(o.summary_payload, (o.payload::jsonb - 'trends' - 'dividendHistory')::text) ELSE o.payload END, EXISTS(SELECT 1 FROM watch_observations a WHERE a.symbol=e.symbol AND a.alert=1 AND a.read_at IS NULL) FROM watch_entries e LEFT JOIN LATERAL (SELECT payload, summary_payload FROM watch_observations WHERE symbol=e.symbol ORDER BY day DESC LIMIT 1) o ON TRUE WHERE ($1::text IS NULL OR e.symbol=$1) ORDER BY e.symbol",
-        [symbol],
-        |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?, r.get::<_, Option<String>>(2)?, r.get::<_, i64>(3)? != 0, r.get::<_, Option<String>>(4)?, r.get::<_, bool>(5)?)),
+        "SELECT e.payload,e.checked_at,e.checked_for,e.refresh_failed,
+           CASE WHEN $1::text IS NULL THEN COALESCE(o.summary_payload, (o.payload::jsonb - 'trends' - 'dividendHistory')::text) ELSE o.payload END,
+           EXISTS(SELECT 1 FROM watch_observations a WHERE a.symbol=e.symbol AND a.alert=1 AND a.read_at IS NULL),
+           prev.summary
+         FROM watch_entries e
+         LEFT JOIN LATERAL (SELECT day,payload,summary_payload FROM watch_observations WHERE symbol=e.symbol ORDER BY day DESC LIMIT 1) o ON TRUE
+         LEFT JOIN LATERAL (
+           SELECT COALESCE(w.summary_payload,(f.j - 'trends' - 'dividendHistory')::text) AS summary
+           FROM watch_observations w
+           CROSS JOIN LATERAL (SELECT COALESCE(w.summary_payload,w.payload)::jsonb AS j) f
+           WHERE w.symbol=e.symbol AND w.day<o.day
+             AND f.j->>'yieldPct' IS NOT NULL AND f.j->>'dividendPerShare' IS NOT NULL
+             AND (f.j->>'price')::numeric>0
+             AND (f.j->'daily'->>($2::text))::numeric>0
+             AND (f.j->'weekly'->>($3::text))::numeric>0
+             AND ((f.j->'issues') - 'non_positive_band')='[]'::jsonb
+             AND COALESCE(f.j->'dividendBasis'->>'asOf',w.day)>=w.day
+           ORDER BY w.day DESC LIMIT 1
+         ) prev ON TRUE
+         WHERE ($1::text IS NULL OR e.symbol=$1) ORDER BY e.symbol",
+        params![symbol, reference(rules.daily.reference), reference(rules.weekly.reference)],
+        |r| Ok((
+            r.get::<_, String>(0)?,
+            r.get::<_, Option<String>>(1)?,
+            r.get::<_, Option<String>>(2)?,
+            r.get::<_, i64>(3)? != 0,
+            r.get::<_, Option<String>>(4)?,
+            r.get::<_, bool>(5)?,
+            r.get::<_, Option<String>>(6)?,
+        )),
     )?;
     values
         .into_iter()
         .map(
-            |(entry, checked_at, checked_for, refresh_failed, latest, alert)| {
+            |(entry, checked_at, checked_for, refresh_failed, latest, alert, previous)| {
                 let entry: WatchEntry = serde_json::from_str(&entry)?;
                 let mut latest: Option<Observation> =
                     latest.as_deref().map(serde_json::from_str).transpose()?;
@@ -34,7 +70,17 @@ fn watch_rows(
                 }
                 let dividend_prices = dividend_prices(latest.as_ref());
                 let grid_projection = entry.grid_plan.as_ref().map(GridPlan::project);
+                let previous_close = previous
+                    .as_deref()
+                    .map(serde_json::from_str::<Observation>)
+                    .transpose()?
+                    .and_then(|mut o| {
+                        o.apply_rules(rules);
+                        o.previous_close()
+                    });
                 Ok(WatchRow {
+                    screen: None,
+                    previous_close,
                     entry,
                     latest,
                     dividend_prices,
@@ -222,7 +268,7 @@ impl Database {
             let mut current_observation = observation.clone();
             current_observation.apply_rules(&rules);
             let observation = &current_observation;
-            let previous: Option<Observation> = tx.query_json_opt(
+            let mut previous: Option<Observation> = tx.query_json_opt(
                 "SELECT payload FROM watch_observations WHERE symbol=$1 ORDER BY day DESC LIMIT 1",
                 [symbol],
             )?;
@@ -232,27 +278,35 @@ impl Database {
             {
                 return Ok(());
             }
-            let known = tx
-                .query_json_vec::<Observation>(
-                    "SELECT COALESCE(summary_payload, (payload::jsonb - 'trends' - 'dividendHistory')::text) FROM watch_observations WHERE symbol=$1 ORDER BY day DESC",
-                    [symbol],
-                )?
-                .into_iter()
-                .map(|mut p| {
-                    p.apply_rules(&rules);
-                    p
-                })
-                .find(|p| p.status != WatchStatus::Incomplete);
-            let alert = observation.status != WatchStatus::Incomplete
-                && known.map_or(observation.status == WatchStatus::Attention, |v| {
-                    v.status != observation.status
-                });
-            let changed = previous.as_ref().is_none_or(|p| {
-                let mut p = p.clone();
-                p.checked_at = observation.checked_at.clone();
-                p != *observation
+            let changed = previous.as_mut().is_none_or(|p| {
+                p.checked_at.clone_from(&observation.checked_at);
+                p != observation
             });
             if changed {
+                // Alerts also include same-day corrections. Reuse the latest row in
+                // the common case rather than reading a lifetime of observations.
+                let valid_status = |mut p: Observation| {
+                    p.apply_rules(&rules);
+                    (p.status != WatchStatus::Incomplete).then_some(p.status)
+                };
+                let known = match previous {
+                    None => None,
+                    Some(p) => {
+                        let day = p.observed_on.clone();
+                        if let Some(status) = valid_status(p) {
+                            Some(status)
+                        } else {
+                            tx.query_json_vec::<Observation>(
+                                "SELECT COALESCE(summary_payload, (payload::jsonb - 'trends' - 'dividendHistory')::text) FROM watch_observations WHERE symbol=$1 AND day<$2 ORDER BY day DESC",
+                                params![symbol,day],
+                            )?.into_iter().find_map(valid_status)
+                        }
+                    }
+                };
+                let alert = observation.status != WatchStatus::Incomplete
+                    && known.map_or(observation.status == WatchStatus::Attention, |status| {
+                        status != observation.status
+                    });
                 let summary = summary_payload(observation)?;
                 tx.execute(
                     "INSERT INTO watch_observations(symbol,day,payload,summary_payload,alert,read_at) VALUES ($1,$2,$3,$4,$5,NULL) ON CONFLICT(symbol,day) DO UPDATE SET payload=excluded.payload, summary_payload=excluded.summary_payload, alert=GREATEST(watch_observations.alert,excluded.alert), read_at=CASE WHEN excluded.alert=1 THEN NULL ELSE watch_observations.read_at END",
@@ -324,6 +378,96 @@ pub(super) fn validate(conn: &crate::storage::Connection) -> AppResult<()> {
 mod tests {
     use super::*;
     use crate::models::watch::{evaluate, tests::market_fixture};
+    #[test]
+    fn compares_distinct_valid_closes_under_current_rules_without_rewriting_history() {
+        use crate::models::watch::{rules::WatchRules, WatchIssue};
+        let url = std::env::var("MARIO_TEST_DATABASE_URL").unwrap();
+        let db = Database::postgres(&url, &uuid::Uuid::new_v4().to_string()).unwrap();
+        let entry = db
+            .save_watch(WatchInput {
+                symbol: "600900.SS".into(),
+                name: "观察".into(),
+                thesis: "".into(),
+            })
+            .unwrap();
+        let symbol = entry.input.symbol.as_str();
+        let (data, day) = market_fixture();
+        let mut o = evaluate(
+            &Default::default(),
+            symbol,
+            &data,
+            day,
+            "2026-07-03T12:00:00Z".into(),
+        );
+        let save = |o: &Observation| {
+            db.save_watch_observation(
+                &entry,
+                Some(o),
+                &o.checked_at,
+                o.observed_on.parse().unwrap(),
+                None,
+            )
+            .unwrap()
+        };
+        o.observed_on = "2026-07-01".into();
+        o.dividend_per_share = Some("4.90".into());
+        o.yield_pct = Some(4.9);
+        save(&o);
+        assert!(db.watch_row(symbol).unwrap().previous_close.is_none());
+        o.observed_on = "2026-07-02".into();
+        o.issues.push(WatchIssue::WeeklyHistoryIncomplete);
+        save(&o);
+        let incomplete = db.watch_row(symbol).unwrap();
+        assert_eq!(incomplete.latest.unwrap().status, WatchStatus::Incomplete);
+        assert_eq!(incomplete.previous_close.unwrap().day, "2026-07-01");
+        o.observed_on = "2026-07-03".into();
+        o.issues.clear();
+        o.dividend_per_share = Some("5.25".into());
+        o.yield_pct = Some(5.25);
+        save(&o);
+        o.checked_at = "2026-07-03T12:30:00Z".into();
+        o.weekly.as_mut().unwrap().middle = 99.0;
+        save(&o);
+        let row = db.watch_board(day).unwrap().rows.remove(0);
+        let prev = row.previous_close.unwrap();
+        assert_eq!(prev.day, "2026-07-01");
+        assert_eq!(prev.checks, [false, true, true]);
+        assert_eq!(
+            row.latest.unwrap().valid_checks(),
+            Some([true, true, false])
+        );
+        let mut relaxed = WatchRules {
+            min_yield_bps: 490,
+            ..Default::default()
+        };
+        relaxed.weekly.offset_bps = 200;
+        db.save_watch_rules(relaxed, Default::default()).unwrap();
+        let row = db.watch_row(symbol).unwrap();
+        assert_eq!(row.previous_close.unwrap().checks, [true; 3]);
+        assert_eq!(row.latest.unwrap().valid_checks(), Some([true; 3]));
+        assert!(!row.alert);
+        db.save_watch_observation(
+            &entry,
+            None,
+            "2026-07-06T12:00:00Z",
+            "2026-07-06".parse().unwrap(),
+            None,
+        )
+        .unwrap();
+        let retained = db.watch_row(symbol).unwrap();
+        assert!(retained.refresh_failed);
+        assert_eq!(retained.latest.unwrap().observed_on, "2026-07-03");
+        let conn = db.conn().unwrap();
+        let history = conn
+            .query_json_vec::<Observation>(
+                "SELECT payload FROM watch_observations ORDER BY day",
+                [],
+            )
+            .unwrap();
+        assert_eq!(history.len(), 3);
+        assert_eq!(history[0].valid_checks(), Some([false, true, true]));
+        assert_eq!(history[2].valid_checks(), Some([true, true, false]));
+    }
     #[test]
     fn summary_payload_persists_and_migrates_from_v23() {
         let url = std::env::var("MARIO_TEST_DATABASE_URL").unwrap();

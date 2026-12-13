@@ -264,7 +264,7 @@ it("serves memory-first SWR cache entries, deduplicates in-flight reads, and can
   const setItem = vi.spyOn(Storage.prototype, "setItem");
   const session = accountSession("mem-token", "/api");
   try {
-    const payload = { companies: 263 };
+    const payload = { companies: 70 };
     writeSessionCache(session, "watch:catalog", payload, { persist: "idle" });
     // Idle persistence must not synchronously block the main thread.
     expect(setItem).not.toHaveBeenCalled();

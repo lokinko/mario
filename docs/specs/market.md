@@ -50,6 +50,14 @@
 
 A 股法定官方公告通过[巨潮资讯适配](../../server/src/market_data/announcements.rs)按规范代码和日期窗口采集，经[公共公告服务](../../server/src/application/announcements.rs)缓存在 `mario_market.announcement_snapshots`（[公共公告仓储](../../server/src/db/public_announcements.rs)）跨账号复用；过滤明显重复的英文版条目并做确定性类别与重要度分级，保留原始官方披露链接与发布日期，采集失败时保留上次成功缓存。上层复盘用例仅通过只读端口 `AnnouncementReader` 消费。
 
+### 4.1 公开年报指标
+
+[年报来源](../../server/src/market_data/annuals.rs)按沪深 A 股代码查询东方财富 `RPT_F10_FINANCE_MAINFINADATA` 最近六份年度记录。逐行核对证券身份、年报类型、唯一年末报告期以及已披露日期。保存扣非归母净利润（`KCFJCXSYJLR`，元）和加权 ROE（`ROEJQ`，百分数）的十进制字符串、披露日、采集时间和来源 URL。来源明确返回的空字段保留为空，不能填零。响应不完整、非年报、代码不符或日期异常时本次更新失败。
+
+[采集服务](../../server/src/application/annuals.rs)通过[年报仓储](../../server/src/db/public_annuals.rs)使用 `mario_market.annual_snapshots` 按证券代码共享缓存。应用装配在启动 45 秒后开始检查公共目录和账号自选的沪深 A 股并集，此后每 30 分钟检查一次。进程内逐股限速，数据库原子认领跨进程去重。成功后 24 小时复用，失败或中断后至少间隔 30 分钟重试。失败标记与上次成功资料同时保留，过期请求不能覆盖新结果。
+
+列表和详情从公共缓存批量读取年报、已实施分红和上证指数交易日，不等待联网。基准行情日取观察截止日以内最近一根有效指数日线，指数资料尚未覆盖截止范围时返回未知。年度窗口、筛选规则及展示由[买点观察](user.md#3-买点观察)定义。
+
 ## 5. 共享缓存、更新与失败处理
 
 同一交易标的数据在账号之间复用。更新需要控制并发、重试和超时，避免重复采集。已拿到当前完成交易日收盘价的公共十年日线按 12 小时缓存复用（每日最多刷新 2 次），收盘滞后或休市停牌期间按 30 分钟退避复查；行情 HTTP 客户端启用 gzip 压缩以减少外部流量消耗。
@@ -81,6 +89,7 @@ A 股法定官方公告通过[巨潮资讯适配](../../server/src/market_data/a
 | 标的与共享价格 | 同一标的跨账号、持仓和别名共用价格；个人数量和成本独立；不同上市证券不误合并 | [标的归一测试](../../server/src/models/market.rs)、[共享价格回归](../../server/src/application/public_prices/tests.rs) |
 | 价格口径与日期 | 交易所时区、夏令时、完成交易日、复权基准、实际覆盖不足、缺失价格 | [收盘策略测试](../../server/src/models/market/close.rs)、[价格历史测试](../../server/src/models/market/history/tests.rs)、[来源解析测试](../../server/src/market_data/history/tests.rs) |
 | 汇率 | 共同观测日期、同币种换算、数据缺失、参考汇率与个人覆盖值分离 | [ECB 模块内测试](../../server/src/market_data.rs)、[个人汇率用例内测试](../../server/src/application/fx.rs) |
+| 年报指标 | 沪深代码与报告期、缺失和零、失败后保留缓存、跨请求去重 | [年报解析及可选联网测试](../../server/src/market_data/annuals.rs)、[缓存测试](../../server/src/db/public_annuals.rs) |
 | 分红与公司行动 | 已披露计划与已实施事件区分、分页不完整、未知与零的区别、来源日期与标的一致 | [分红模块内测试](../../server/src/market_data/watch.rs)、[计划解析测试](../../server/src/market_data/watch/plans.rs)、[海外公司行动测试](../../server/src/market_data/history/overseas/tests.rs) |
 | 更新与恢复 | 来源切换、失败保留旧数据、并发复用、重启恢复、慢标的不阻塞整轮采集 | [公共价格回归](../../server/src/application/public_prices/tests.rs)、[来源切换回归](../../server/src/market_data/history/tests.rs)、[采集状态回归](../../server/src/db/public_prices/monitor.rs) |
 

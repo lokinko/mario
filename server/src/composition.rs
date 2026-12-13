@@ -37,9 +37,41 @@ pub(crate) fn model_services_from_env() -> R<Arc<ModelServices>> {
     }
     Ok(services)
 }
-st! { pub(crate) struct MarketRuntime { pub services: Arc<MarketServices>, pub public_prices: Arc<PublicPriceService>, pub watch_provider: Arc<dyn SecurityMarketProvider>, pub watch_catalog: Arc<crate::application::watch_catalog::WatchCatalogService>, pub dividend_calendar: Arc<crate::application::dividend_calendar::DividendCalendarService>, pub dividend_plans: Arc<crate::application::dividend_plans::PublicDividendPlanService>, pub announcements: Arc<crate::application::announcements::PublicAnnouncementService>, tasks: Vec<tokio::task::JoinHandle<()>> } }
+st! { pub(crate) struct MarketRuntime { pub annuals: Arc<crate::application::annuals::AnnualService>, pub services: Arc<MarketServices>, pub public_prices: Arc<PublicPriceService>, pub watch_provider: Arc<dyn SecurityMarketProvider>, pub watch_catalog: Arc<crate::application::watch_catalog::WatchCatalogService>, pub dividend_calendar: Arc<crate::application::dividend_calendar::DividendCalendarService>, pub dividend_plans: Arc<crate::application::dividend_plans::PublicDividendPlanService>, pub announcements: Arc<crate::application::announcements::PublicAnnouncementService>, tasks: Vec<tokio::task::JoinHandle<()>> } }
 impl MarketRuntime {
     pub fn start_account_tasks(&mut self, accounts: Arc<Accounts>, pool: Arc<ConnectionPool>) {
+        let (annuals, calendar, owners, connections) = (
+            self.annuals.clone(),
+            self.dividend_calendar.clone(),
+            accounts.clone(),
+            pool.clone(),
+        );
+        self.tasks.push(tokio::spawn(async move {
+            let mut iv = staggered_interval(45, 1800);
+            loop {
+                iv.tick().await;
+                let mut symbols = std::collections::BTreeSet::new();
+                match calendar.companies(&[], crate::models::watch::calendar::CalendarScope::Public)
+                {
+                    Ok(companies) => symbols.extend(companies.into_iter().map(|c| c.symbol)),
+                    Err(error) => tracing::warn!(%error, "annual catalog scope unavailable"),
+                }
+                for user in owners.user_ids().unwrap_or_default() {
+                    match crate::db::Database::pooled(&connections, &user)
+                        .and_then(|db| db.watch_entries())
+                    {
+                        Ok(entries) => symbols.extend(entries.into_iter().map(|e| e.input.symbol)),
+                        Err(error) => tracing::warn!(%error, "personal annual scope unavailable"),
+                    }
+                }
+                if let Err(error) = annuals
+                    .refresh(&symbols.into_iter().collect::<Vec<_>>())
+                    .await
+                {
+                    tracing::warn!(%error,"annual report refresh failed");
+                }
+            }
+        }));
         let (services, acc1, pool1) = (self.services.clone(), accounts.clone(), pool.clone());
         self.tasks.push(tokio::spawn(async move {
             tracing::info!("holding closing price background checks started; first run in 30s and every 5 minutes");
@@ -163,6 +195,12 @@ impl MarketRuntime {
                     Arc::new(a.join().unwrap()?),
                 ))
             })?;
+        let annuals = Arc::new(crate::application::annuals::AnnualService::new(
+            Arc::new(crate::db::PublicAnnuals::postgres(database_url)?),
+            Arc::new(crate::market_data::annuals::EastmoneyAnnuals::new()?),
+            public_dividends.clone(),
+            public_prices_db.clone(),
+        ));
         let fx = Arc::new(EcbFxRateProvider::new()?);
         let prices = Arc::new(PublicPriceService::new(
             public_prices_db,
@@ -226,8 +264,10 @@ impl MarketRuntime {
             public_watch,
             watch_provider.clone(),
             Arc::new(crate::market_data::watch_catalog::PublicCatalogSources::new()?),
+            annuals.clone(),
         ));
         Ok(Self {
+            annuals,
             services,
             public_prices: prices,
             watch_provider,
@@ -249,6 +289,87 @@ impl Drop for MarketRuntime {
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn catalog_symbols() -> Vec<String> {
+        crate::models::watch::catalog::Catalog::bundled()
+            .unwrap()
+            .industries
+            .into_iter()
+            .flat_map(|i| i.companies)
+            .map(|c| c.symbol)
+            .filter(|s| crate::models::market::is_a_share_stock(s))
+            .collect()
+    }
+
+    #[tokio::test]
+    #[ignore = "requires the live implemented-dividend provider"]
+    async fn live_dividend_catalog_coverage() {
+        let symbols = catalog_symbols();
+        let source = crate::market_data::watch::PublicWatchProvider::new().unwrap();
+        let mut facts = crate::models::market::annuals::WatchFacts::default();
+        let today = crate::application::dividend_calendar::today();
+        let mut unavailable = Vec::new();
+        let mut unknown = Vec::new();
+        for symbol in &symbols {
+            match source.dividends(symbol, today).await {
+                Ok(history) => {
+                    facts.dividends.insert(symbol.clone(), history);
+                }
+                Err(_) => {
+                    unavailable.push(symbol.as_str());
+                }
+            }
+            if crate::models::watch::screen::project(symbol, None, &facts, today, false)
+                .continuous_dividends
+                .is_none()
+            {
+                unknown.push(symbol.as_str());
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(800)).await;
+        }
+        println!(
+            "five-year dividends decidable: {}/{}; unavailable: {:?}; unknown: {:?}",
+            symbols.len() - unknown.len(),
+            symbols.len(),
+            unavailable,
+            unknown
+        );
+        assert!(
+            unavailable.is_empty(),
+            "provider failure must be distinguished from insufficient company history"
+        );
+    }
+    #[tokio::test]
+    #[ignore = "requires the live annual report provider and disposable PostgreSQL"]
+    async fn live_annual_catalog_coverage() {
+        use crate::ports::market::WatchFactsReader;
+        let symbols = catalog_symbols();
+        let service = crate::application::annuals::AnnualService::new(
+            Arc::new(crate::db::PublicAnnuals::test()),
+            Arc::new(crate::market_data::annuals::EastmoneyAnnuals::new().unwrap()),
+            Arc::new(crate::db::PublicDividends::test()),
+            Arc::new(crate::db::PublicPrices::test()),
+        );
+        service.refresh(&symbols).await.unwrap();
+        let today = crate::application::dividend_calendar::today();
+        let facts = service.facts(&symbols, today);
+        let mut incomplete = Vec::new();
+        for symbol in &symbols {
+            let screen = crate::models::watch::screen::project(symbol, None, &facts, today, true);
+            if screen.annual_refresh_failed
+                || screen.profitable.is_none()
+                || screen.roe_passed.is_none()
+            {
+                incomplete.push(symbol.as_str());
+            }
+        }
+        println!(
+            "annual reports usable for both checks: {}/{}; missing: {:?}",
+            symbols.len() - incomplete.len(),
+            symbols.len(),
+            incomplete
+        );
+        assert!(incomplete.is_empty());
+    }
     #[tokio::test]
     async fn ending_the_server_lifetime_cancels_both_refresh_tasks() {
         let rt = MarketRuntime::new(&std::env::var("MARIO_TEST_DATABASE_URL").unwrap()).unwrap();

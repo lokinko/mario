@@ -112,7 +112,41 @@ export interface Observation {
   trendWindowYears?: number;
   priceRevision?: string;
 }
+export interface WatchScreen {
+  referenceDay: string | null;
+  gap: {
+    condition: "yield" | "daily" | "weekly";
+    boundary: number | null;
+    changePct: number | null;
+  } | null;
+  continuousDividends: boolean | null;
+  profitable: boolean | null;
+  roePassed: boolean | null;
+  averageRoe: string | null;
+  lastReportYear: number | null;
+  dividendAsOf: string | null;
+  annualRefreshFailed: boolean;
+  evidence?: {
+    dividends: {
+      year: number;
+      paid: boolean | null;
+      events: Observation["dividendEvents"];
+    }[];
+    dividendSources: string[];
+    dividendFetchedAt: string | null;
+    reports: {
+      period: string;
+      disclosedOn: string;
+      adjustedProfit: string | null;
+      weightedRoe: string | null;
+    }[];
+    annualSource: string | null;
+    fetchedAt: string | null;
+  };
+}
 export interface WatchMarketRow {
+  screen?: WatchScreen | null;
+  checkedFor?: string | null;
   latest: Observation | null;
   dividendPrices: DividendPrice[];
   checkedAt: string | null;
@@ -120,6 +154,7 @@ export interface WatchMarketRow {
 }
 export interface WatchRow extends WatchMarketRow {
   entry: WatchEntry;
+  previousClose?: { day: string; checks: [boolean, boolean, boolean] } | null;
   gridProjection?: WatchGridProjection | null;
   alert: boolean;
 }

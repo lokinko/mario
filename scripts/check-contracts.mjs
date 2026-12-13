@@ -22,8 +22,8 @@ const source = `/// <reference types="vite/client" />
 import type { HoldingAmounts, HoldingTradeInput, HoldingTradeUpdateInput, FxBook, FinancialProfile } from './src/types/user';
 import type { DailyReviewFeedResponse, DailyReviewReadResult, DailyReviewRunResult, DailyReviewSettings, ModelConfig } from './src/types/ai';
 import type { AccountModelCatalog, AccountModelCatalogInput, AntigravityStatus, CodexBridgeStatus, ServerModelCatalog } from './src/api/settings';
-import type { WatchRules } from './src/api/watch';
-const fixture = ${JSON.stringify({ amounts: fixture.amounts, profiles: fixture.profiles, rules: fixture.rules, trades:fixture.trades, tradeUpdates:fixture.tradeUpdates, fx:fixture.fx, configs:fixture.configs, bridges:fixture.bridges, catalogs:fixture.catalogs, accountCatalogInputs:fixture.accountCatalogInputs, accountCatalogs:fixture.accountCatalogs, antigravityStatus: fixture.antigravityStatus, dailyReviewSettings: fixture.dailyReviewSettings, dailyReviewFeed: fixture.dailyReviewFeed, dailyReviewRunResult: fixture.dailyReviewRunResult, dailyReviewReadResult: fixture.dailyReviewReadResult })} satisfies { amounts: HoldingAmounts[]; profiles: FinancialProfile[]; rules: WatchRules[]; trades: HoldingTradeInput[]; tradeUpdates:HoldingTradeUpdateInput[]; fx:FxBook; configs:ModelConfig[]; bridges:CodexBridgeStatus[]; catalogs:ServerModelCatalog[]; accountCatalogInputs:AccountModelCatalogInput[]; accountCatalogs:AccountModelCatalog[]; antigravityStatus: AntigravityStatus[]; dailyReviewSettings: DailyReviewSettings[]; dailyReviewFeed: DailyReviewFeedResponse; dailyReviewRunResult: DailyReviewRunResult; dailyReviewReadResult: DailyReviewReadResult };
+import type { WatchRules, WatchScreen, WatchRow } from './src/api/watch';
+const fixture = ${JSON.stringify({ amounts: fixture.amounts, profiles: fixture.profiles, rules: fixture.rules, screens: fixture.screens, previousClose: fixture.previousClose, trades:fixture.trades, tradeUpdates:fixture.tradeUpdates, fx:fixture.fx, configs:fixture.configs, bridges:fixture.bridges, catalogs:fixture.catalogs, accountCatalogInputs:fixture.accountCatalogInputs, accountCatalogs:fixture.accountCatalogs, antigravityStatus: fixture.antigravityStatus, dailyReviewSettings: fixture.dailyReviewSettings, dailyReviewFeed: fixture.dailyReviewFeed, dailyReviewRunResult: fixture.dailyReviewRunResult, dailyReviewReadResult: fixture.dailyReviewReadResult })} satisfies { amounts: HoldingAmounts[]; profiles: FinancialProfile[]; rules: WatchRules[]; screens: WatchScreen[]; previousClose: NonNullable<WatchRow['previousClose']>; trades: HoldingTradeInput[]; tradeUpdates:HoldingTradeUpdateInput[]; fx:FxBook; configs:ModelConfig[]; bridges:CodexBridgeStatus[]; catalogs:ServerModelCatalog[]; accountCatalogInputs:AccountModelCatalogInput[]; accountCatalogs:AccountModelCatalog[]; antigravityStatus: AntigravityStatus[]; dailyReviewSettings: DailyReviewSettings[]; dailyReviewFeed: DailyReviewFeedResponse; dailyReviewRunResult: DailyReviewRunResult; dailyReviewReadResult: DailyReviewReadResult };
 void fixture;`;
 const options = { strict: true, noEmit: true, skipLibCheck: true, target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext, moduleResolution: ts.ModuleResolutionKind.Bundler, types: [], lib: ['lib.es2022.d.ts', 'lib.dom.d.ts', 'lib.dom.iterable.d.ts'] };
 const host = ts.createCompilerHost(options);
@@ -38,6 +38,10 @@ const policyJs = ts.transpileModule(policySource, { compilerOptions: { target: t
 const { isDataWrite } = await import(`data:text/javascript;base64,${Buffer.from(policyJs).toString('base64')}`);
 for (const { path, method, requiresRevision } of fixture.policies)
   assert.equal(isDataWrite(path.slice(4), method), requiresRevision, `${method} ${path}: request policies disagree`);
+assert.equal(fixture.screens[0].evidence, undefined);
+assert.equal(fixture.screens[0].gap.condition, 'yield');
+assert.equal(fixture.screens[1].evidence.dividends.length, 5);
+assert.equal(fixture.screens[1].evidence.reports[0].adjustedProfit, '123.45');
 assert.equal(fixture.amounts[0].marketValue, '99999999999999.99');
 assert.equal(fixture.amounts[1].quantity, null);
 assert.equal(fixture.profiles[0].providedFields, null);
