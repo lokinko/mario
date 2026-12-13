@@ -1,4 +1,5 @@
 use super::*;
+use chrono::NaiveDate;
 
 #[test]
 fn upgrades_remove_retired_tables_without_changing_active_records() {

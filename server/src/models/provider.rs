@@ -1,17 +1,9 @@
-use serde::{Deserialize, Serialize};
-
 use crate::{AppError, AppResult};
-
-/// Frozen execution destination. Credentials deliberately have no Debug or serialization.
-#[derive(Clone)]
-pub(crate) struct ModelTarget {
-    pub config: crate::models::connection::ModelConfig,
-    pub credential: String,
-}
-
+use serde::{Deserialize, Serialize};
+// Frozen execution destination. Credentials deliberately have no Debug or serialization.
+st! { #[derive(Clone)] pub(crate) struct ModelTarget { pub config: crate::models::connection::ModelConfig, pub credential: String } }
 /// Fixed local endpoint identifier for the native Antigravity CLI channel.
 pub const ANTIGRAVITY_BASE_URL: &str = "antigravity://local";
-
 /// Model endpoint family. The kebab-case form is the stored setting value and wire format.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -24,7 +16,6 @@ pub enum ModelProviderKind {
     /// Native Antigravity model reached through the local `agy` CLI.
     Antigravity,
 }
-
 impl ModelProviderKind {
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -35,7 +26,6 @@ impl ModelProviderKind {
             Self::Antigravity => "antigravity",
         }
     }
-
     /// Native providers call a remote HTTP model API with a stored API key.
     pub const fn is_native(self) -> bool {
         matches!(
@@ -44,16 +34,13 @@ impl ModelProviderKind {
         )
     }
 }
-
 impl std::fmt::Display for ModelProviderKind {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(self.as_str())
     }
 }
-
 impl std::str::FromStr for ModelProviderKind {
     type Err = AppError;
-
     fn from_str(value: &str) -> AppResult<Self> {
         Ok(match value {
             "openai-responses" => Self::OpenaiResponses,
@@ -70,16 +57,13 @@ impl std::str::FromStr for ModelProviderKind {
         })
     }
 }
-
 /// The destination a stored model credential may be sent to.
 pub(crate) fn model_key_binding(provider: ModelProviderKind, base_url: &str) -> String {
     format!("{} {}", provider, base_url.trim_end_matches('/'))
 }
-
 #[cfg(test)]
 mod tests {
-    use crate::models::provider::ModelProviderKind;
-
+    use super::ModelProviderKind;
     #[test]
     fn stored_and_wire_names_round_trip() {
         for kind in [

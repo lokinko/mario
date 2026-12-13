@@ -1,20 +1,33 @@
-import { Money } from "../../components/AmountPrivacy";
 import { useEffect, useRef, useState } from "react";
 import { getDividendIncome, type DividendIncome } from "../../api/portfolio";
-import type { DataIssue, DailyHistory, Snapshot } from "../../types/user";
-import { formatAmount, formatMoney, formatNumber } from "../../lib/format";
-import { DATA_SAVED, SERVER_DATA_UPDATED } from "../../lib/syncEvents";
-import { currentSession } from "../../lib/webSession";
+import { Act, Badge, Callout, Money } from "../../components/ui";
+import {
+  formatAmount,
+  formatMoney,
+  formatNumber,
+  formatPercent,
+  formatSigned,
+} from "../../lib/format";
 import {
   fetchSessionCache,
   invalidateSessionCache,
   readSessionCacheEntry,
 } from "../../lib/sessionCache";
+import { DATA_SAVED, SERVER_DATA_UPDATED } from "../../lib/syncEvents";
+import { currentSession } from "../../lib/webSession";
+import type { DailyHistory, DataIssue, Snapshot } from "../../types/user";
 import {
   loadDividendIncome,
   readCachedDividendIncome,
 } from "./portfolioMetricsCache";
 
+const metricLabels = {
+  value: "持仓市值",
+  cost: "持仓成本",
+  unrealized: "浮动盈亏",
+  realized: "已结算盈亏",
+} as const;
+const overviewMetrics = ["value", "cost", "unrealized", "realized"] as const;
 const DIVIDENDS_CACHE_KEY = "portfolio:dividends";
 const currencySymbols = new Map<string, string>();
 
@@ -41,11 +54,82 @@ function currencySymbol(currency: string): string {
   return resolved;
 }
 
+export function InvestmentOverview({
+  baseCurrency = "CNY",
+  cash = false,
+  accounting,
+}: {
+  baseCurrency?: string;
+  cash?: boolean;
+  accounting?: Snapshot["accounting"];
+}) {
+  if (!accounting)
+    return (
+      <section aria-label={cash ? "现金概览" : "投资持仓概览"}>
+        <Callout tone="danger">缺少精确会计数据，请刷新页面。</Callout>
+      </section>
+    );
+  const totals = cash ? accounting.cash : accounting.investments,
+    metrics = cash ? (["value"] as const) : overviewMetrics,
+    totalAssets =
+      accounting.totalValue != null && Number(accounting.totalValue) > 0
+        ? Number(accounting.totalValue)
+        : null;
+  return (
+    <section
+      className={`investment-overview${cash ? " cash-overview" : ""}`}
+      aria-label={cash ? "现金概览" : "投资持仓概览"}
+    >
+      <div className="investment-overview-grid">
+        {metrics.map((k) => {
+          const pnl = k === "unrealized" || k === "realized",
+            val = totals[k].value,
+            ratio =
+              !cash && pnl && val != null && totalAssets != null
+                ? (Number(val) / totalAssets) * 100
+                : null;
+          return (
+            <article
+              key={k}
+              className={`investment-overview-metric metric-${k}`}
+            >
+              <span>
+                {cash ? "存款与现金" : metricLabels[k]}{" "}
+                <small>{baseCurrency}</small>
+              </span>
+              <Money
+                as="strong"
+                className={`num ${pnl ? (Number(val) === 0 ? "" : Number(val) > 0 ? "gain" : "loss") : ""}`}
+              >
+                {val == null
+                  ? "—"
+                  : pnl
+                    ? formatSigned(val, (v) => formatMoney(v, baseCurrency))
+                    : formatMoney(val, baseCurrency)}
+              </Money>
+              {ratio != null && (
+                <small className="investment-metric-ratio">
+                  占总资产 <span className="num">{formatPercent(ratio)}</span>
+                </small>
+              )}
+              {totals[k].missing > 0 && (
+                <span className="metric-missing">
+                  <Badge>待补 {totals[k].missing}</Badge>
+                </span>
+              )}
+            </article>
+          );
+        })}
+      </div>
+    </section>
+  );
+}
+
 export function AssetOverview({
   snapshot,
-  history,
   onLocateIssue,
   issuesDisabled = false,
+  history,
   active = true,
   dataRevision = 0,
 }: {
@@ -152,6 +236,7 @@ export function AssetOverview({
       mounted = false;
     };
   }, [active, version, dataRevision, refresh, session]);
+
   const currency = latest?.baseCurrency ?? snapshot.profile.baseCurrency;
   const total = !snapshot.valuationStatus.comparable
     ? null
@@ -239,16 +324,16 @@ export function AssetOverview({
               {snapshot.valuationStatus.issues.length} 项需要处理
             </summary>
             {snapshot.valuationStatus.issues.map((issue) => (
-              <button
-                className="text-button"
+              <Act
+                c="text-button"
                 key={`${issue.code}-${issue.holdingIds.join()}`}
-                disabled={issuesDisabled}
-                onClick={() => onLocateIssue?.(issue)}
+                d={issuesDisabled}
+                on={() => onLocateIssue?.(issue)}
               >
                 定位{" "}
                 {snapshot.holdings.find((h) => issue.holdingIds.includes(h.id))
                   ?.name ?? issue.currency}
-              </button>
+              </Act>
             ))}
           </details>
         )}

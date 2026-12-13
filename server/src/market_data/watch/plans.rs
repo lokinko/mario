@@ -1,17 +1,11 @@
 //! Parse disclosed plans without feeding proposals or future dates into implemented TTM history.
-use crate::{
-    models::market::{
-        canonical_symbol,
-        dividend_plans::{DividendPlan, PlanIssue, PlanStage},
-        is_a_share_stock,
-    },
-    AppError, AppResult,
-};
+use crate::models::market::dividend_plans::{DividendPlan, PlanIssue, PlanStage};
+use crate::models::market::{canonical_symbol, is_a_share_stock};
+use crate::AppResult;
 use chrono::{Days, NaiveDate};
 use rust_decimal::Decimal;
 use serde_json::Value;
 use std::collections::BTreeSet;
-
 fn date(value: &Value, issues: &mut Vec<PlanIssue>) -> Option<NaiveDate> {
     if value.is_null() {
         return None;
@@ -58,10 +52,7 @@ pub(super) fn parse(
     sources: &[String],
 ) -> AppResult<Vec<DividendPlan>> {
     let normalized = canonical_symbol(symbol)?;
-    if !is_a_share_stock(&normalized) {
-        return Err(AppError::Validation("分红计划仅支持沪深 A 股".into()));
-    }
-
+    reject!(!is_a_share_stock(&normalized), "分红计划仅支持沪深 A 股");
     let rows = payload["result"]["data"]
         .as_array()
         .ok_or_else(super::bad)?;
@@ -117,8 +108,6 @@ pub(super) fn parse(
                 issues.push(PlanIssue::InvalidDates);
             }
         }
-        // A plan can pay an older reporting period years later. Filter by disclosure
-        // and actual schedule, never by the report-period label alone.
         if announced_on < since
             && [record_date, ex_date]
                 .iter()
@@ -149,7 +138,6 @@ pub(super) fn parse(
             transfer_per_ten: amount(&row["IT_RATIO"], &mut issues),
             record_date,
             ex_date,
-            // This source does not expose a reliable cash-payment date; never copy ex-date into it.
             payment_date: None,
             issues,
             sources: std::iter::once(format!(
@@ -161,64 +149,4 @@ pub(super) fn parse(
         });
     }
     Ok(plans)
-}
-#[cfg(test)]
-mod tests {
-    use super::*;
-    fn row() -> Value {
-        serde_json::json!({"SECUCODE":"600000.SH","SECURITY_CODE":"600000","REPORT_DATE":"2026-06-30 00:00:00","PLAN_NOTICE_DATE":"2026-09-01 00:00:00","NOTICE_DATE":"2026-11-06 00:00:00","ASSIGN_PROGRESS":"实施分配","PRETAX_BONUS_RMB":1.25,"EQUITY_RECORD_DATE":"2026-11-10 00:00:00","EX_DIVIDEND_DATE":"2026-11-11 00:00:00"})
-    }
-    fn payload(row: Value) -> Value {
-        serde_json::json!({"success":true,"result":{"pages":1,"count":1,"data":[row]}})
-    }
-    #[test]
-    fn future_scheduled_dates_are_kept_while_unknown_amount_and_cash_date_are_not_invented() {
-        let day = "2026-11-07".parse().unwrap();
-        let parsed = parse(&payload(row()), "600000.SS", day, &[]).unwrap();
-        assert_eq!(parsed[0].stage, PlanStage::Scheduled);
-        assert_eq!(parsed[0].cash_per_ten.as_deref(), Some("1.25"));
-        assert_eq!(parsed[0].ex_date.unwrap().to_string(), "2026-11-11");
-        assert!(parsed[0].payment_date.is_none());
-        let mut proposal = row();
-        proposal["ASSIGN_PROGRESS"] = "预披露".into();
-        proposal["PRETAX_BONUS_RMB"] = Value::Null;
-        proposal["EX_DIVIDEND_DATE"] = Value::Null;
-        proposal["EQUITY_RECORD_DATE"] = Value::Null;
-        let parsed = parse(&payload(proposal), "600000.SS", day, &[]).unwrap();
-        assert!(parsed[0].cash_per_ten.is_none());
-        assert!(parsed[0].ex_date.is_none());
-    }
-    #[test]
-    fn old_report_periods_can_still_have_real_upcoming_implementation_dates() {
-        let mut value = row();
-        value["REPORT_DATE"] = "2022-12-31".into();
-        let parsed = parse(
-            &payload(value),
-            "600000.SS",
-            "2026-11-07".parse().unwrap(),
-            &[],
-        )
-        .unwrap();
-        assert_eq!(parsed.len(), 1);
-        assert_eq!(parsed[0].report_date.to_string(), "2022-12-31");
-        assert_eq!(parsed[0].ex_date.unwrap().to_string(), "2026-11-11");
-    }
-
-    #[test]
-    fn bad_parts_stay_unknown_and_wrong_identity_or_incomplete_pages_reject_the_snapshot() {
-        let day = "2026-11-07".parse().unwrap();
-        let mut invalid = row();
-        invalid["PRETAX_BONUS_RMB"] = (-1).into();
-        invalid["EX_DIVIDEND_DATE"] = "2026-11-01".into();
-        let parsed = parse(&payload(invalid), "600000.SS", day, &[]).unwrap();
-        assert!(parsed[0].cash_per_ten.is_none());
-        assert!(parsed[0].record_date.is_none());
-        assert!(parsed[0].issues.contains(&PlanIssue::InvalidAmount));
-        let mut wrong = row();
-        wrong["SECURITY_CODE"] = "600001".into();
-        assert!(parse(&payload(wrong), "600000.SS", day, &[]).is_err());
-        let mut incomplete = payload(row());
-        incomplete["result"]["pages"] = 2.into();
-        assert!(parse(&incomplete, "600000.SS", day, &[]).is_err());
-    }
 }

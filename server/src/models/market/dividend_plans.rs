@@ -1,52 +1,13 @@
 //! Public disclosed plans and cache state, independent of account watch scopes.
 use chrono::NaiveDate;
-use serde::{Deserialize, Serialize};
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum PlanStage {
-    Preannounced,
-    Proposed,
-    Approved,
-    Scheduled,
-    Cancelled,
-    NoDistribution,
-    Unknown,
+se! {
+    pub enum PlanStage { Preannounced, Proposed, Approved, Scheduled, Cancelled, NoDistribution, Unknown }
+    pub enum PlanIssue { InvalidDates, InvalidAmount, UnknownProgress }
 }
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum PlanIssue {
-    InvalidDates,
-    InvalidAmount,
-    UnknownProgress,
+dto! {
+    #[serde(deny_unknown_fields)] pub struct DividendPlan { pub id: String, pub symbol: String, pub report_date: NaiveDate, pub announced_on: NaiveDate, pub stage: PlanStage, pub source_progress: String, pub profile: String, pub cash_per_ten: Option<String>, pub bonus_per_ten: Option<String>, pub transfer_per_ten: Option<String>, pub record_date: Option<NaiveDate>, pub ex_date: Option<NaiveDate>, pub payment_date: Option<NaiveDate>, pub issues: Vec<PlanIssue>, pub sources: Vec<String> }
+    #[derive(Default)] #[serde(deny_unknown_fields)] pub struct PlanSnapshot { pub plans: Vec<DividendPlan>, pub attempted_at: Option<String>, pub fetched_at: Option<String>, pub refresh_failed: bool }
 }
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct DividendPlan {
-    pub id: String,
-    pub symbol: String,
-    pub report_date: NaiveDate,
-    pub announced_on: NaiveDate,
-    pub stage: PlanStage,
-    pub source_progress: String,
-    pub profile: String,
-    pub cash_per_ten: Option<String>,
-    pub bonus_per_ten: Option<String>,
-    pub transfer_per_ten: Option<String>,
-    pub record_date: Option<NaiveDate>,
-    pub ex_date: Option<NaiveDate>,
-    pub payment_date: Option<NaiveDate>,
-    pub issues: Vec<PlanIssue>,
-    pub sources: Vec<String>,
-}
-#[derive(Debug, Default, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct PlanSnapshot {
-    pub plans: Vec<DividendPlan>,
-    pub attempted_at: Option<String>,
-    pub fetched_at: Option<String>,
-    pub refresh_failed: bool,
-}
-
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;

@@ -1,8 +1,6 @@
 import { useCallback, useEffect, useRef } from "react";
 import { recordActivity, type ActivityPage } from "../api/activity";
-
 const PAGE_CHANGE_DEBOUNCE_MS = 300;
-
 /** Observe foreground use; background sync and idle tabs never generate samples. */
 export function useActivityTracking(page: ActivityPage) {
   const lastInteraction = useRef(Date.now());

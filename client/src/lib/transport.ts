@@ -7,12 +7,10 @@ export class HttpError extends Error {
     this.name = "HttpError";
   }
 }
-
 export interface RequestOptions extends RequestInit {
   timeoutMs?: number;
   onResponse?: (response: Response) => void;
 }
-
 /** Retry only read requests, within one deadline. Never replay a mutation. */
 export async function requestJson<T>(
   url: string,

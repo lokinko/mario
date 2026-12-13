@@ -1,28 +1,10 @@
-use crate::models::{
-    accounting::AccountingSnapshot,
-    options::OptionContract,
-    portfolio::{CashBalanceState, CorporateActionRecord, HoldingTrade, HoldingTradeSummary},
-};
-use crate::{
-    models::portfolio::{FinancialProfile, Holding, HoldingValuationEvidence, Snapshot},
-    planning, risk, valuation,
-};
+use crate::models::portfolio::HoldingTradeSummary;
+use crate::models::portfolio::{CashBalanceState, CorporateActionRecord, HoldingTrade};
+use crate::models::portfolio::{FinancialProfile, Holding, HoldingValuationEvidence, Snapshot};
+use crate::models::{accounting::AccountingSnapshot, options::OptionContract};
+use crate::{planning, risk, valuation};
 use std::collections::BTreeMap;
-
-pub(super) struct SnapshotData {
-    pub profile: FinancialProfile,
-    pub holdings: Vec<Holding>,
-    pub holding_valuations: Vec<HoldingValuationEvidence>,
-    pub updated_at: String,
-    pub holding_revisions: BTreeMap<String, String>,
-    pub option_contracts: BTreeMap<String, OptionContract>,
-    pub holding_trades: Vec<HoldingTrade>,
-    pub cash_balances: Vec<CashBalanceState>,
-    pub holding_trade_summaries: BTreeMap<String, HoldingTradeSummary>,
-    pub corporate_actions: Vec<CorporateActionRecord>,
-    pub cleared_trade_holdings: Vec<String>,
-}
-
+st! { pub(super) struct SnapshotData { pub profile: FinancialProfile, pub holdings: Vec<Holding>, pub holding_valuations: Vec<HoldingValuationEvidence>, pub updated_at: String, pub holding_revisions: BTreeMap<String, String>, pub option_contracts: BTreeMap<String, OptionContract>, pub holding_trades: Vec<HoldingTrade>, pub cash_balances: Vec<CashBalanceState>, pub holding_trade_summaries: BTreeMap<String, HoldingTradeSummary>, pub corporate_actions: Vec<CorporateActionRecord>, pub cleared_trade_holdings: Vec<String> } }
 pub(super) fn build_snapshot(
     mut data: SnapshotData,
     accounting: AccountingSnapshot,

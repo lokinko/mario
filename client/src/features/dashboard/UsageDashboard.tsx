@@ -1,25 +1,17 @@
-import { PriceCollection, PriceSummary } from "./PriceCollection";
-import { FeatureUsage, UserGrowth } from "./UsageCharts";
-import { useCallback, useEffect, useRef, useState } from "react";
-import { Button, Input, Segmented, Table } from "antd";
-import {
-  Activity,
-  ArrowLeft,
-  LayoutDashboard,
-  ListChecks,
-  RefreshCw,
-  Users,
-} from "lucide-react";
-import {
-  getUsageDashboard,
-  type UsageDashboard as DashboardData,
-} from "../../api/activity";
-import { useRequestGuard } from "../../lib/useRequestGuard";
+import * as Icons from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import * as ActivityApi from "../../api/activity";
+import { Button, Callout, Input, Segmented, Table } from "../../components/ui";
 import { HttpError } from "../../lib/transport";
+import { useRequestGuard } from "../../lib/useRequestGuard";
 import { currentSession } from "../../lib/webSession";
-import { Callout } from "../../components/Callout";
+import {
+  PriceCollection,
+  PriceSummary,
+  rightCols,
+  shanghaiStamp,
+} from "./PriceCollection";
 import "./dashboard.css";
-
 type View = "overview" | "users" | "prices";
 const viewFromHash = (): View =>
   window.location.hash === "#users"
@@ -27,47 +19,151 @@ const viewFromHash = (): View =>
     : window.location.hash === "#prices"
       ? "prices"
       : "overview";
-const stamp = (value: number | null) =>
-  value === null
-    ? "范围内无活动"
-    : new Date(value * 1000).toLocaleString("zh-CN", {
-        timeZone: "Asia/Shanghai",
-        hour12: false,
-      });
-
+const pageLabels: Record<string, string> = {
+  watch: "买点观察",
+  facts: "我的情况",
+  review: "每日复盘",
+  settings: "设置",
+};
+function GrowthAndUsage({ data }: { data?: ActivityApi.UsageDashboard }) {
+  const [W, H, top, bot] = [640, 160, 8, 1];
+  const g = useMemo(() => {
+    const days = [...(data?.registrations ?? [])].reverse(),
+      added = days.reduce((s, d) => s + d.newUsers, 0),
+      total = days.at(-1)?.totalUsers ?? 0,
+      maxNew = Math.max(1, ...days.map((d) => d.newUsers)),
+      maxTot = Math.max(1, ...days.map((d) => d.totalUsers)),
+      step = W / Math.max(1, days.length),
+      plot = H - top - bot,
+      line = days
+        .map(
+          (d, i) =>
+            `${(i + 0.5) * step},${top + plot * (1 - d.totalUsers / maxTot)}`,
+        )
+        .join(" ");
+    return { days, added, total, maxNew, step, plot, line };
+  }, [data?.registrations]);
+  const { pages, max } = useMemo(() => {
+    const sorted = [...(data?.pages ?? [])].sort(
+      (a, b) => b.activeMinutes - a.activeMinutes,
+    );
+    return {
+      pages: sorted,
+      max: Math.max(1, ...sorted.map((p) => p.activeMinutes)),
+    };
+  }, [data?.pages]);
+  return (
+    <>
+      <section className="panel usage-panel" aria-label="用户增长">
+        <h2>用户增长</h2>
+        <div className="growth-legend">
+          <span className="growth-key growth-key-new">每日新注册</span>
+          <span className="growth-key growth-key-total">
+            累计账号 <strong>{data ? g.total : "—"}</strong>
+          </span>
+          <span>
+            范围内新增 <strong>{data ? g.added : "—"}</strong>
+          </span>
+          <span>
+            上线前已有 <strong>{data?.registeredBeforeTracking ?? "—"}</strong>
+          </span>
+        </div>
+        {g.days.length > 0 && (
+          <>
+            <svg
+              className="growth-chart"
+              viewBox={`0 0 ${W} ${H}`}
+              preserveAspectRatio="none"
+              role="img"
+              aria-label={`${g.days[0].date} 至 ${g.days.at(-1)?.date}，新注册 ${g.added} 个，累计账号 ${g.total} 个，其中上线前已有 ${data?.registeredBeforeTracking ?? 0} 个`}
+            >
+              <line
+                className="growth-axis"
+                x1={0}
+                x2={W}
+                y1={H - bot}
+                y2={H - bot}
+              />
+              {g.days.map((d, i) => {
+                const bh = (g.plot * d.newUsers) / g.maxNew;
+                return (
+                  <rect
+                    key={d.date}
+                    className="growth-bar"
+                    x={i * g.step + g.step * 0.2}
+                    y={H - bot - bh}
+                    width={g.step * 0.6}
+                    height={bh}
+                  >
+                    <title>{`${d.date}：新注册 ${d.newUsers}，累计 ${d.totalUsers}`}</title>
+                  </rect>
+                );
+              })}
+              <polyline className="growth-line" points={g.line} />
+            </svg>
+            <div className="growth-dates">
+              <span>{g.days[0].date}</span>
+              <span>{g.days.at(-1)?.date}</span>
+            </div>
+          </>
+        )}
+      </section>
+      <section className="panel usage-panel" aria-label="功能使用">
+        <h2>功能使用</h2>
+        {data && !pages.length && (
+          <p className="usage-empty">尚无页面活动记录</p>
+        )}
+        <ul className="feature-usage">
+          {pages.map((p) => (
+            <li key={p.page}>
+              <span>{pageLabels[p.page] ?? p.page}</span>
+              <span className="feature-usage-track">
+                <span style={{ width: `${(p.activeMinutes / max) * 100}%` }} />
+              </span>
+              <span>
+                {p.activeMinutes} 分钟 · {p.activeUsers} 人
+              </span>
+            </li>
+          ))}
+        </ul>
+      </section>
+    </>
+  );
+}
 export function UsageDashboard() {
-  const [days, setDays] = useState(30);
-  const [data, setData] = useState<DashboardData>();
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
-  const [forbidden, setForbidden] = useState(false);
-  const [search, setSearch] = useState("");
-  const [view, setView] = useState(viewFromHash);
+  const [days, setDays] = useState(30),
+    [data, setData] = useState<ActivityApi.UsageDashboard>(),
+    [loading, setLoading] = useState(true),
+    [error, setError] = useState(""),
+    [forbidden, setForbidden] = useState(false),
+    [search, setSearch] = useState(""),
+    [view, setView] = useState(viewFromHash),
+    guard = useRequestGuard(),
+    activeSession = useRef(currentSession());
   useEffect(() => {
     const sync = () => setView(viewFromHash());
     window.addEventListener("hashchange", sync);
     return () => window.removeEventListener("hashchange", sync);
   }, []);
   const open = (next: View) => {
-    const { pathname, search: query } = window.location;
     window.history.pushState(
       null,
       "",
-      next === "overview" ? pathname + query : `#${next}`,
+      next === "overview"
+        ? window.location.pathname + window.location.search
+        : `#${next}`,
     );
     setView(next);
   };
-  const guard = useRequestGuard();
-  const activeSession = useRef(currentSession());
   const load = useCallback(async () => {
-    const current = guard.begin();
-    const session = currentSession();
+    const current = guard.begin(),
+      session = currentSession();
     if (activeSession.current !== session) setData(undefined);
     activeSession.current = session;
     setLoading(true);
     setError("");
     try {
-      const result = await getUsageDashboard(days);
+      const result = await ActivityApi.getUsageDashboard(days);
       if (current() && currentSession() === session) {
         setData(result);
         setForbidden(false);
@@ -96,20 +192,19 @@ export function UsageDashboard() {
       setForbidden(true);
       setError("登录状态已失效，请返回 Mario 重新登录。");
     };
-    const syncSession = () => {
+    const sync = () => {
       if (currentSession() !== activeSession.current) {
         setData(undefined);
         void load();
       }
     };
-    window.addEventListener("storage", syncSession);
-    window.addEventListener("focus", syncSession);
-    window.addEventListener("mario:session-expired", expire);
-    return () => {
-      window.removeEventListener("storage", syncSession);
-      window.removeEventListener("focus", syncSession);
-      window.removeEventListener("mario:session-expired", expire);
-    };
+    const evs = [
+      ["storage", sync],
+      ["focus", sync],
+      ["mario:session-expired", expire],
+    ] as const;
+    evs.forEach(([e, fn]) => window.addEventListener(e, fn));
+    return () => evs.forEach(([e, fn]) => window.removeEventListener(e, fn));
   }, [load, guard]);
   useEffect(() => {
     void load();
@@ -121,32 +216,36 @@ export function UsageDashboard() {
       guard.invalidate();
     };
   }, [load, guard]);
-  const display = data?.days === days ? data : undefined;
-  const users =
-    display?.users.filter((row) =>
-      row.email.toLowerCase().includes(search.trim().toLowerCase()),
-    ) ?? [];
+  const display = data?.days === days ? data : undefined,
+    users =
+      display?.users.filter((r) =>
+        r.email.toLowerCase().includes(search.trim().toLowerCase()),
+      ) ?? [],
+    stamp = (v: number | null) => shanghaiStamp(v, "范围内无活动");
   return (
     <main className="usage-dashboard">
       <header className="usage-heading">
         <div>
           <a href={import.meta.env.BASE_URL}>
-            <ArrowLeft size={14} />
+            <Icons.ArrowLeft size={14} />
             返回 Mario
           </a>
           <h1>
-            <Activity aria-hidden="true" />
+            <Icons.Activity aria-hidden="true" />
             运行看板
           </h1>
         </div>
         <div className="usage-heading-actions">
           {forbidden ? null : view === "overview" ? (
             <>
-              <Button icon={<Users size={15} />} onClick={() => open("users")}>
+              <Button
+                icon={<Icons.Users size={15} />}
+                onClick={() => open("users")}
+              >
                 用户活跃明细
               </Button>
               <Button
-                icon={<ListChecks size={15} />}
+                icon={<Icons.ListChecks size={15} />}
                 onClick={() => open("prices")}
               >
                 价格采集明细
@@ -154,14 +253,14 @@ export function UsageDashboard() {
             </>
           ) : (
             <Button
-              icon={<LayoutDashboard size={15} />}
+              icon={<Icons.LayoutDashboard size={15} />}
               onClick={() => open("overview")}
             >
               返回总览
             </Button>
           )}
           <Button
-            icon={<RefreshCw size={15} />}
+            icon={<Icons.RefreshCw size={15} />}
             loading={loading}
             onClick={() => void load()}
           >
@@ -183,40 +282,44 @@ export function UsageDashboard() {
       {!forbidden && (
         <>
           {view === "overview" && (
-            <>
-              <section className="usage-metrics" aria-label="活跃度概览">
-                {[
+            <section className="usage-metrics" aria-label="活跃度概览">
+              {(
+                [
                   ["注册账号", display?.totalUsers, "当前账号总数"],
                   ["日活跃用户", display?.dailyActive, "今天"],
                   ["周活跃用户", display?.weeklyActive, "含今天最近 7 天"],
                   ["月活跃用户", display?.monthlyActive, "含今天最近 30 天"],
-                ].map(([label, value, hint]) => (
-                  <article key={label}>
-                    <span>{label}</span>
-                    <strong>{value ?? "—"}</strong>
-                    <small>{hint}</small>
-                  </article>
-                ))}
-              </section>
-              <div className="usage-toolbar">
-                <Segmented
-                  aria-label="统计范围"
-                  value={days}
-                  options={[
-                    { label: "近 7 天", value: 7 },
-                    { label: "近 30 天", value: 30 },
-                    { label: "近 90 天", value: 90 },
-                  ]}
-                  onChange={(value) => setDays(Number(value))}
-                />
-                <span>
-                  {display
-                    ? `更新于 ${stamp(display.generatedAt)}`
-                    : "等待统计数据"}
-                </span>
-              </div>
-              <UserGrowth data={display} />
-              <FeatureUsage data={display} />
+                ] as const
+              ).map(([label, value, hint]) => (
+                <article key={label}>
+                  <span>{label}</span>
+                  <strong>{value ?? "—"}</strong>
+                  <small>{hint}</small>
+                </article>
+              ))}
+            </section>
+          )}
+          {view !== "prices" && (
+            <div className="usage-toolbar">
+              <Segmented
+                aria-label="统计范围"
+                value={days}
+                options={[7, 30, 90].map((v) => ({
+                  label: `近 ${v} 天`,
+                  value: v,
+                }))}
+                onChange={(v) => setDays(Number(v))}
+              />
+              <span>
+                {display
+                  ? `更新于 ${stamp(display.generatedAt)}`
+                  : "等待统计数据"}
+              </span>
+            </div>
+          )}
+          {view === "overview" && (
+            <>
+              <GrowthAndUsage data={display} />
               <PriceSummary
                 data={display?.marketPrices}
                 onOpenDetail={() => open("prices")}
@@ -225,23 +328,6 @@ export function UsageDashboard() {
           )}
           {view === "users" && (
             <>
-              <div className="usage-toolbar">
-                <Segmented
-                  aria-label="统计范围"
-                  value={days}
-                  options={[
-                    { label: "近 7 天", value: 7 },
-                    { label: "近 30 天", value: 30 },
-                    { label: "近 90 天", value: 90 },
-                  ]}
-                  onChange={(value) => setDays(Number(value))}
-                />
-                <span>
-                  {display
-                    ? `更新于 ${stamp(display.generatedAt)}`
-                    : "等待统计数据"}
-                </span>
-              </div>
               <section className="panel usage-panel">
                 <h2>每日活跃</h2>
                 <Table
@@ -253,28 +339,23 @@ export function UsageDashboard() {
                   scroll={{ x: 460 }}
                   columns={[
                     { title: "日期（北京时间）", dataIndex: "date" },
-                    {
-                      title: "活跃用户",
-                      dataIndex: "activeUsers",
-                      align: "right",
-                    },
-                    {
-                      title: "活跃分钟",
-                      dataIndex: "activeMinutes",
-                      align: "right",
-                    },
+                    ...rightCols([
+                      ["活跃用户", "activeUsers"],
+                      ["活跃分钟", "activeMinutes"],
+                    ] as const),
                   ]}
                 />
               </section>
               <section className="panel usage-panel">
                 <div className="usage-table-heading">
                   <h2>用户活跃明细</h2>
-                  <Input.Search
+                  <Input
+                    type="search"
                     aria-label="搜索用户邮箱"
                     placeholder="搜索用户邮箱"
                     allowClear
                     value={search}
-                    onChange={(event) => setSearch(event.target.value)}
+                    onChange={(e) => setSearch(e.target.value)}
                   />
                 </div>
                 <Table

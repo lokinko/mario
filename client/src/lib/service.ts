@@ -1,6 +1,5 @@
 export const serviceUrlStorageKey = () =>
   `mario.serviceUrl:${import.meta.env.BASE_URL}`;
-
 export const sameOriginServiceUrl = () => `${import.meta.env.BASE_URL}api`;
 export function defaultServiceUrl() {
   return (

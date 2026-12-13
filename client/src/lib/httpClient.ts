@@ -3,7 +3,6 @@ import { isDataWrite, requestPolicy } from "./requestPolicy";
 import { DATA_SAVED } from "./syncEvents";
 import { serviceUrl } from "./service";
 import { currentSession, webToken } from "./webSession";
-
 export async function httpRequest<T>(
   path: string,
   init?: RequestInit,
@@ -50,7 +49,6 @@ export async function httpRequest<T>(
     });
     ensureCurrentAccount();
     if (dataWrite) window.dispatchEvent(new Event(DATA_SAVED));
-
     return result;
   } catch (error) {
     if (error instanceof HttpError && error.status === 401) {
@@ -64,3 +62,14 @@ export async function httpRequest<T>(
     release();
   }
 }
+export const sendJson = <T>(
+  path: string,
+  method: string,
+  body?: unknown,
+  signal?: AbortSignal,
+) =>
+  httpRequest<T>(path, {
+    method,
+    ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+    ...(signal ? { signal } : {}),
+  });

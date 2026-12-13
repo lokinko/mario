@@ -5,12 +5,7 @@ import { getSnapshot } from "../api/portfolio";
 import { getModelConfig } from "../api/settings";
 import { getWatchBoard, getWatchCatalog } from "../api/watch";
 import { startAutoSync, type SyncState } from "../lib/autoSync";
-import {
-  invalidateSessionCache,
-  prefetchForSession,
-  readSessionCache,
-  writeSessionCache,
-} from "../lib/sessionCache";
+import * as SC from "../lib/sessionCache";
 import {
   DATA_SAVED,
   SERVER_SESSION_CHANGED,
@@ -19,15 +14,14 @@ import {
 import type { ModelConfig } from "../types/ai";
 import type { Snapshot } from "../types/user";
 import type { View } from "./navigation";
-
 /** Owns the server-data lifecycle. Pages own their forms; the shell owns navigation. */
 export function useApplicationData(view: View) {
   const [session] = useState(currentSession);
   const [snapshot, setSnapshotState] = useState<Snapshot | null>(() =>
-    readSessionCache<Snapshot>(session, "snapshot"),
+    SC.readSessionCache<Snapshot>(session, "snapshot"),
   );
   const [model, setModelState] = useState<ModelConfig | null>(() =>
-    readSessionCache<ModelConfig>(session, "modelConfig"),
+    SC.readSessionCache<ModelConfig>(session, "modelConfig"),
   );
   const [modelError, setModelError] = useState("");
   const [loading, setLoading] = useState(() => snapshot === null);
@@ -44,17 +38,16 @@ export function useApplicationData(view: View) {
   hasSnapshot.current = snapshot !== null;
   const setSnapshot = useCallback(
     (next: Snapshot) => {
-      // A saved response supersedes every refresh that started before it.
       generation.current += 1;
       setSnapshotState(next);
-      writeSessionCache(session, "snapshot", next);
+      SC.writeSessionCache(session, "snapshot", next);
     },
     [session],
   );
   const setModel = useCallback(
     (next: ModelConfig | null) => {
       setModelState(next);
-      if (next) writeSessionCache(session, "modelConfig", next);
+      if (next) SC.writeSessionCache(session, "modelConfig", next);
     },
     [session],
   );
@@ -76,7 +69,6 @@ export function useApplicationData(view: View) {
     setRemotePending(true);
     return true;
   }, [session]);
-
   const loadRemoteData = useCallback(
     async (protectDrafts = false) => {
       if (protectDrafts && protectDraft()) return false;
@@ -92,13 +84,12 @@ export function useApplicationData(view: View) {
         modelResult.status === "fulfilled" ? modelResult.value : undefined;
       const nextModelError =
         modelResult.status === "rejected" ? String(modelResult.reason) : "";
-      // Input can change while either request is in flight.
       if (protectDrafts && protectDraft()) return false;
-      invalidateSessionCache(session);
+      SC.invalidateSessionCache(session);
       if (nextModel) setModel(nextModel);
       setModelError(nextModelError);
       setSnapshotState(next);
-      writeSessionCache(session, "snapshot", next);
+      SC.writeSessionCache(session, "snapshot", next);
       setRemoteViewRevision((value) => value + 1);
       setRemotePending(false);
       session.blockStaleWrites(false);
@@ -107,25 +98,25 @@ export function useApplicationData(view: View) {
     },
     [protectDraft, session, setModel],
   );
-
   const loadApplication = useCallback(() => {
     if (!hasSnapshot.current) setLoading(true);
     setStartupError("");
     const request = ++generation.current;
-    // Start initial route reads in parallel with snapshot instead of waiting for mount.
     if (currentView.current === "watch") {
-      void prefetchForSession(session, "watch:board", getWatchBoard).catch(
+      void SC.prefetchForSession(session, "watch:board", getWatchBoard).catch(
         () => {},
       );
-      void prefetchForSession(session, "watch:catalog", getWatchCatalog).catch(
-        () => {},
-      );
+      void SC.prefetchForSession(
+        session,
+        "watch:catalog",
+        getWatchCatalog,
+      ).catch(() => {});
     }
     getSnapshot()
       .then((next) => {
         if (request === generation.current) {
           setSnapshotState(next);
-          writeSessionCache(session, "snapshot", next);
+          SC.writeSessionCache(session, "snapshot", next);
         }
       })
       .catch((error) => {
@@ -146,7 +137,6 @@ export function useApplicationData(view: View) {
         if (request === generation.current) setModelError(String(error));
       });
   }, [session, setModel]);
-
   useEffect(() => {
     loadApplication();
     return () => {
@@ -154,7 +144,6 @@ export function useApplicationData(view: View) {
       if (!session.signal.aborted) session.blockStaleWrites(false);
     };
   }, [loadApplication, session]);
-
   useEffect(() => {
     if (loading || startupError) return;
     const controller = startAutoSync({
@@ -184,7 +173,6 @@ export function useApplicationData(view: View) {
       document.removeEventListener("visibilitychange", controller.wake);
     };
   }, [loading, startupError, loadRemoteData, session]);
-
   const acceptRemoteData = useCallback(async () => {
     if (await loadRemoteData()) clearDraft();
   }, [loadRemoteData, clearDraft]);
@@ -194,7 +182,6 @@ export function useApplicationData(view: View) {
       setDataRevision((value) => value + 1);
     }
   }, [loadRemoteData, clearDraft]);
-
   return {
     snapshot,
     setSnapshot,

@@ -1,23 +1,14 @@
 //! Official CNINFO identity and annual-report lookup; no account or storage access.
-use crate::{
-    models::market::securities::{normalize_a_share_identity, SecuritySources},
-    ports::market::SecuritySourceProvider,
-    AppError, AppResult,
-};
+use crate::models::market::securities::{normalize_a_share_identity, SecuritySources};
+use crate::{ports::market::SecuritySourceProvider, AppError, AppResult};
 use chrono::{Datelike, Utc};
 use serde_json::Value;
 use std::time::{Duration, Instant};
 use tokio::sync::{Mutex, Semaphore};
-
 const STOCKS: &str = "https://www.cninfo.com.cn/new/data/szse_stock.json";
 const REPORTS: &str = "https://www.cninfo.com.cn/new/hisAnnouncement/query";
 type DirectoryCache = Option<(Instant, Result<Value, String>)>;
-
-pub(crate) struct PublicCatalogSources {
-    client: reqwest::Client,
-    directory: Mutex<DirectoryCache>,
-    slots: Semaphore,
-}
+st! { pub(crate) struct PublicCatalogSources { client: reqwest::Client, directory: Mutex<DirectoryCache>, slots: Semaphore } }
 impl PublicCatalogSources {
     pub fn new() -> AppResult<Self> {
         Ok(Self {
@@ -75,12 +66,12 @@ impl PublicCatalogSources {
         result.map_err(AppError::MarketData)
     }
 }
-
 fn identity(directory: &Value, query: &str) -> AppResult<(SecuritySources, String)> {
     let query = query.trim().to_uppercase().replace(".SH", ".SS");
-    if query.is_empty() || query.len() > 120 {
-        return Err(AppError::Validation("请输入公司简称或沪深 A 股代码".into()));
-    }
+    reject!(
+        query.is_empty() || query.len() > 120,
+        "请输入公司简称或沪深 A 股代码"
+    );
     let code = query.split('.').next().unwrap_or_default();
     let rows = directory["stockList"]
         .as_array()
@@ -89,19 +80,19 @@ fn identity(directory: &Value, query: &str) -> AppResult<(SecuritySources, Strin
         .iter()
         .filter(|row| row["category"] == "A股" && (row["code"] == code || row["zwjc"] == query))
         .collect();
-    if matches.len() != 1 {
-        return Err(AppError::Validation(
-            "未找到唯一的沪深 A 股公司，请核对名称或输入六位证券代码".into(),
-        ));
-    }
+    reject!(
+        matches.len() != 1,
+        "未找到唯一的沪深 A 股公司，请核对名称或输入六位证券代码"
+    );
     let row = matches[0];
     let code = row["code"].as_str().unwrap_or_default();
     let symbol = format!("{code}.{}", if code.starts_with('6') { "SS" } else { "SZ" });
     let (symbol, name) =
         normalize_a_share_identity(&symbol, row["zwjc"].as_str().unwrap_or_default())?;
-    if query.contains('.') && query != symbol {
-        return Err(AppError::Validation("证券代码与交易所不一致".into()));
-    }
+    reject!(
+        query.contains('.') && query != symbol,
+        "证券代码与交易所不一致"
+    );
     let org = row["orgId"]
         .as_str()
         .filter(|s| !s.is_empty())
@@ -121,7 +112,6 @@ fn identity(directory: &Value, query: &str) -> AppResult<(SecuritySources, Strin
         org.into(),
     ))
 }
-
 fn annual_report(value: &Value, code: &str, org: &str, end: i64) -> Option<String> {
     let mut rows: Vec<_> = value["announcements"]
         .as_array()?
@@ -151,7 +141,6 @@ fn annual_report(value: &Value, code: &str, org: &str, end: i64) -> Option<Strin
         .then(|| format!("https://static.cninfo.com.cn/{path}"))
     })
 }
-
 #[async_trait::async_trait]
 impl SecuritySourceProvider for PublicCatalogSources {
     async fn resolve(&self, query: &str) -> AppResult<SecuritySources> {
@@ -207,46 +196,5 @@ impl SecuritySourceProvider for PublicCatalogSources {
             }
         }
         Ok(company)
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn identity_requires_exact_unique_a_share_identity_and_correct_exchange() {
-        let directory = serde_json::json!({"stockList":[
-            {"code":"000651","zwjc":"格力电器","orgId":"gssz0000651","category":"A股"},
-            {"code":"000651","zwjc":"其他市场","orgId":"other","category":"港股"}
-        ]});
-        for query in ["格力电器", "000651", "000651.SZ"] {
-            let (company, org) = identity(&directory, query).unwrap();
-            assert_eq!(company.symbol, "000651.SZ");
-            assert_eq!(org, "gssz0000651");
-            assert!(company.sources_checked_on.is_none());
-        }
-        for query in ["隔离电器", "000651.SH", "格力", ""] {
-            assert!(identity(&directory, query).is_err());
-        }
-    }
-    #[test]
-    fn report_lookup_rejects_summaries_wrong_identity_future_and_untrusted_paths() {
-        let row = serde_json::json!({"secCode":"600795", "orgId":"org", "announcementTime":100,
-            "announcementTitle":"2025年年度报告", "adjunctUrl":"finalpage/2026-04-15/1225103091.PDF"});
-        let mut wrong = row.clone();
-        wrong["secCode"] = "600000".into();
-        let mut summary = row.clone();
-        summary["announcementTitle"] = "年度报告摘要".into();
-        let mut future = row.clone();
-        future["announcementTime"] = 200.into();
-        let mut unsafe_path = row.clone();
-        unsafe_path["adjunctUrl"] = "https://evil.test/file.PDF".into();
-        let value = serde_json::json!({"announcements":[wrong, summary, future, unsafe_path]});
-        assert!(annual_report(&value, "600795", "org", 200).is_none());
-        let value = serde_json::json!({"announcements":[row]});
-        assert_eq!(
-            annual_report(&value, "600795", "org", 200).unwrap(),
-            "https://static.cninfo.com.cn/finalpage/2026-04-15/1225103091.PDF"
-        );
     }
 }

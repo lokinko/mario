@@ -16,7 +16,7 @@ import {
 } from "../lib/sessionCache";
 import type { ModelConfig } from "../types/ai";
 import type { Snapshot } from "../types/user";
-import fixture from "../test/emptySnapshot.json";
+import { mkSnapshot } from "../test/fixtures";
 import { useApplicationData } from "./useApplicationData";
 
 vi.mock("../api/portfolio", () => ({ getSnapshot: vi.fn() }));
@@ -29,7 +29,7 @@ vi.mock("../lib/autoSync", () => ({
     dispose: vi.fn(),
   }),
 }));
-const original = fixture as Snapshot;
+const original = mkSnapshot();
 const configured: ModelConfig = {
   provider: "openai-chat",
   baseUrl: "https://model.example.test/v1",

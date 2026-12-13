@@ -1,13 +1,10 @@
 use super::{antigravity, bridge, ChatMessage, ModelProvider, NativeModelProvider};
-use crate::{
-    models::{
-        connection::{AntigravityStatus, BridgePairing, CodexBridgeStatus, ModelConnectionTest},
-        provider::{ModelProviderKind, ModelTarget},
-    },
-    ports::model::{AntigravityRuntime, BridgeRegistry, ModelConnector},
-    AppResult,
+use crate::models::connection::{
+    AntigravityStatus, BridgePairing, CodexBridgeStatus, ModelConnectionTest,
 };
-
+use crate::models::provider::{ModelProviderKind, ModelTarget};
+use crate::ports::model::{AntigravityRuntime, BridgeRegistry, ModelConnector};
+use crate::AppResult;
 pub(crate) struct ModelConnectorAdapter;
 #[async_trait::async_trait]
 impl ModelConnector for ModelConnectorAdapter {
@@ -42,7 +39,6 @@ impl ModelConnector for ModelConnectorAdapter {
         })
     }
 }
-
 pub(crate) struct BridgeRegistryAdapter;
 #[async_trait::async_trait]
 impl BridgeRegistry for BridgeRegistryAdapter {

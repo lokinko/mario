@@ -1,29 +1,49 @@
 //! Public ten-year history sources; no account data or caches.
-use crate::{
-    models::market::{
-        canonical_symbol, eastmoney_methodology_url,
-        history::{history_start, DailyPrice, PriceHistory},
-        is_a_share_stock, is_mainland_fund,
-        quotes::SplitEvent,
-        METHODOLOGY_URL,
-    },
-    ports::market::SecurityHistoryProvider,
-    AppError, AppResult,
-};
+use crate::models::market as mm;
+use crate::models::market::history::{history_start, DailyPrice, PriceHistory};
+use crate::models::market::quotes::SplitEvent;
+use crate::ports::market::SecurityHistoryProvider;
+use crate::{AppError as E, AppResult, AppResult as R};
 use chrono::{DateTime, NaiveDate, Utc};
 use reqwest::Client;
 use rust_decimal::Decimal;
 use serde_json::Value;
 use std::{collections::BTreeMap, time::Duration};
-
 mod fund_actions;
 mod overseas;
-
-pub(crate) struct PublicMarketSource {
-    client: Client,
+st! { pub(crate) struct PublicMarketSource { client: Client } }
+macro_rules! ensure_ok {
+    ($c:expr) => {
+        if !($c) {
+            return Err(bad());
+        }
+    };
+}
+pub(super) use ensure_ok;
+pub(super) fn cn_today() -> NaiveDate {
+    Utc::now()
+        .with_timezone(&chrono_tz::Asia::Shanghai)
+        .date_naive()
+}
+fn day_ts(d: NaiveDate) -> String {
+    d.and_hms_opt(0, 0, 0)
+        .unwrap()
+        .and_utc()
+        .timestamp()
+        .to_string()
+}
+pub(super) fn parse_ratio_split(day: NaiveDate, ratio: &str) -> R<SplitEvent> {
+    let (b, a) = ratio.split_once(':').ok_or_else(bad)?;
+    let (b, a) = (decimal(b)?, decimal(a)?);
+    ensure_ok!(b > Decimal::ZERO && a > Decimal::ZERO);
+    Ok(SplitEvent {
+        effective_on: day.to_string(),
+        numerator: a.normalize().to_string(),
+        denominator: b.normalize().to_string(),
+    })
 }
 impl PublicMarketSource {
-    pub fn new() -> AppResult<Self> {
+    pub fn new() -> R<Self> {
         Ok(Self {
             client: Client::builder()
                 .connect_timeout(Duration::from_secs(5))
@@ -32,23 +52,23 @@ impl PublicMarketSource {
                 .build()?,
         })
     }
-    async fn json(&self, url: reqwest::Url, referer: Option<&str>) -> AppResult<(Value, String)> {
+    async fn json(&self, url: reqwest::Url, referer: Option<&str>) -> R<(Value, String)> {
         for attempt in 0..2 {
-            let result = async {
-                let mut request = self.client.get(url.clone());
-                if let Some(referer) = referer {
-                    request = request.header("Referer", referer);
+            let res = async {
+                let mut req = self.client.get(url.clone());
+                if let Some(r) = referer {
+                    req = req.header("Referer", r);
                 }
-                let response = request.send().await?.error_for_status()?;
-                let source = response.url().to_string();
-                Ok((super::read_public_json(response).await?, source))
+                let resp = req.send().await?.error_for_status()?;
+                let src = resp.url().to_string();
+                Ok((super::read_public_json(resp).await?, src))
             }
             .await;
-            let retry = matches!(&result, Err(AppError::Network(error))
-                if error.is_connect() || error.is_timeout() || error.is_request() || error.is_body() || error.is_decode()
-                    || error.status().is_some_and(|s| s.is_server_error() || s.as_u16() == 429));
+            let retry = matches!(&res, Err(E::Network(e))
+                if e.is_connect() || e.is_timeout() || e.is_request() || e.is_body() || e.is_decode()
+                    || e.status().is_some_and(|s| s.is_server_error() || s.as_u16() == 429));
             if !retry || attempt == 1 {
-                return result;
+                return res;
             }
             tokio::time::sleep(Duration::from_millis(200)).await;
         }
@@ -56,337 +76,292 @@ impl PublicMarketSource {
     }
     async fn eastmoney_rows(
         &self,
-        security: &crate::models::market::eastmoney::Security,
+        sec: &mm::eastmoney::Security,
         through: NaiveDate,
-        adjusted: bool,
-    ) -> AppResult<(BTreeMap<NaiveDate, Option<String>>, String)> {
+        adj: bool,
+    ) -> R<Series> {
+        let (secid, beg, end) = (
+            sec.secid(),
+            history_start(through).format("%Y%m%d").to_string(),
+            through.format("%Y%m%d").to_string(),
+        );
         let url = self
             .client
             .get("https://push2his.eastmoney.com/api/qt/stock/kline/get")
             .query(&[
-                ("secid", security.secid()),
-                ("klt", "101".into()),
-                ("lmt", "4000".into()),
-                ("fqt", if adjusted { "1" } else { "0" }.into()),
-                ("beg", history_start(through).format("%Y%m%d").to_string()),
-                ("end", through.format("%Y%m%d").to_string()),
-                ("fields1", "f1,f2,f3,f4,f5,f6".into()),
-                ("fields2", "f51,f52,f53".into()),
+                ("secid", secid.as_str()),
+                ("klt", "101"),
+                ("lmt", "4000"),
+                ("fqt", if adj { "1" } else { "0" }),
+                ("beg", &beg),
+                ("end", &end),
+                ("fields1", "f1,f2,f3,f4,f5,f6"),
+                ("fields2", "f51,f52,f53"),
             ])
             .build()?
             .url()
             .clone();
         let (payload, url) = self.json(url, Some("https://quote.eastmoney.com/")).await?;
-        Ok((parse_rows(&payload, security, through, adjusted)?, url))
+        Ok((parse_rows(&payload, sec, through, adj)?, url))
     }
-    async fn domestic(&self, symbol: &str, through: NaiveDate) -> AppResult<PriceHistory> {
-        let security = crate::models::market::eastmoney::security(
-            symbol,
-            if symbol.ends_with(".SS") {
-                "SHH"
-            } else {
-                "SHZ"
-            },
-        )
-        .ok_or_else(bad)?;
-        let ((raw, raw_url), (adjusted, adjusted_url)) = tokio::try_join!(
-            self.eastmoney_rows(&security, through, false),
-            self.eastmoney_rows(&security, through, true)
+    async fn domestic(&self, symbol: &str, through: NaiveDate) -> R<PriceHistory> {
+        let ss = symbol.ends_with(".SS");
+        let sec =
+            mm::eastmoney::security(symbol, if ss { "SHH" } else { "SHZ" }).ok_or_else(bad)?;
+        let (raw, adj) = tokio::try_join!(
+            self.eastmoney_rows(&sec, through, false),
+            self.eastmoney_rows(&sec, through, true)
         )?;
-        let (splits, action_source_urls) = if is_a_share_stock(symbol) {
+        let (splits, urls) = if mm::is_a_share_stock(symbol) {
             let (payload, urls) = super::watch::distribution_payload(
                 &self.client,
                 "https://datacenter-web.eastmoney.com/api/data/v1/get",
                 symbol,
             )
             .await?;
-            let today = Utc::now()
-                .with_timezone(&chrono_tz::Asia::Shanghai)
-                .date_naive();
-            let events = super::watch::parse_dividends(&payload, symbol, today)?;
             let mut extra = BTreeMap::<NaiveDate, Decimal>::new();
-            for event in events {
-                let value = Decimal::from_str_exact(&event.bonus_per_ten)
+            for e in super::watch::parse_dividends(&payload, symbol, cn_today())? {
+                let v = Decimal::from_str_exact(&e.bonus_per_ten)
                     .map_err(|_| bad())?
-                    .checked_add(
-                        Decimal::from_str_exact(&event.transfer_per_ten).map_err(|_| bad())?,
-                    )
+                    .checked_add(Decimal::from_str_exact(&e.transfer_per_ten).map_err(|_| bad())?)
                     .ok_or_else(bad)?;
-                let sum = extra.entry(event.ex_date).or_default();
-                *sum = sum.checked_add(value).ok_or_else(bad)?;
+                let sum = extra.entry(e.ex_date).or_default();
+                *sum = sum.checked_add(v).ok_or_else(bad)?;
             }
-            (
-                extra
-                    .into_iter()
-                    .filter(|(_, v)| *v > Decimal::ZERO)
-                    .map(|(day, value)| {
-                        Ok(SplitEvent {
-                            effective_on: day.to_string(),
-                            numerator: Decimal::from(10)
-                                .checked_add(value)
-                                .ok_or_else(bad)?
-                                .normalize()
-                                .to_string(),
-                            denominator: "10".into(),
-                        })
+            let splits = extra
+                .into_iter()
+                .filter(|(_, v)| *v > Decimal::ZERO)
+                .map(|(day, v)| {
+                    Ok(SplitEvent {
+                        effective_on: day.to_string(),
+                        numerator: Decimal::from(10)
+                            .checked_add(v)
+                            .ok_or_else(bad)?
+                            .normalize()
+                            .to_string(),
+                        denominator: "10".into(),
                     })
-                    .collect::<AppResult<_>>()?,
-                urls,
+                })
+                .collect::<R<_>>()?;
+            (splits, urls)
+        } else if mm::is_mainland_fund(symbol) {
+            let url = mm::eastmoney_methodology_url(symbol);
+            let mut resp = self.client.get(&url).send().await?.error_for_status()?;
+            let body = super::read_public_bytes(&mut resp).await?;
+            (
+                fund_actions::parse(
+                    std::str::from_utf8(&body).map_err(|_| bad())?,
+                    &symbol[..6],
+                    cn_today(),
+                )?,
+                vec![url],
             )
-        } else if is_mainland_fund(symbol) {
-            let url = eastmoney_methodology_url(symbol);
-            let mut response = self.client.get(&url).send().await?.error_for_status()?;
-            let body = super::read_public_bytes(&mut response).await?;
-            let html = std::str::from_utf8(&body).map_err(|_| bad())?;
-            let today = Utc::now()
-                .with_timezone(&chrono_tz::Asia::Shanghai)
-                .date_naive();
-            (fund_actions::parse(html, &symbol[..6], today)?, vec![url])
         } else {
             (vec![], vec![])
         };
-        PriceHistory {
-            symbol: symbol.into(),
-            currency: "CNY".into(),
-            window_start: history_start(through),
-            completed_through: through,
-            adjustment_anchor: through,
-            fetched_at: Utc::now().to_rfc3339(),
-            provider_code: "eastmoney".into(),
-            provider_name: "东方财富".into(),
-            raw_price_basis: "unadjusted_daily_close".into(),
-            raw_source_url: raw_url,
-            adjusted_source_url: adjusted_url,
-            action_source_urls,
-            methodology_url: eastmoney_methodology_url(symbol),
-            exchange: if symbol.ends_with(".SS") {
-                "SHH"
-            } else {
-                "SHZ"
-            }
-            .into(),
-            mic_code: if symbol.ends_with(".SS") {
-                "XSHG"
-            } else {
-                "XSHE"
-            }
-            .into(),
-            instrument_type: if is_mainland_fund(symbol) {
-                "FUND"
-            } else if is_a_share_stock(symbol) {
-                "EQUITY"
-            } else {
-                "INDEX"
-            }
-            .into(),
-            bars: raw
-                .into_iter()
-                .map(|(day, raw_close)| DailyPrice {
-                    day,
-                    raw_close,
-                    adjusted_close: adjusted.get(&day).cloned().flatten(),
-                })
-                .collect(),
-            splits,
-        }
-        .normalize()
+        let inst = if mm::is_mainland_fund(symbol) {
+            "FUND"
+        } else if mm::is_a_share_stock(symbol) {
+            "EQUITY"
+        } else {
+            "INDEX"
+        };
+        let meta = (
+            "CNY",
+            if ss { "SHH" } else { "SHZ" },
+            if ss { "XSHG" } else { "XSHE" },
+            inst,
+        );
+        build_eastmoney_history(symbol, through, meta, raw, adj, urls, splits)
     }
-    async fn yahoo(&self, host: &str, symbol: &str, through: NaiveDate) -> AppResult<PriceHistory> {
-        let url = format!("{host}/v8/finance/chart/{symbol}");
-        let daily_url = self
+    async fn yahoo(&self, host: &str, symbol: &str, through: NaiveDate) -> R<PriceHistory> {
+        let (p1, p2) = (
+            day_ts(history_start(through)),
+            day_ts(through + chrono::Duration::days(2)),
+        );
+        let url = self
             .client
-            .get(&url)
+            .get(format!("{host}/v8/finance/chart/{symbol}"))
             .query(&[
-                (
-                    "period1",
-                    history_start(through)
-                        .and_hms_opt(0, 0, 0)
-                        .unwrap()
-                        .and_utc()
-                        .timestamp()
-                        .to_string(),
-                ),
-                (
-                    "period2",
-                    (through + chrono::Duration::days(2))
-                        .and_hms_opt(0, 0, 0)
-                        .unwrap()
-                        .and_utc()
-                        .timestamp()
-                        .to_string(),
-                ),
-                ("interval", "1d".into()),
-                ("events", "splits".into()),
-                ("includeAdjustedClose", "true".into()),
+                ("period1", p1.as_str()),
+                ("period2", &p2),
+                ("interval", "1d"),
+                ("events", "splits"),
+                ("includeAdjustedClose", "true"),
             ])
             .build()?
             .url()
             .clone();
-        let (daily, source) = self.json(daily_url, None).await?;
+        let (daily, source) = self.json(url, None).await?;
         let (actions, action_source) = self.yahoo_actions(host, symbol).await?;
         parse_yahoo(&daily, &actions, symbol, through, source, action_source)
     }
-    async fn yahoo_actions(&self, host: &str, symbol: &str) -> AppResult<(Value, String)> {
-        let url = format!("{host}/v8/finance/chart/{symbol}");
-        // Monthly sampling keeps the full split history small; these bars never become daily prices.
-        let action_url = self
+    async fn yahoo_actions(&self, host: &str, symbol: &str) -> R<(Value, String)> {
+        let p2 = (Utc::now() + chrono::Duration::days(2))
+            .timestamp()
+            .to_string();
+        let url = self
             .client
-            .get(&url)
+            .get(format!("{host}/v8/finance/chart/{symbol}"))
             .query(&[
-                ("period1", "0".into()),
-                (
-                    "period2",
-                    (Utc::now() + chrono::Duration::days(2))
-                        .timestamp()
-                        .to_string(),
-                ),
-                ("interval", "1mo".into()),
-                ("events", "splits".into()),
+                ("period1", "0"),
+                ("period2", &p2),
+                ("interval", "1mo"),
+                ("events", "splits"),
             ])
             .build()?
             .url()
             .clone();
-        self.json(action_url, None).await
+        self.json(url, None).await
     }
 }
-fn bad() -> AppError {
-    AppError::MarketData("十年行情的证券、日期、复权序列或公司行动资料不完整".into())
+pub(super) type Series = (BTreeMap<NaiveDate, Option<String>>, String);
+pub(super) fn build_eastmoney_history(
+    symbol: &str,
+    through: NaiveDate,
+    (ccy, exch, mic, inst): (&str, &str, &str, &str),
+    (raw, raw_url): Series,
+    (adj, adj_url): Series,
+    action_urls: Vec<String>,
+    splits: Vec<SplitEvent>,
+) -> R<PriceHistory> {
+    PriceHistory {
+        symbol: symbol.into(),
+        currency: ccy.into(),
+        window_start: history_start(through),
+        completed_through: through,
+        adjustment_anchor: through,
+        fetched_at: Utc::now().to_rfc3339(),
+        provider_code: "eastmoney".into(),
+        provider_name: "东方财富".into(),
+        raw_price_basis: "unadjusted_daily_close".into(),
+        raw_source_url: raw_url,
+        adjusted_source_url: adj_url,
+        action_source_urls: action_urls,
+        methodology_url: mm::eastmoney_methodology_url(symbol),
+        exchange: exch.into(),
+        mic_code: mic.into(),
+        instrument_type: inst.into(),
+        splits,
+        bars: raw
+            .into_iter()
+            .map(|(day, raw_close)| DailyPrice {
+                day,
+                raw_close,
+                adjusted_close: adj.get(&day).cloned().flatten(),
+            })
+            .collect(),
+    }
+    .normalize()
 }
-fn decimal(value: &str) -> AppResult<Decimal> {
-    Decimal::from_str_exact(value)
-        .or_else(|_| Decimal::from_scientific(value))
+fn bad() -> E {
+    E::MarketData("十年行情的证券、日期、复权序列或公司行动资料不完整".into())
+}
+fn decimal(v: &str) -> R<Decimal> {
+    Decimal::from_str_exact(v)
+        .or_else(|_| Decimal::from_scientific(v))
         .map_err(|_| bad())
 }
 fn parse_rows(
     payload: &Value,
-    security: &crate::models::market::eastmoney::Security,
+    sec: &mm::eastmoney::Security,
     through: NaiveDate,
-    adjusted: bool,
-) -> AppResult<BTreeMap<NaiveDate, Option<String>>> {
+    adj: bool,
+) -> R<BTreeMap<NaiveDate, Option<String>>> {
     let data = &payload["data"];
-    if payload["rc"] != 0 || data["code"] != security.code || data["market"] != security.market {
-        return Err(bad());
-    }
+    ensure_ok!(payload["rc"] == 0 && data["code"] == sec.code && data["market"] == sec.market);
     let mut rows = BTreeMap::new();
-    for value in data["klines"].as_array().ok_or_else(bad)? {
-        let fields = value
-            .as_str()
-            .ok_or_else(bad)?
-            .split(',')
-            .collect::<Vec<_>>();
-        if fields.len() != 3 {
-            return Err(bad());
-        }
-        let day = fields[0].parse::<NaiveDate>().map_err(|_| bad())?;
+    for v in data["klines"].as_array().ok_or_else(bad)? {
+        let f: Vec<_> = v.as_str().ok_or_else(bad)?.split(',').collect();
+        ensure_ok!(f.len() == 3);
+        let day = f[0].parse::<NaiveDate>().map_err(|_| bad())?;
         if day < history_start(through) || day > through {
             continue;
         }
-        let price = if matches!(fields[2], "" | "-" | "null") {
+        let price = if matches!(f[2], "" | "-" | "null") {
             None
         } else {
-            let value = decimal(fields[2])?;
-            if value > Decimal::from(1_000_000_000_000_000_i64)
-                || (!adjusted && value <= Decimal::ZERO)
-            {
-                return Err(bad());
-            }
-            (value > Decimal::ZERO).then(|| value.normalize().to_string())
+            let val = decimal(f[2])?;
+            ensure_ok!(
+                val <= Decimal::from(1_000_000_000_000_000_i64) && (adj || val > Decimal::ZERO)
+            );
+            (val > Decimal::ZERO).then(|| val.normalize().to_string())
         };
-        if rows.insert(day, price).is_some() {
-            return Err(bad());
-        }
+        ensure_ok!(rows.insert(day, price).is_none());
     }
-    if rows.is_empty() {
-        return Err(bad());
-    }
+    ensure_ok!(!rows.is_empty());
     Ok(rows)
 }
-fn chart<'a>(payload: &'a Value, symbol: &str) -> AppResult<&'a Value> {
-    if !payload["chart"]["error"].is_null() {
-        return Err(bad());
-    }
-    let chart = &payload["chart"]["result"][0];
-    if chart["meta"]["symbol"]
+fn chart<'a>(payload: &'a Value, symbol: &str) -> R<&'a Value> {
+    ensure_ok!(payload["chart"]["error"].is_null());
+    let c = &payload["chart"]["result"][0];
+    ensure_ok!(c["meta"]["symbol"]
         .as_str()
-        .is_none_or(|s| s.to_uppercase() != symbol)
-    {
-        return Err(bad());
-    }
-    Ok(chart)
+        .is_some_and(|s| s.to_uppercase() == symbol));
+    Ok(c)
 }
 fn parse_yahoo(
     daily: &Value,
     actions: &Value,
     symbol: &str,
     through: NaiveDate,
-    source: String,
-    action_source: String,
-) -> AppResult<PriceHistory> {
-    let data = chart(daily, symbol)?;
-    let action = chart(actions, symbol)?;
-    let zone = data["meta"]["exchangeTimezoneName"]
+    src: String,
+    action_src: String,
+) -> R<PriceHistory> {
+    let (data, action) = (chart(daily, symbol)?, chart(actions, symbol)?);
+    let zone: chrono_tz::Tz = data["meta"]["exchangeTimezoneName"]
         .as_str()
         .ok_or_else(bad)?
-        .parse::<chrono_tz::Tz>()
+        .parse()
         .map_err(|_| bad())?;
-    if action["meta"]["currency"] != data["meta"]["currency"]
-        || !crate::models::market::close::matches_timezone(symbol, zone)
-        || action["meta"]["exchangeTimezoneName"] != data["meta"]["exchangeTimezoneName"]
-    {
-        return Err(bad());
-    }
-    let currency = data["meta"]["currency"].as_str().ok_or_else(bad)?;
-    let pence = matches!(currency, "GBp" | "GBX");
-    let stamps = data["timestamp"].as_array().ok_or_else(bad)?;
-    let closes = data["indicators"]["quote"][0]["close"]
-        .as_array()
-        .ok_or_else(bad)?;
-    let adjusted = data["indicators"]["adjclose"][0]["adjclose"]
-        .as_array()
-        .ok_or_else(bad)?;
-    if stamps.len() != closes.len() || stamps.len() != adjusted.len() {
-        return Err(bad());
-    }
-    let price = |v: &Value| -> AppResult<Option<String>> {
+    ensure_ok!(
+        action["meta"]["currency"] == data["meta"]["currency"]
+            && mm::close::matches_timezone(symbol, zone)
+            && action["meta"]["exchangeTimezoneName"] == data["meta"]["exchangeTimezoneName"]
+    );
+    let ccy = data["meta"]["currency"].as_str().ok_or_else(bad)?;
+    let pence = matches!(ccy, "GBp" | "GBX");
+    let (stamps, closes, adj) = (
+        data["timestamp"].as_array().ok_or_else(bad)?,
+        data["indicators"]["quote"][0]["close"]
+            .as_array()
+            .ok_or_else(bad)?,
+        data["indicators"]["adjclose"][0]["adjclose"]
+            .as_array()
+            .ok_or_else(bad)?,
+    );
+    ensure_ok!(stamps.len() == closes.len() && stamps.len() == adj.len());
+    let price = |v: &Value| -> R<Option<String>> {
         if v.is_null() {
             return Ok(None);
         }
-        let value = decimal(&v.to_string())?;
-        if value <= Decimal::ZERO {
-            return Ok(None);
-        }
-        Ok(Some(
-            if pence {
-                value / Decimal::from(100)
-            } else {
-                value
-            }
-            .normalize()
-            .to_string(),
-        ))
+        let n = decimal(&v.to_string())?;
+        Ok((n > Decimal::ZERO).then(|| {
+            (if pence { n / Decimal::from(100) } else { n })
+                .normalize()
+                .to_string()
+        }))
     };
     let mut bars = Vec::new();
-    for (i, stamp) in stamps.iter().enumerate() {
-        let day = DateTime::from_timestamp(stamp.as_i64().ok_or_else(bad)?, 0)
+    for (i, st) in stamps.iter().enumerate() {
+        let day = DateTime::from_timestamp(st.as_i64().ok_or_else(bad)?, 0)
             .ok_or_else(bad)?
             .with_timezone(&zone)
             .date_naive();
-        if day < history_start(through) || day > through {
-            continue;
+        if day >= history_start(through) && day <= through {
+            bars.push(DailyPrice {
+                day,
+                raw_close: price(&closes[i])?,
+                adjusted_close: price(&adj[i])?,
+            });
         }
-        bars.push(DailyPrice {
-            day,
-            raw_close: price(&closes[i])?,
-            adjusted_close: price(&adjusted[i])?,
-        });
     }
-    let splits = yahoo_splits(action, zone)?;
     PriceHistory {
         symbol: symbol.into(),
         currency: if pence {
             "GBP".into()
         } else {
-            currency.to_uppercase()
+            ccy.to_uppercase()
         },
         window_start: history_start(through),
         completed_through: through,
@@ -395,10 +370,10 @@ fn parse_yahoo(
         provider_code: "yahoo".into(),
         provider_name: "Yahoo Finance".into(),
         raw_price_basis: "split_adjusted_daily_close".into(),
-        raw_source_url: source.clone(),
-        adjusted_source_url: source,
-        action_source_urls: vec![action_source],
-        methodology_url: METHODOLOGY_URL.into(),
+        raw_source_url: src.clone(),
+        adjusted_source_url: src,
+        action_source_urls: vec![action_src],
+        methodology_url: mm::METHODOLOGY_URL.into(),
         exchange: data["meta"]["exchangeName"]
             .as_str()
             .ok_or_else(bad)?
@@ -409,177 +384,157 @@ fn parse_yahoo(
             .ok_or_else(bad)?
             .into(),
         bars,
-        splits,
+        splits: yahoo_splits(action, zone)?,
     }
     .normalize()
 }
-
-fn yahoo_splits(action: &Value, zone: chrono_tz::Tz) -> AppResult<Vec<SplitEvent>> {
+fn yahoo_splits(action: &Value, zone: chrono_tz::Tz) -> R<Vec<SplitEvent>> {
+    ensure_ok!(
+        (action["events"].is_null() || action["events"].is_object())
+            && (action["events"]["splits"].is_null() || action["events"]["splits"].is_object())
+    );
     let mut splits = Vec::new();
-    if (!action["events"].is_null() && !action["events"].is_object())
-        || (!action["events"]["splits"].is_null() && !action["events"]["splits"].is_object())
-    {
-        return Err(bad());
-    }
     if let Some(events) = action["events"]["splits"].as_object() {
-        for event in events.values() {
-            let day = DateTime::from_timestamp(event["date"].as_i64().ok_or_else(bad)?, 0)
+        let today = Utc::now().with_timezone(&zone).date_naive();
+        for ev in events.values() {
+            let day = DateTime::from_timestamp(ev["date"].as_i64().ok_or_else(bad)?, 0)
                 .ok_or_else(bad)?
                 .with_timezone(&zone)
                 .date_naive();
-            if day > Utc::now().with_timezone(&zone).date_naive() {
+            if day > today {
                 continue;
             }
-            let number = |key: &str| -> AppResult<String> {
-                let v = &event[key];
+            let num = |k: &str| -> R<String> {
                 let d = decimal(
-                    v.as_str()
+                    ev[k]
+                        .as_str()
                         .map(str::to_owned)
-                        .unwrap_or_else(|| v.to_string())
+                        .unwrap_or_else(|| ev[k].to_string())
                         .as_str(),
                 )?;
-                if d <= Decimal::ZERO {
-                    return Err(bad());
-                }
+                ensure_ok!(d > Decimal::ZERO);
                 Ok(d.normalize().to_string())
             };
             splits.push(SplitEvent {
                 effective_on: day.to_string(),
-                numerator: number("numerator")?,
-                denominator: number("denominator")?,
+                numerator: num("numerator")?,
+                denominator: num("denominator")?,
             });
         }
     }
     Ok(splits)
 }
-
 async fn coherent_history<D, Y>(
-    symbol: &str,
+    sym: &str,
     through: NaiveDate,
-    eastmoney: D,
+    em: D,
     yahoo: [Y; 2],
-) -> AppResult<PriceHistory>
+) -> R<PriceHistory>
 where
-    D: std::future::Future<Output = AppResult<PriceHistory>>,
-    Y: std::future::Future<Output = AppResult<PriceHistory>>,
+    D: std::future::Future<Output = R<PriceHistory>>,
+    Y: std::future::Future<Output = R<PriceHistory>>,
 {
-    let mut candidate = None;
-    let mut errors = Vec::new();
-    {
-        match tokio::time::timeout(Duration::from_secs(24), eastmoney).await {
-            Ok(Ok(h)) if h.adjustment_anchor == through => return Ok(h),
-            Ok(Ok(h)) => candidate = Some(h),
-            Ok(Err(error)) => {
-                tracing::warn!(symbol,error=?error,"public Eastmoney history failed; trying Yahoo");
-                errors.push(format!("东方财富：{}", source_error(&error)));
-            }
-            Err(_) => {
-                errors.push("东方财富：查询超过 24 秒时限".into());
-            }
+    let (mut cand, mut errors) = (None::<PriceHistory>, Vec::new());
+    match tokio::time::timeout(Duration::from_secs(24), em).await {
+        Ok(Ok(h)) if h.adjustment_anchor == through => return Ok(h),
+        Ok(Ok(h)) => cand = Some(h),
+        Ok(Err(e)) => {
+            tracing::warn!(symbol = sym, error = ?e, "public Eastmoney history failed; trying Yahoo");
+            errors.push(format!("东方财富：{}", source_error(&e)));
         }
+        Err(_) => errors.push("东方财富：查询超过 24 秒时限".into()),
     }
-    // A usable primary revision must survive an unreachable fallback, including holidays.
-    let fallback_deadline =
-        tokio::time::Instant::now() + Duration::from_secs(if candidate.is_some() { 8 } else { 16 });
-    for (index, request) in yahoo.into_iter().enumerate() {
+    let deadline =
+        tokio::time::Instant::now() + Duration::from_secs(if cand.is_some() { 8 } else { 16 });
+    for (idx, req) in yahoo.into_iter().enumerate() {
         match tokio::time::timeout_at(
-            fallback_deadline.min(tokio::time::Instant::now() + Duration::from_secs(8)),
-            request,
+            deadline.min(tokio::time::Instant::now() + Duration::from_secs(8)),
+            req,
         )
         .await
         {
-            Err(_) => errors.push(format!("Yahoo query{}：查询超时", index + 1)),
-            Ok(result) => match result {
-                Ok(h) if h.adjustment_anchor == through => {
-                    return Ok(candidate
-                        .filter(|c: &PriceHistory| c.adjustment_anchor >= h.adjustment_anchor)
-                        .unwrap_or(h))
-                }
-                Ok(h) => {
-                    if candidate
-                        .as_ref()
-                        .is_none_or(|c: &PriceHistory| c.adjustment_anchor < h.adjustment_anchor)
-                    {
-                        candidate = Some(h)
-                    }
-                }
-                Err(error) => {
-                    tracing::warn!(symbol,error=?error,"public Yahoo history failed");
-                    errors.push(format!(
-                        "Yahoo query{}：{}",
-                        index + 1,
-                        source_error(&error)
-                    ));
-                }
-            },
+            Err(_) => errors.push(format!("Yahoo query{}：查询超时", idx + 1)),
+            Ok(Ok(h)) if h.adjustment_anchor == through => {
+                return Ok(cand
+                    .filter(|c| c.adjustment_anchor >= h.adjustment_anchor)
+                    .unwrap_or(h))
+            }
+            Ok(Ok(h))
+                if cand
+                    .as_ref()
+                    .is_none_or(|c| c.adjustment_anchor < h.adjustment_anchor) =>
+            {
+                cand = Some(h)
+            }
+            Ok(Ok(_)) => {}
+            Ok(Err(e)) => {
+                tracing::warn!(symbol = sym, error = ?e, "public Yahoo history failed");
+                errors.push(format!("Yahoo query{}：{}", idx + 1, source_error(&e)));
+            }
         }
     }
-    candidate.ok_or_else(|| {
-        AppError::MarketData(format!(
+    cand.ok_or_else(|| {
+        E::MarketData(format!(
             "本次价格未更新，保留原参考价。{}",
             errors.join("；")
         ))
     })
 }
-fn source_error(error: &AppError) -> String {
-    let message = match error {
-        AppError::Network(error) if error.is_timeout() => "请求超时".into(),
-        AppError::Network(error) if error.is_connect() => {
-            "服务器连接失败，请检查 DNS、代理及出站网络".into()
-        }
-        AppError::Network(error) => error.status().map_or_else(
+fn source_error(error: &E) -> String {
+    let msg = match error {
+        E::Network(e) if e.is_timeout() => "请求超时".into(),
+        E::Network(e) if e.is_connect() => "服务器连接失败，请检查 DNS、代理及出站网络".into(),
+        E::Network(e) => e.status().map_or_else(
             || "网络传输中断（来源可能提前关闭连接）".into(),
-            |status| format!("HTTP {}", status.as_u16()),
+            |s| format!("HTTP {}", s.as_u16()),
         ),
-        AppError::Json(_) => "来源响应格式无效".into(),
+        E::Json(_) => "来源响应格式无效".into(),
         _ => error.to_string(),
     };
     let stage = match error {
-        AppError::Network(error) => error.url().and_then(history_request_stage),
+        E::Network(e) => e.url().and_then(history_request_stage),
         _ => None,
     };
-    stage.map_or(message.clone(), |stage| format!("{stage}：{message}"))
+    stage.map_or(msg.clone(), |s| format!("{s}：{msg}"))
 }
-
 fn history_request_stage(url: &reqwest::Url) -> Option<&'static str> {
     match url.path() {
         "/api/qt/stock/kline/get" => {
-            match url.query_pairs().find(|(key, _)| key == "fqt")?.1.as_ref() {
+            match url.query_pairs().find(|(k, _)| k == "fqt")?.1.as_ref() {
                 "0" => Some("原价日线"),
                 "1" => Some("前复权日线"),
                 _ => None,
             }
         }
         "/api/data/v1/get" => Some("公司行动资料"),
-        path if path.starts_with("/v8/finance/chart/") => {
+        p if p.starts_with("/v8/finance/chart/") => Some(
             if url
                 .query_pairs()
-                .any(|(key, value)| key == "interval" && value == "1mo")
+                .any(|(k, v)| k == "interval" && v == "1mo")
             {
-                Some("公司行动历史")
+                "公司行动历史"
             } else {
-                Some("日线历史")
-            }
-        }
+                "日线历史"
+            },
+        ),
         _ => None,
     }
 }
 #[async_trait::async_trait]
 impl SecurityHistoryProvider for PublicMarketSource {
-    async fn history(&self, symbol: &str, through: NaiveDate) -> AppResult<PriceHistory> {
-        let symbol = canonical_symbol(symbol)?;
+    async fn history(&self, symbol: &str, through: NaiveDate) -> R<PriceHistory> {
+        let s = mm::canonical_symbol(symbol)?;
         coherent_history(
-            &symbol,
+            &s,
             through,
-            self.eastmoney_primary(&symbol, through),
+            self.eastmoney_primary(&s, through),
             [
-                self.yahoo("https://query1.finance.yahoo.com", &symbol, through),
-                self.yahoo("https://query2.finance.yahoo.com", &symbol, through),
+                self.yahoo("https://query1.finance.yahoo.com", &s, through),
+                self.yahoo("https://query2.finance.yahoo.com", &s, through),
             ],
         )
         .await
     }
 }
-
 #[cfg(test)]
 mod tests;

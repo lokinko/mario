@@ -3,13 +3,11 @@ import { WalletCards, ChartNoAxesCombined, Newspaper } from "lucide-react";
 export type View = "watch" | "dailyReview" | "facts" | "settings";
 
 export const views: View[] = ["watch", "dailyReview", "facts", "settings"];
-
 export function initialView(): View {
   const candidate = window.location.hash.replace("#", "") as View;
   if (views.includes(candidate)) return candidate;
   return "watch";
 }
-
 export const navGroups: {
   caption: string;
   items: { id: View; label: string; icon: typeof WalletCards }[];
@@ -26,13 +24,11 @@ export const navGroups: {
     ],
   },
 ];
-
 export const mobileTabs: (typeof navGroups)[number]["items"] = [
   { id: "dailyReview", label: "复盘", icon: Newspaper },
   { id: "watch", label: "观察", icon: ChartNoAxesCombined },
   { id: "facts", label: "资产", icon: WalletCards },
 ];
-
 export const viewLabels: Record<View, string> = {
   dailyReview: "每日复盘",
   watch: "买点观察",

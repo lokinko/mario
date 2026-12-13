@@ -1,85 +1,62 @@
 //! Stateless AI service. Receives only the backend's frozen, authorized context.
-//! It has no database connection, session store, or mutation API.
+use crate::ai::{ModelProvider, NativeModelProvider};
+use crate::models::connection::ModelConfig;
+use crate::models::daily_review::{AiReviewOutcome, DailyReviewPromptInput};
 use crate::models::endpoint::validate_endpoint;
-use crate::{
-    ai::{ModelProvider, NativeModelProvider},
-    authentication::token_matches,
-    models::{
-        connection::ModelConfig,
-        daily_review::{AiReviewOutcome, DailyReviewPromptInput},
-        provider::ModelProviderKind,
-    },
-    AppError, AppResult,
-};
-use axum::{
-    extract::Request,
-    http::header,
-    middleware::{self, Next},
-    response::IntoResponse,
-    routing::{get, post},
-    Json, Router,
-};
-use serde::{Deserialize, Serialize};
-use std::sync::Arc;
-
-#[derive(Serialize, Deserialize)]
-struct DailyReviewJob {
-    input: DailyReviewPromptInput,
-    config: ModelConfig,
-    api_key: String,
+use crate::models::inference as inf;
+use crate::models::provider::ModelProviderKind;
+use crate::ports::analysis::AnalysisExecutor;
+use crate::{authentication::token_matches, AppError, AppResult as R};
+use axum::extract::Request;
+use axum::http::header;
+use axum::middleware::{self, Next};
+use axum::response::IntoResponse;
+use axum::routing::{get, post};
+use axum::{Json, Router};
+use serde::{de::DeserializeOwned, Deserialize, Serialize};
+use std::{future::Future, sync::Arc, time::Duration};
+st! {
+    #[derive(Serialize, Deserialize)] struct AgentJob<T> { input: T, config: ModelConfig, api_key: String }
 }
-
 pub(crate) struct AgentExecutor;
-
+async fn post_remote<I: Serialize, O: DeserializeOwned>(
+    (ep, tok, path, err): (&str, &str, &str, &str),
+    config: ModelConfig,
+    key: Option<String>,
+    input: I,
+) -> R<O> {
+    let api_key = key.ok_or_else(|| AppError::Validation("独立 Agent 需要模型 API Key".into()))?;
+    let resp = agent_client()?
+        .post(format!("{ep}{path}"))
+        .bearer_auth(tok)
+        .json(&AgentJob {
+            input,
+            config,
+            api_key,
+        })
+        .send()
+        .await?;
+    reject!(!resp.status().is_success(), Model, err);
+    Ok(resp.json().await?)
+}
 #[async_trait::async_trait]
-impl crate::ports::analysis::AnalysisExecutor for AgentExecutor {
+impl AnalysisExecutor for AgentExecutor {
     async fn daily_review(
         &self,
-        config: ModelConfig,
-        api_key: Option<String>,
-        input: DailyReviewPromptInput,
-    ) -> AppResult<AiReviewOutcome> {
-        if let Some((endpoint, token)) = remote_agent(&config)? {
-            let job = DailyReviewJob {
-                api_key: api_key
-                    .ok_or_else(|| AppError::Validation("独立 Agent 需要模型 API Key".into()))?,
-                config,
-                input,
-            };
-            return self
-                .execute_remote_daily_review(&endpoint, &token, job)
-                .await;
+        c: ModelConfig,
+        k: Option<String>,
+        i: DailyReviewPromptInput,
+    ) -> R<AiReviewOutcome> {
+        if let Some((ep, tok)) = remote_agent(&c)? {
+            let err = "AI Agent 每日复盘失败，请检查 Agent 服务日志及模型配置";
+            return post_remote((&ep, &tok, "/daily-review", err), c, k, i).await;
         }
-        let provider = local_provider(config, api_key)?;
-        crate::ai::generate_daily_review(provider.as_ref(), &input).await
+        crate::ai::generate_daily_review(local_provider(c, k)?.as_ref(), &i).await
     }
 }
-
-impl AgentExecutor {
-    async fn execute_remote_daily_review(
-        &self,
-        endpoint: &str,
-        token: &str,
-        job: DailyReviewJob,
-    ) -> AppResult<AiReviewOutcome> {
-        let response = agent_client()?
-            .post(format!("{endpoint}/daily-review"))
-            .bearer_auth(token)
-            .json(&job)
-            .send()
-            .await?;
-        if !response.status().is_success() {
-            return Err(AppError::Model(
-                "AI Agent 每日复盘失败，请检查 Agent 服务日志及模型配置".into(),
-            ));
-        }
-        Ok(response.json().await?)
-    }
-}
-
 /// The remote Agent endpoint, unless the model runs locally (ChatGPT bridge or Antigravity CLI).
-fn remote_agent(config: &ModelConfig) -> AppResult<Option<(String, String)>> {
-    let Some(endpoint) = std::env::var("MARIO_AGENT_URL").ok().filter(|_| {
+fn remote_agent(config: &ModelConfig) -> R<Option<(String, String)>> {
+    let Some(ep) = std::env::var("MARIO_AGENT_URL").ok().filter(|_| {
         !matches!(
             config.provider,
             ModelProviderKind::CodexBridge | ModelProviderKind::Antigravity
@@ -87,56 +64,54 @@ fn remote_agent(config: &ModelConfig) -> AppResult<Option<(String, String)>> {
     }) else {
         return Ok(None);
     };
-    let token = std::env::var("MARIO_AGENT_TOKEN")
+    let tok = std::env::var("MARIO_AGENT_TOKEN")
         .map_err(|_| AppError::Validation("缺少 Agent 服务令牌".into()))?;
-    Ok(Some((endpoint.trim_end_matches('/').to_string(), token)))
+    Ok(Some((ep.trim_end_matches('/').to_string(), tok)))
 }
-
-fn agent_client() -> AppResult<reqwest::Client> {
-    static CLIENT: std::sync::LazyLock<Result<reqwest::Client, String>> =
+fn agent_client() -> R<reqwest::Client> {
+    static C: std::sync::LazyLock<Result<reqwest::Client, String>> =
         std::sync::LazyLock::new(|| {
             reqwest::Client::builder()
-                .timeout(crate::models::inference::AGENT_HTTP_TIMEOUT)
+                .timeout(inf::AGENT_HTTP_TIMEOUT)
                 .redirect(reqwest::redirect::Policy::none())
                 .build()
-                .map_err(|error| error.to_string())
+                .map_err(|e| e.to_string())
         });
-    CLIENT.clone().map_err(AppError::Model)
+    C.clone().map_err(AppError::Model)
 }
-
-fn local_provider(
-    config: ModelConfig,
-    api_key: Option<String>,
-) -> AppResult<Box<dyn ModelProvider>> {
-    Ok(match config.provider {
-        ModelProviderKind::CodexBridge => Box::new(crate::ai::bridge::BridgeProvider::new(
-            api_key.ok_or_else(|| AppError::Validation("请先配对本机 ChatGPT 桥接".into()))?,
-            config.model,
-        )),
-        ModelProviderKind::Antigravity => Box::new(
-            crate::ai::antigravity::AntigravityProvider::new(config.model)?,
-        ),
-        _ => Box::new(NativeModelProvider::new(
-            config.provider,
-            config.base_url,
-            config.model,
-            api_key.ok_or_else(|| AppError::Validation("请配置 API Key".into()))?,
-        )?),
+fn native_provider(c: ModelConfig, key: String) -> R<NativeModelProvider> {
+    validate_endpoint(&c.base_url)?;
+    NativeModelProvider::new(c.provider, c.base_url, c.model, key)
+}
+fn local_provider(c: ModelConfig, key: Option<String>) -> R<Box<dyn ModelProvider>> {
+    Ok(match c.provider {
+        ModelProviderKind::CodexBridge => {
+            let k = key.ok_or_else(|| AppError::Validation("请先配对本机 ChatGPT 桥接".into()))?;
+            Box::new(crate::ai::bridge::BridgeProvider::new(k, c.model))
+        }
+        ModelProviderKind::Antigravity => {
+            Box::new(crate::ai::antigravity::AntigravityProvider::new(c.model)?)
+        }
+        _ => {
+            let k = key.ok_or_else(|| AppError::Validation("请配置 API Key".into()))?;
+            Box::new(NativeModelProvider::new(
+                c.provider, c.base_url, c.model, k,
+            )?)
+        }
     })
 }
-
-pub async fn serve() -> AppResult<()> {
+async fn with_timeout<T>(dur: Duration, msg: &str, f: impl Future<Output = R<T>>) -> R<T> {
+    tokio::time::timeout(dur, f)
+        .await
+        .map_err(|_| AppError::Model(msg.into()))?
+}
+pub async fn serve() -> R<()> {
     let token = std::env::var("MARIO_AGENT_TOKEN").unwrap_or_default();
-    if token.len() < 32 {
-        return Err(AppError::Validation(
-            "MARIO_AGENT_TOKEN 至少需要 32 字符".into(),
-        ));
-    }
-    let slots = Arc::new(tokio::sync::Semaphore::new(4));
-    let app = router(token, slots);
+    reject!(token.len() < 32, "MARIO_AGENT_TOKEN 至少需要 32 字符");
     let address = std::env::var("MARIO_AGENT_BIND").unwrap_or_else(|_| "127.0.0.1:4218".into());
     let listener = tokio::net::TcpListener::bind(&address).await?;
-    tracing::info!(%address,"stateless AI Agent started");
+    tracing::info!(%address, "stateless AI Agent started");
+    let app = router(token, Arc::new(tokio::sync::Semaphore::new(4)));
     axum::serve(listener, app)
         .with_graceful_shutdown(async {
             let _ = tokio::signal::ctrl_c().await;
@@ -144,7 +119,6 @@ pub async fn serve() -> AppResult<()> {
         .await?;
     Ok(())
 }
-
 fn router(token: String, slots: Arc<tokio::sync::Semaphore>) -> Router {
     Router::new()
         .route(
@@ -153,65 +127,45 @@ fn router(token: String, slots: Arc<tokio::sync::Semaphore>) -> Router {
         )
         .route("/daily-review", post(run_daily_review))
         .layer(axum::extract::DefaultBodyLimit::max(8 * 1024 * 1024))
-        .layer(middleware::from_fn(
-            move |mut request: Request, next: Next| {
-                let token = token.clone();
-                let slots = slots.clone();
-                async move {
-                    if !request
-                        .headers()
-                        .get(header::AUTHORIZATION)
-                        .and_then(|h| h.to_str().ok())
-                        .and_then(|h| h.strip_prefix("Bearer "))
-                        .is_some_and(|v| token_matches(&token, v))
-                    {
-                        return AppError::Auth("Agent 认证失败".into()).into_response();
-                    }
-                    let _permit = if request.uri().path() == "/daily-review" {
-                        match slots.try_acquire_owned() {
-                            Ok(permit) => Some(Arc::new(permit)),
-                            Err(_) => {
-                                return AppError::Busy("Agent 繁忙，请稍后重试".into())
-                                    .into_response()
-                            }
-                        }
-                    } else {
-                        None
-                    };
-                    if let Some(permit) = &_permit {
-                        request.extensions_mut().insert(permit.clone());
-                    }
-                    next.run(request).await
+        .layer(middleware::from_fn(move |mut req: Request, next: Next| {
+            let (token, slots) = (token.clone(), slots.clone());
+            async move {
+                let auth_ok = req
+                    .headers()
+                    .get(header::AUTHORIZATION)
+                    .and_then(|h| h.to_str().ok())
+                    .and_then(|h| h.strip_prefix("Bearer "))
+                    .is_some_and(|v| token_matches(&token, v));
+                if !auth_ok {
+                    return AppError::Auth("Agent 认证失败".into()).into_response();
                 }
-            },
-        ))
+                let _permit = if req.uri().path() == "/daily-review" {
+                    match slots.try_acquire_owned() {
+                        Ok(p) => Some(Arc::new(p)),
+                        Err(_) => {
+                            return AppError::Busy("Agent 繁忙，请稍后重试".into()).into_response()
+                        }
+                    }
+                } else {
+                    None
+                };
+                if let Some(p) = &_permit {
+                    req.extensions_mut().insert(p.clone());
+                }
+                next.run(req).await
+            }
+        }))
 }
-
-async fn run_daily_review(Json(job): Json<DailyReviewJob>) -> AppResult<Json<AiReviewOutcome>> {
-    validate_endpoint(&job.config.base_url)?;
-    let provider = NativeModelProvider::new(
-        job.config.provider,
-        job.config.base_url,
-        job.config.model,
-        job.api_key,
-    )?;
-    Ok(Json(
-        tokio::time::timeout(
-            crate::models::inference::DAILY_REVIEW_TIMEOUT,
-            crate::ai::generate_daily_review(&provider, &job.input),
-        )
-        .await
-        .map_err(|_| {
-            AppError::Model(crate::models::inference::DAILY_REVIEW_TIMEOUT_MESSAGE.into())
-        })??,
-    ))
+handlers! {
+    run_daily_review(Json(j): Json<AgentJob<DailyReviewPromptInput>>) -> AiReviewOutcome => {
+        let p = native_provider(j.config, j.api_key)?;
+        with_timeout(inf::DAILY_REVIEW_TIMEOUT, inf::DAILY_REVIEW_TIMEOUT_MESSAGE, crate::ai::generate_daily_review(&p, &j.input)).await?
+    };
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::models::daily_review::ReviewTrackedAsset;
-    use crate::ports::analysis::AnalysisExecutor;
 
     fn sample_daily_review_input() -> DailyReviewPromptInput {
         DailyReviewPromptInput {
@@ -287,7 +241,6 @@ mod tests {
             has_api_key: true,
         };
 
-        // 1. Local in-process execution through AnalysisExecutor::daily_review
         let local = AgentExecutor
             .daily_review(
                 config.clone(),
@@ -300,7 +253,6 @@ mod tests {
         assert_eq!(local.posts.len(), 1);
         assert_eq!(local.posts[0].title, "贵州茅台单日小幅回撤");
 
-        // 2. Remote stateless Agent HTTP round-trip (/daily-review + auth + slot release)
         let token = "test-agent-token-0123456789abcdef";
         let slots = Arc::new(tokio::sync::Semaphore::new(2));
         let agent_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -310,34 +262,25 @@ mod tests {
             tokio::spawn(async move { axum::serve(agent_listener, agent_app).await.unwrap() });
 
         let endpoint = format!("http://{agent_address}");
-        let remote = AgentExecutor
-            .execute_remote_daily_review(
-                &endpoint,
-                token,
-                DailyReviewJob {
-                    input: sample_daily_review_input(),
-                    config: config.clone(),
-                    api_key: "remote-review-key".into(),
-                },
-            )
-            .await
-            .unwrap();
+        let remote: AiReviewOutcome = post_remote(
+            (&endpoint, token, "/daily-review", "remote failed"),
+            config.clone(),
+            Some("remote-review-key".into()),
+            sample_daily_review_input(),
+        )
+        .await
+        .unwrap();
         assert_eq!(remote.model_name, "third-party-model");
         assert_eq!(remote.posts.len(), 1);
         assert_eq!(slots.available_permits(), 2);
 
-        // Unauthorized token is rejected without invoking the upstream model.
-        let unauth = AgentExecutor
-            .execute_remote_daily_review(
-                &endpoint,
-                "wrong-token",
-                DailyReviewJob {
-                    input: sample_daily_review_input(),
-                    config,
-                    api_key: "remote-review-key".into(),
-                },
-            )
-            .await;
+        let unauth: R<AiReviewOutcome> = post_remote(
+            (&endpoint, "wrong-token", "/daily-review", "remote failed"),
+            config,
+            Some("remote-review-key".into()),
+            sample_daily_review_input(),
+        )
+        .await;
         assert!(unauth.is_err());
 
         agent_server.abort();

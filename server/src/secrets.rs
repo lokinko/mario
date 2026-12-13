@@ -1,11 +1,8 @@
 use crate::error::{AppError, AppResult};
 use base64::{engine::general_purpose::STANDARD, Engine};
-use chacha20poly1305::{
-    aead::{Aead, KeyInit, Payload},
-    ChaCha20Poly1305, Nonce,
-};
+use chacha20poly1305::aead::{Aead, KeyInit, Payload};
+use chacha20poly1305::{ChaCha20Poly1305, Nonce};
 use rand::RngCore;
-
 fn master_key() -> AppResult<Vec<u8>> {
     let raw = std::env::var("MARIO_MASTER_KEY").unwrap_or_default();
     STANDARD
@@ -50,9 +47,7 @@ pub fn decrypt(value: &str, scope: &str) -> AppResult<String> {
     let bytes = STANDARD
         .decode(value)
         .map_err(|_| AppError::Validation("密钥数据无效".into()))?;
-    if bytes.len() < 28 {
-        return Err(AppError::Validation("密钥数据无效".into()));
-    }
+    reject!(bytes.len() < 28, "密钥数据无效");
     let cipher = ChaCha20Poly1305::new_from_slice(&key)
         .map_err(|_| AppError::Validation("主密钥无效".into()))?;
     let plaintext = cipher

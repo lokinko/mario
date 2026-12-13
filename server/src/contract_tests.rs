@@ -1,7 +1,6 @@
 //! Real serialization and request-policy fixtures consumed by the TypeScript contract gate.
 use crate::models::{accounting::HoldingAmounts, watch::rules::WatchRules};
 use serde_json::json;
-
 #[test]
 #[ignore = "emits fixtures for npm run check:contracts; no database or network"]
 fn transport_contract_fixture() {

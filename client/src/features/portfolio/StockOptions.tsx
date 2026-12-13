@@ -1,15 +1,18 @@
-import { Money } from "../../components/AmountPrivacy";
+import {
+  Act,
+  Callout,
+  Money,
+  Sel,
+  useDrawerControls,
+} from "../../components/ui";
 import { isPendingFinancialRequest } from "../../api/portfolio/financialRequest";
-import { Callout } from "../../components/Callout";
 import { useEffect, useRef, useState } from "react";
 import type { Holding, OptionContract, Snapshot } from "../../types/user";
 import { HoldingTrades } from "./HoldingTrades";
 import { updateOptionPrice } from "../../api/portfolio";
 import { formatMoney, formatSigned } from "../../lib/format";
 import { localDateValue } from "../../lib/dates";
-import { useDrawerControls } from "../../components/Drawer";
 import { useHoldingRemoval } from "./useHoldingRemoval";
-
 export function StockOptions({
   snapshot,
   stock,
@@ -29,49 +32,46 @@ export function StockOptions({
   onUpdate: (s: Snapshot) => void;
   flash: (message: string) => void;
 }) {
-  const [adding, setAdding] = useState(openAdd);
+  const [adding, setAdding] = useState(openAdd),
+    [prepared, setPrepared] = useState<{
+      contract: OptionContract;
+      name: string;
+      currency: string;
+    } | null>(null),
+    [selected, setSelected] = useState(""),
+    [tradeEditing, setTradeEditing] = useState(false),
+    [working, setWorking] = useState(false),
+    [error, setError] = useState(""),
+    [uncertain, setUncertain] = useState(false),
+    [contract, setContract] = useState<OptionContract>({
+      underlyingId: stock.id,
+      account: snapshot.holdingTradeSummaries?.[stock.id]?.account ?? "",
+      optionType: "call",
+      side: "long",
+      strike: "",
+      expiresOn: "",
+      multiplier: "100",
+    }),
+    [quote, setQuote] = useState<{
+      id: string;
+      requestId: string;
+      expectedRevision: string;
+      price: string;
+      observedOn: string;
+    } | null>(null);
+  const pending = useRef(false),
+    drawer = useDrawerControls(),
+    removal = useHoldingRemoval({
+      snapshot,
+      onUpdate,
+      flash,
+      setWorking,
+      setError,
+      onRemoved: () => setSelected(""),
+    });
   useEffect(() => {
-    if (openAdd) {
-      setAdding(true);
-      setSelected("");
-    }
+    if (openAdd) (setAdding(true), setSelected(""));
   }, [openAdd]);
-  const [prepared, setPrepared] = useState<{
-    contract: OptionContract;
-    name: string;
-    currency: string;
-  } | null>(null);
-  const [selected, setSelected] = useState("");
-  const [tradeEditing, setTradeEditing] = useState(false);
-  const [working, setWorking] = useState(false);
-  const [error, setError] = useState("");
-  const [contract, setContract] = useState<OptionContract>({
-    underlyingId: stock.id,
-    account: snapshot.holdingTradeSummaries?.[stock.id]?.account ?? "",
-    optionType: "call",
-    side: "long",
-    strike: "",
-    expiresOn: "",
-    multiplier: "100",
-  });
-  const [quote, setQuote] = useState<{
-    id: string;
-    requestId: string;
-    expectedRevision: string;
-    price: string;
-    observedOn: string;
-  } | null>(null);
-  const [uncertain, setUncertain] = useState(false);
-  const pending = useRef(false);
-  const drawer = useDrawerControls();
-  const removal = useHoldingRemoval({
-    snapshot,
-    onUpdate,
-    flash,
-    setWorking,
-    setError,
-    onRemoved: () => setSelected(""),
-  });
   const locked =
     disabled || working || tradeEditing || uncertain || removal.uncertain;
   useEffect(() => {
@@ -92,12 +92,14 @@ export function StockOptions({
     return () => drawer.setBusy(false);
   }, [working, uncertain, removal.uncertain, drawer]);
   const options = Object.entries(snapshot.optionContracts ?? {}).filter(
-    ([, c]) => c.underlyingId === stock.id,
-  );
-  const totals = snapshot.stockOptionTotals?.[stock.id];
-  const active = snapshot.holdings.find((h) => h.id === selected);
-  const money = (value: string | number | null | undefined) =>
-    value == null ? "待补" : formatMoney(value, stock.currency);
+      ([, c]) => c.underlyingId === stock.id,
+    ),
+    totals = snapshot.stockOptionTotals?.[stock.id],
+    active = snapshot.holdings.find((h) => h.id === selected);
+  const money = (v: string | number | null | undefined) =>
+    v == null ? "待补" : formatMoney(v, stock.currency);
+  const signed = (usable: boolean | undefined, v: string | null | undefined) =>
+    usable ? formatSigned(v!, (n) => money(String(n))) : "待核对";
   async function saveQuote() {
     if (!quote || pending.current) return;
     pending.current = true;
@@ -119,84 +121,59 @@ export function StockOptions({
     }
   }
   if (
-    options.length === 0 &&
+    !options.length &&
     !adding &&
     !prepared &&
     !quote &&
     !totals &&
     !error &&
     !removal.uncertain
-  ) {
+  )
     return null;
-  }
+  const setC = <K extends keyof OptionContract>(k: K, v: OptionContract[K]) =>
+    setContract((c) => ({ ...c, [k]: v }));
+  const closeAdd = () => (setPrepared(null), setAdding(false), onAddClosed?.());
   return (
     <section aria-label="股票关联期权">
       {totals && (
         <dl className="detail-grid">
-          <div>
-            <dt>股票及期权净市值</dt>
-            <dd>
-              <Money className="num">
-                {totals.usable ? money(totals.marketValue) : "待核对"}
-              </Money>
-            </dd>
-          </div>
-          <div>
-            <dt>合计浮动盈亏</dt>
-            <dd>
-              <Money className="num">
-                {totals.usable
-                  ? formatSigned(totals.unrealizedProfit!, (value) =>
-                      money(String(value)),
-                    )
-                  : "待核对"}
-              </Money>
-            </dd>
-          </div>
-          <div>
-            <dt>合计已结算盈亏</dt>
-            <dd>
-              <Money className="num">
-                {totals.usable
-                  ? formatSigned(totals.settledProfit!, (value) =>
-                      money(String(value)),
-                    )
-                  : "待核对"}
-              </Money>
-            </dd>
-          </div>
-          <div>
-            <dt>其中期权已结算盈亏</dt>
-            <dd>
-              <Money className="num">
-                {totals.usable
-                  ? formatSigned(totals.optionSettledProfit!, (value) =>
-                      money(String(value)),
-                    )
-                  : "待核对"}
-              </Money>
-            </dd>
-          </div>
+          {(
+            [
+              [
+                "股票及期权净市值",
+                totals.usable ? money(totals.marketValue) : "待核对",
+              ],
+              ["合计浮动盈亏", signed(totals.usable, totals.unrealizedProfit)],
+              ["合计已结算盈亏", signed(totals.usable, totals.settledProfit)],
+              [
+                "其中期权已结算盈亏",
+                signed(totals.usable, totals.optionSettledProfit),
+              ],
+            ] as const
+          ).map(([label, val]) => (
+            <div key={label}>
+              <dt>{label}</dt>
+              <dd>
+                <Money className="num">{val}</Money>
+              </dd>
+            </div>
+          ))}
         </dl>
       )}
       {error && <Callout tone="danger">{error}</Callout>}
       {removal.uncertain && (
-        <button disabled={working} onClick={() => void removal.reconcile()}>
+        <Act d={working} on={() => void removal.reconcile()}>
           核对期权删除结果
-        </button>
+        </Act>
       )}
       {options.length > 0 && !adding && !quote && (
-        <button
-          type="button"
-          className="secondary"
-          disabled={locked}
-          onClick={() => {
-            setAdding(true);
-            setSelected("");
-          }}
+        <Act
+          c="secondary"
+          d={locked}
+          on={() => (setAdding(true), setSelected(""))}
         >
           添加期权合约
-        </button>
+        </Act>
       )}
       {adding && !prepared && (
         <form
@@ -206,7 +183,7 @@ export function StockOptions({
             setPrepared({
               contract: { ...contract, account: contract.account.trim() },
               currency: stock.currency,
-              name: `${Array.from(stock.name).slice(0, 100).join("")} ${contract.expiresOn} ${contract.strike} ${contract.optionType === "call" ? "认购" : "认沽"} ${contract.side === "long" ? "多头" : "空头"}`,
+              name: `${[...stock.name].slice(0, 100).join("")} ${contract.expiresOn} ${contract.strike} ${contract.optionType === "call" ? "认购" : "认沽"} ${contract.side === "long" ? "多头" : "空头"}`,
             });
           }}
         >
@@ -218,41 +195,32 @@ export function StockOptions({
                   required
                   maxLength={120}
                   value={contract.account}
-                  onChange={(e) =>
-                    setContract({ ...contract, account: e.target.value })
-                  }
+                  onChange={(e) => setC("account", e.target.value)}
                 />
               </label>
               <label>
                 期权类型
-                <select
-                  value={contract.optionType}
-                  onChange={(e) =>
-                    setContract({
-                      ...contract,
-                      optionType: e.target
-                        .value as OptionContract["optionType"],
-                    })
+                <Sel
+                  v={contract.optionType}
+                  on={(v) =>
+                    setC("optionType", v as OptionContract["optionType"])
                   }
-                >
-                  <option value="call">认购 Call</option>
-                  <option value="put">认沽 Put</option>
-                </select>
+                  opts={[
+                    ["call", "认购 Call"],
+                    ["put", "认沽 Put"],
+                  ]}
+                />
               </label>
               <label>
                 持仓方向
-                <select
-                  value={contract.side}
-                  onChange={(e) =>
-                    setContract({
-                      ...contract,
-                      side: e.target.value as OptionContract["side"],
-                    })
-                  }
-                >
-                  <option value="long">多头（买方）</option>
-                  <option value="short">空头（卖方）</option>
-                </select>
+                <Sel
+                  v={contract.side}
+                  on={(v) => setC("side", v as OptionContract["side"])}
+                  opts={[
+                    ["long", "多头（买方）"],
+                    ["short", "空头（卖方）"],
+                  ]}
+                />
               </label>
               <label>
                 行权价（{stock.currency}）
@@ -261,9 +229,7 @@ export function StockOptions({
                   inputMode="decimal"
                   pattern="[0-9]+([.][0-9]{1,8})?"
                   value={contract.strike}
-                  onChange={(e) =>
-                    setContract({ ...contract, strike: e.target.value })
-                  }
+                  onChange={(e) => setC("strike", e.target.value)}
                 />
               </label>
               <label>
@@ -272,9 +238,7 @@ export function StockOptions({
                   required
                   type="date"
                   value={contract.expiresOn}
-                  onChange={(e) =>
-                    setContract({ ...contract, expiresOn: e.target.value })
-                  }
+                  onChange={(e) => setC("expiresOn", e.target.value)}
                 />
               </label>
               <label>
@@ -286,25 +250,14 @@ export function StockOptions({
                   max="1000000"
                   step="1"
                   value={contract.multiplier}
-                  onChange={(e) =>
-                    setContract({ ...contract, multiplier: e.target.value })
-                  }
+                  onChange={(e) => setC("multiplier", e.target.value)}
                 />
               </label>
             </div>
-            <button type="submit" className="primary">
+            <Act c="primary" submit>
               下一步：记录开仓
-            </button>{" "}
-            <button
-              type="button"
-              onClick={() => {
-                setAdding(false);
-                onAddClosed?.();
-                drawer.markClean();
-              }}
-            >
-              取消添加期权
-            </button>
+            </Act>{" "}
+            <Act on={() => (closeAdd(), drawer.markClean())}>取消添加期权</Act>
           </fieldset>
         </form>
       )}
@@ -316,11 +269,7 @@ export function StockOptions({
           onEditingChange={setTradeEditing}
           onUpdate={onUpdate}
           flash={flash}
-          onClose={() => {
-            setPrepared(null);
-            setAdding(false);
-            onAddClosed?.();
-          }}
+          onClose={closeAdd}
         />
       )}
       {options.length > 0 && (
@@ -328,18 +277,23 @@ export function StockOptions({
           <table>
             <thead>
               <tr>
-                <th>合约</th>
-                <th>未平仓张数</th>
-                <th>净市值</th>
-                <th>浮动盈亏</th>
-                <th>已结算盈亏</th>
-                <th>操作</th>
+                {[
+                  "合约",
+                  "未平仓张数",
+                  "净市值",
+                  "浮动盈亏",
+                  "已结算盈亏",
+                  "操作",
+                ].map((h) => (
+                  <th key={h}>{h}</th>
+                ))}
               </tr>
             </thead>
             <tbody>
               {options.map(([id, c]) => {
-                const h = snapshot.holdings.find((item) => item.id === id)!;
-                const exact = snapshot.accounting?.holdings[id];
+                const h = snapshot.holdings.find((item) => item.id === id)!,
+                  ex = snapshot.accounting?.holdings[id],
+                  actDis = locked || adding || !!quote;
                 return (
                   <tr key={id}>
                     <td>
@@ -355,58 +309,44 @@ export function StockOptions({
                     </td>
                     <td>
                       <Money className="num">
-                        {exact?.usable ? money(exact.marketValue) : "待核对"}
+                        {ex?.usable ? money(ex.marketValue) : "待核对"}
                       </Money>
                     </td>
                     <td>
                       <Money className="num">
-                        {exact?.usable
-                          ? formatSigned(exact.unrealizedProfit!, (value) =>
-                              money(String(value)),
-                            )
-                          : "待核对"}
+                        {signed(ex?.usable, ex?.unrealizedProfit)}
                       </Money>
                     </td>
                     <td>
                       <Money className="num">
-                        {exact?.usable
-                          ? formatSigned(exact.settledProfit!, (value) =>
-                              money(String(value)),
-                            )
-                          : "待核对"}
+                        {signed(ex?.usable, ex?.settledProfit)}
                       </Money>
                     </td>
                     <td>
-                      <button
-                        type="button"
-                        disabled={locked || adding || !!quote}
-                        onClick={() => setSelected(selected === id ? "" : id)}
+                      <Act
+                        d={actDis}
+                        on={() => setSelected(selected === id ? "" : id)}
                       >
                         期权交易明细
-                      </button>
-                      <button
-                        type="button"
-                        disabled={locked || adding || !!quote}
-                        onClick={() => {
+                      </Act>
+                      <Act
+                        d={actDis}
+                        on={() =>
                           setQuote({
                             id,
                             requestId: crypto.randomUUID(),
                             expectedRevision:
                               snapshot.holdingRevisions?.[id] ?? "",
-                            price: exact?.currentPrice ?? "",
+                            price: ex?.currentPrice ?? "",
                             observedOn: localDateValue(new Date()),
-                          });
-                        }}
+                          })
+                        }
                       >
                         更新期权报价
-                      </button>
-                      <button
-                        type="button"
-                        disabled={locked || adding || !!quote}
-                        onClick={() => void removal.remove(h, locked)}
-                      >
+                      </Act>
+                      <Act d={actDis} on={() => void removal.remove(h, locked)}>
                         删除期权合约
-                      </button>
+                      </Act>
                     </td>
                   </tr>
                 );
@@ -418,10 +358,7 @@ export function StockOptions({
       {quote && (
         <form
           aria-label="更新期权报价"
-          onSubmit={(e) => {
-            e.preventDefault();
-            void saveQuote();
-          }}
+          onSubmit={(e) => (e.preventDefault(), void saveQuote())}
         >
           <fieldset disabled={working || uncertain} className="holding-fields">
             <div className="form-grid">
@@ -450,25 +387,13 @@ export function StockOptions({
                 />
               </label>
             </div>
-            <button type="submit">保存期权报价</button>{" "}
-            <button
-              type="button"
-              onClick={() => {
-                setQuote(null);
-                drawer.markClean();
-              }}
-            >
-              取消报价
-            </button>
+            <Act submit>保存期权报价</Act>{" "}
+            <Act on={() => (setQuote(null), drawer.markClean())}>取消报价</Act>
           </fieldset>
           {uncertain && (
-            <button
-              type="button"
-              disabled={working}
-              onClick={() => void saveQuote()}
-            >
+            <Act d={working} on={() => void saveQuote()}>
               核对原报价保存结果
-            </button>
+            </Act>
           )}
         </form>
       )}

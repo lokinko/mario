@@ -1,5 +1,5 @@
 import { useLayoutEffect, useState } from "react";
-import type { ThemePreference } from "../components/DisplayPreferences";
+import { type ThemePreference } from "../components/ui";
 const key = "mario.display";
 export type { ThemePreference };
 export function useDisplayPreferences() {

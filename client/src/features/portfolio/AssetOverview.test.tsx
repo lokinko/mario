@@ -5,7 +5,7 @@ import { AssetOverview } from "./AssetOverview";
 import { resetPortfolioMetricsCache } from "./portfolioMetricsCache";
 import { useAssetHistory } from "./useAssetHistory";
 import * as portfolioApi from "../../api/portfolio";
-import fixture from "../../test/emptySnapshot.json";
+import * as F from "../../test/fixtures";
 import type { DailyHistory, DailyRecord, Snapshot } from "../../types/user";
 vi.mock("../../api/portfolio", () => ({
   getDailyAssets: vi.fn(),
@@ -31,7 +31,7 @@ const history: DailyHistory = {
   ],
   nextBefore: null,
 };
-function Overview({ snapshot = fixture as Snapshot }: { snapshot?: Snapshot }) {
+function Overview({ snapshot = F.mkSnapshot() }: { snapshot?: Snapshot }) {
   const state = useAssetHistory(snapshot);
   return <AssetOverview snapshot={snapshot} history={state} />;
 }
@@ -62,7 +62,7 @@ it("reads only the latest daily record and shows concise trailing dividends and 
     assetsPct: "1.03",
     missing: ["腾讯控股"],
   });
-  const base = fixture as Snapshot;
+  const base = F.mkSnapshot();
   render(
     <Overview
       snapshot={{

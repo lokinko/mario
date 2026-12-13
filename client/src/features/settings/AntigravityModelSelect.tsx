@@ -4,7 +4,7 @@ import {
   getAntigravityStatus,
   type AntigravityStatus,
 } from "../../api/settings";
-import { Badge } from "../../components/Badge";
+import { Badge } from "../../components/ui";
 
 export function AntigravityModelSelect({
   value,

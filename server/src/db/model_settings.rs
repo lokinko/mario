@@ -1,15 +1,8 @@
 //! AI model destinations and bound credentials.
+use super::settings::ai::AiSetting;
 use crate::models::provider::{model_key_binding, ModelProviderKind, ANTIGRAVITY_BASE_URL};
-use {
-    super::settings::ai::AiSetting,
-    crate::{
-        db::Database,
-        models::connection::ModelConfig,
-        storage::{params, OptionalRow},
-        AppError, AppResult,
-    },
-};
-
+use crate::storage::{params, OptionalRow};
+use crate::{db::Database, models::connection::ModelConfig, AppError, AppResult};
 impl Database {
     pub fn model_config(&self) -> AppResult<ModelConfig> {
         let has_key = self.model_secret().is_ok();
@@ -46,7 +39,6 @@ impl Database {
             },
         })
     }
-
     /// Replaces the model destination and, when given, its credential in one transaction, so a
     /// failed save leaves the previous configuration and key binding intact.
     pub fn save_model_configuration(
@@ -74,14 +66,11 @@ impl Database {
             _ => crate::models::endpoint::validate_endpoint(base_url)?,
         }
         let model = model.trim();
-        if model.is_empty() {
-            return Err(AppError::Validation("请填写模型名称".into()));
-        }
-        if model.chars().any(|c| c.is_whitespace() || c.is_control()) {
-            return Err(AppError::Validation(
-                "模型名称不能包含空格或控制字符".into(),
-            ));
-        }
+        reject!(model.is_empty(), "请填写模型名称");
+        reject!(
+            model.chars().any(|c| c.is_whitespace() || c.is_control()),
+            "模型名称不能包含空格或控制字符"
+        );
         let base_url = base_url.trim_end_matches('/');
         let credential = match api_key {
             Some(key) => Some((
@@ -108,12 +97,9 @@ impl Database {
         tx.commit()?;
         Ok(())
     }
-
     /// The site selection is independent from the saved personal connection and secret.
     pub fn save_server_model(&self, model: &str) -> AppResult<()> {
-        if model.trim().is_empty() {
-            return Err(AppError::Validation("请选择站点模型".into()));
-        }
+        reject!(model.trim().is_empty(), "请选择站点模型");
         let mut conn = self.conn()?;
         let tx = conn.transaction()?;
         for (key, value) in [
@@ -126,7 +112,6 @@ impl Database {
         Ok(())
     }
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;

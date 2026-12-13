@@ -1,49 +1,19 @@
 //! A single public, dated price revision. No account state or I/O.
-use crate::{
-    models::market::quotes::{SecurityPriceQuote, SplitEvent},
-    AppError, AppResult,
-};
+use crate::models::market::quotes::{SecurityPriceQuote, SplitEvent};
+use crate::{AppError, AppResult};
 use chrono::{DateTime, Months, NaiveDate};
 use rust_decimal::{prelude::ToPrimitive, Decimal};
-use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
-
 pub const HISTORY_YEARS: u32 = 10;
 pub fn history_start(through: NaiveDate) -> NaiveDate {
     through
         .checked_sub_months(Months::new(HISTORY_YEARS * 12))
         .unwrap()
 }
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct DailyPrice {
-    pub day: NaiveDate,
-    pub raw_close: Option<String>,
-    pub adjusted_close: Option<String>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct PriceHistory {
-    pub symbol: String,
-    pub currency: String,
-    pub window_start: NaiveDate,
-    pub completed_through: NaiveDate,
-    pub adjustment_anchor: NaiveDate,
-    pub fetched_at: String,
-    pub provider_code: String,
-    pub provider_name: String,
-    pub raw_price_basis: String,
-    pub raw_source_url: String,
-    pub adjusted_source_url: String,
-    pub action_source_urls: Vec<String>,
-    pub methodology_url: String,
-    pub exchange: String,
-    pub mic_code: String,
-    pub instrument_type: String,
-    pub bars: Vec<DailyPrice>,
-    pub splits: Vec<SplitEvent>,
+dto! {
+    #[derive(PartialEq)] #[serde(deny_unknown_fields)] pub struct DailyPrice { pub day: NaiveDate, pub raw_close: Option<String>, pub adjusted_close: Option<String> }
+    #[derive(PartialEq)] #[serde(deny_unknown_fields)] pub struct PriceHistory { pub symbol: String, pub currency: String, pub window_start: NaiveDate, pub completed_through: NaiveDate, pub adjustment_anchor: NaiveDate, pub fetched_at: String, pub provider_code: String, pub provider_name: String, pub raw_price_basis: String, pub raw_source_url: String, pub adjusted_source_url: String, pub action_source_urls: Vec<String>, pub methodology_url: String, pub exchange: String, pub mic_code: String, pub instrument_type: String, pub bars: Vec<DailyPrice>, pub splits: Vec<SplitEvent> }
+    #[derive(PartialEq)] #[serde(deny_unknown_fields)] pub struct LatestPriceQuote { pub symbol: String, pub currency: String, pub window_start: NaiveDate, pub completed_through: NaiveDate, pub adjustment_anchor: NaiveDate, pub fetched_at: String, pub provider_code: String, pub provider_name: String, pub exchange: String, pub mic_code: String, pub instrument_type: String, pub adjusted_source_url: String, pub methodology_url: String, pub splits: Vec<SplitEvent>, pub latest_day: NaiveDate, pub latest_adjusted_close: String }
 }
 fn invalid() -> AppError {
     AppError::MarketData("公共行情的证券、价格日期、复权基准或来源不一致".into())
@@ -101,9 +71,9 @@ impl PriceHistory {
         if super::canonical_symbol(&self.symbol)? != self.symbol
             || self.currency.len() != 3
             || !self.currency.bytes().all(|b| b.is_ascii_uppercase())
-            // Five-year persisted revisions remain readable only until background backfill replaces them.
             || (self.window_start != history_start(self.completed_through)
-                && Some(self.window_start) != self.completed_through.checked_sub_months(Months::new(60)))
+                && Some(self.window_start)
+                    != self.completed_through.checked_sub_months(Months::new(60)))
             || self.bars.is_empty()
             || self.bars.len() > 4000
             || !["eastmoney", "yahoo"].contains(&self.provider_code.as_str())
@@ -211,45 +181,14 @@ impl PriceHistory {
             .rev()
             .find(|b| b.day <= cutoff && b.raw_close.is_some() && b.adjusted_close.is_some())
             .ok_or_else(|| AppError::MarketData("公共行情中没有该日期的有效收盘价".into()))?;
-        let exact = bar.adjusted_close.clone().unwrap();
-        Ok(SecurityPriceQuote {
-            symbol:original_symbol.trim().into(),currency:self.currency.clone(),close:price(&exact)?.to_f64().ok_or_else(invalid)?,exact_close:Some(exact),
-            requested_on:requested.to_string(),observed_on:bar.day.to_string(),staleness_days:(requested-bar.day).num_days(),
-            provider_code:format!("{}_forward_close",self.provider_code),provider_name:self.provider_name.clone(),exchange:self.exchange.clone(),mic_code:self.mic_code.clone(),instrument_type:self.instrument_type.clone(),
-            price_basis:"forward_adjusted_daily_close".into(),source_url:self.adjusted_source_url.clone(),methodology_url:self.methodology_url.clone(),splits:self.splits.clone(),
-            disclaimer:format!("公共数据库前复权收盘序列（窗口起点 {}）；复权基准 {}，行情采集 {}。历史复权价格不等于当时实际成交价；成交和成本保留原值，公司行动须人工核对。",self.window_start,self.adjustment_anchor,self.fetched_at),
-        })
+        LatestPriceQuote::from_bar(self, bar)
+            .ok_or_else(invalid)?
+            .to_quote(requested, cutoff, original_symbol)?
+            .ok_or_else(invalid)
     }
 }
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct LatestPriceQuote {
-    pub symbol: String,
-    pub currency: String,
-    pub window_start: NaiveDate,
-    pub completed_through: NaiveDate,
-    pub adjustment_anchor: NaiveDate,
-    pub fetched_at: String,
-    pub provider_code: String,
-    pub provider_name: String,
-    pub exchange: String,
-    pub mic_code: String,
-    pub instrument_type: String,
-    pub adjusted_source_url: String,
-    pub methodology_url: String,
-    pub splits: Vec<SplitEvent>,
-    pub latest_day: NaiveDate,
-    pub latest_adjusted_close: String,
-}
-
 impl LatestPriceQuote {
-    pub fn from_history(h: &PriceHistory) -> Option<Self> {
-        let bar = h
-            .bars
-            .iter()
-            .rev()
-            .find(|b| b.raw_close.is_some() && b.adjusted_close.is_some())?;
+    fn from_bar(h: &PriceHistory, bar: &DailyPrice) -> Option<Self> {
         Some(Self {
             symbol: h.symbol.clone(),
             currency: h.currency.clone(),
@@ -269,7 +208,14 @@ impl LatestPriceQuote {
             latest_adjusted_close: bar.adjusted_close.clone()?,
         })
     }
-
+    pub fn from_history(h: &PriceHistory) -> Option<Self> {
+        let bar = h
+            .bars
+            .iter()
+            .rev()
+            .find(|b| b.raw_close.is_some() && b.adjusted_close.is_some())?;
+        Self::from_bar(h, bar)
+    }
     pub fn to_quote(
         &self,
         requested: NaiveDate,
@@ -306,6 +252,5 @@ impl LatestPriceQuote {
         }))
     }
 }
-
 #[cfg(test)]
 pub(crate) mod tests;

@@ -1,121 +1,42 @@
 //! Persistence adapters for owned record capabilities; transactions remain in their repositories.
-use crate::db::Database;
-use crate::{
-    models::{
-        daily::{AmountInput, CompareQuery, DailyComparison},
-        options::OptionPriceInput,
-        portfolio::{
-            ConfirmCorporateActionInput, FinancialProfile, HoldingDeleteInput,
-            HoldingTradeDeleteInput, HoldingTradeInput, HoldingTradeSummary,
-            HoldingTradeUpdateInput, ManualCorporateActionInput, Snapshot, TradeRepairInput,
-        },
-        watch::{grid::GridPlan, rules::WatchRules, WatchEntry, WatchInput, WatchRow},
-    },
-    AppResult,
-};
-
+use crate::models::daily::{AmountInput, CompareQuery, DailyComparison};
+use crate::models::options::OptionPriceInput;
+use crate::models::portfolio::{ConfirmCorporateActionInput, FinancialProfile};
+use crate::models::portfolio::{HoldingDeleteInput, HoldingTradeDeleteInput, HoldingTradeInput};
+use crate::models::portfolio::{HoldingTradeSummary, HoldingTradeUpdateInput};
+use crate::models::portfolio::{ManualCorporateActionInput, Snapshot, TradeRepairInput};
+use crate::models::watch::{grid::GridPlan, rules::WatchRules, WatchEntry, WatchInput, WatchRow};
 use crate::ports::user_records::{LedgerAccount, WatchManagement};
-
+use crate::{db::Database, AppResult};
 impl LedgerAccount for Database {
-    fn save_profile(&self, profile: &FinancialProfile) -> AppResult<Snapshot> {
-        Database::save_profile(self, profile)
-    }
-    fn delete_holding(&self, id: &str, input: &HoldingDeleteInput) -> AppResult<Snapshot> {
-        Database::delete_holding(self, id, input)
-    }
-    fn save_holding_trade(&self, input: &HoldingTradeInput) -> AppResult<Snapshot> {
-        Database::save_holding_trade(self, input)
-    }
-    fn update_holding_trade(
-        &self,
-        id: &str,
-        input: &HoldingTradeUpdateInput,
-    ) -> AppResult<Snapshot> {
-        Database::update_holding_trade(self, id, input)
-    }
-    fn delete_holding_trade(
-        &self,
-        id: &str,
-        input: &HoldingTradeDeleteInput,
-    ) -> AppResult<Snapshot> {
-        Database::delete_holding_trade(self, id, input)
-    }
-    fn update_holding_amount(&self, id: &str, input: &AmountInput) -> AppResult<Snapshot> {
-        Database::update_holding_amount(self, id, input)
-    }
-    fn update_option_price(&self, id: &str, input: &OptionPriceInput) -> AppResult<Snapshot> {
-        Database::update_option_price(self, id, input)
-    }
-    fn daily_compare(&self, query: &CompareQuery) -> AppResult<DailyComparison> {
-        Database::daily_compare(self, query)
-    }
-    fn financial_history(&self, id: &str) -> AppResult<serde_json::Value> {
-        Database::financial_history(self, id)
-    }
-    fn preview_trade_repair(
-        &self,
-        id: &str,
-        input: &TradeRepairInput,
-    ) -> AppResult<HoldingTradeSummary> {
-        Database::preview_trade_repair(self, id, input)
-    }
-    fn repair_trades(&self, id: &str, input: &TradeRepairInput) -> AppResult<Snapshot> {
-        Database::repair_trades(self, id, input)
-    }
-    fn declare_corporate_action(
-        &self,
-        id: &str,
-        input: &ManualCorporateActionInput,
-    ) -> AppResult<Snapshot> {
-        Database::declare_corporate_action(self, id, input)
-    }
-    fn review_corporate_action(
-        &self,
-        id: &str,
-        input: &ConfirmCorporateActionInput,
-        mode: &str,
-    ) -> AppResult<Snapshot> {
-        Database::review_corporate_action(self, id, input, mode)
-    }
-    fn replay_financial_request(
-        &self,
-        method: &str,
-        path: &str,
-        input: &serde_json::Value,
-    ) -> AppResult<Option<Snapshot>> {
-        Database::replay_financial_request(self, method, path, input)
+    fwd! { Database;
+        fn save_profile(&self, p: &FinancialProfile) -> AppResult<Snapshot>;
+        fn delete_holding(&self, id: &str, i: &HoldingDeleteInput) -> AppResult<Snapshot>;
+        fn save_holding_trade(&self, i: &HoldingTradeInput) -> AppResult<Snapshot>;
+        fn update_holding_trade(&self, id: &str, i: &HoldingTradeUpdateInput) -> AppResult<Snapshot>;
+        fn delete_holding_trade(&self, id: &str, i: &HoldingTradeDeleteInput) -> AppResult<Snapshot>;
+        fn update_holding_amount(&self, id: &str, i: &AmountInput) -> AppResult<Snapshot>;
+        fn update_option_price(&self, id: &str, i: &OptionPriceInput) -> AppResult<Snapshot>;
+        fn daily_compare(&self, q: &CompareQuery) -> AppResult<DailyComparison>;
+        fn financial_history(&self, id: &str) -> AppResult<serde_json::Value>;
+        fn preview_trade_repair(&self, id: &str, i: &TradeRepairInput) -> AppResult<HoldingTradeSummary>;
+        fn repair_trades(&self, id: &str, i: &TradeRepairInput) -> AppResult<Snapshot>;
+        fn declare_corporate_action(&self, id: &str, i: &ManualCorporateActionInput) -> AppResult<Snapshot>;
+        fn review_corporate_action(&self, id: &str, i: &ConfirmCorporateActionInput, m: &str) -> AppResult<Snapshot>;
+        fn replay_financial_request(&self, m: &str, p: &str, i: &serde_json::Value) -> AppResult<Option<Snapshot>>;
     }
 }
-
 impl WatchManagement for Database {
-    fn watch_entries(&self) -> AppResult<Vec<WatchEntry>> {
-        Database::watch_entries(self)
-    }
-    fn watch_rules(&self) -> AppResult<WatchRules> {
-        Database::watch_rules(self)
-    }
-    fn save_watch_rules(&self, rules: WatchRules, expected: WatchRules) -> AppResult<()> {
-        Database::save_watch_rules(self, rules, expected)
-    }
-    fn watch_row(&self, symbol: &str) -> AppResult<WatchRow> {
-        Database::watch_row(self, symbol)
-    }
-    fn save_watch(&self, input: WatchInput) -> AppResult<WatchEntry> {
-        Database::save_watch(self, input)
-    }
-    fn add_watch_if_missing(&self, input: WatchInput) -> AppResult<WatchEntry> {
-        Database::add_watch_if_missing(self, input)
-    }
-    fn delete_watch(&self, symbol: &str) -> AppResult<()> {
-        Database::delete_watch(self, symbol)
-    }
-    fn read_watch_alerts(&self, symbol: &str) -> AppResult<()> {
-        Database::read_watch_alerts(self, symbol)
-    }
-    fn set_watch_pinned(&self, symbol: &str, pinned: bool) -> AppResult<WatchEntry> {
-        Database::set_watch_pinned(self, symbol, pinned)
-    }
-    fn set_watch_grid(&self, symbol: &str, plan: Option<GridPlan>) -> AppResult<()> {
-        Database::set_watch_grid(self, symbol, plan)
+    fwd! { Database;
+        fn watch_entries(&self) -> AppResult<Vec<WatchEntry>>;
+        fn watch_rules(&self) -> AppResult<WatchRules>;
+        fn save_watch_rules(&self, r: WatchRules, e: WatchRules) -> AppResult<()>;
+        fn watch_row(&self, s: &str) -> AppResult<WatchRow>;
+        fn save_watch(&self, i: WatchInput) -> AppResult<WatchEntry>;
+        fn add_watch_if_missing(&self, i: WatchInput) -> AppResult<WatchEntry>;
+        fn delete_watch(&self, s: &str) -> AppResult<()>;
+        fn read_watch_alerts(&self, s: &str) -> AppResult<()>;
+        fn set_watch_pinned(&self, s: &str, p: bool) -> AppResult<WatchEntry>;
+        fn set_watch_grid(&self, s: &str, p: Option<GridPlan>) -> AppResult<()>;
     }
 }

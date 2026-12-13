@@ -1,14 +1,11 @@
 //! Typed settings access. Raw string access is private to this storage primitive.
 pub(super) mod ai;
 pub(super) mod user;
-use crate::{
-    db::Database,
-    storage::{params, OptionalRow},
-    AppResult,
-};
+use crate::db::Database;
+use crate::storage::{params, OptionalRow};
+use crate::AppResult;
 use ai::AiSetting;
 use user::UserSetting;
-
 fn read(db: &Database, key: &str) -> AppResult<Option<String>> {
     Ok(db
         .conn()?
@@ -26,7 +23,6 @@ fn remove(db: &Database, key: &str) -> AppResult<()> {
         .execute("DELETE FROM settings WHERE key=$1", [key])?;
     Ok(())
 }
-
 /// Shared backup coordination includes user facts and daily review preferences, excluding model setup.
 pub(super) fn backup_predicate() -> String {
     format!(
@@ -43,7 +39,6 @@ pub(super) fn is_backup_setting(key: &str) -> bool {
         || key == UserSetting::WatchRules.key()
         || key == AiSetting::DailyReviewSettings.key()
 }
-
 impl Database {
     pub(super) fn user_setting(&self, key: UserSetting<'_>) -> AppResult<Option<String>> {
         read(self, &key.key())
@@ -57,21 +52,13 @@ impl Database {
     pub(super) fn delete_ai_setting(&self, key: AiSetting) -> AppResult<()> {
         remove(self, key.key())
     }
-
-    // Fixtures seed old layouts and malformed values to verify migrations and rejection.
-    #[cfg(test)]
-    pub fn setting(&self, key: &str) -> AppResult<Option<String>> {
-        read(self, key)
-    }
-
     #[cfg(test)]
     pub fn set_setting(&self, key: &str, value: &str) -> AppResult<()> {
         write(self, key, value)
     }
-
     #[cfg(test)]
-    pub fn delete_setting(&self, key: &str) -> AppResult<()> {
-        remove(self, key)
+    pub fn setting(&self, key: &str) -> AppResult<Option<String>> {
+        read(self, key)
     }
 }
 
@@ -141,13 +128,10 @@ mod tests {
         assert_eq!(recipient.model_config().unwrap().model, "recipient-model");
         assert_eq!(recipient.model_secret().unwrap(), "recipient-key");
 
-        let before = reopened.export_sync_data().unwrap().content_hash().unwrap();
+        let before = reopened.export_sync_data().unwrap().tables;
         reopened.remove_model_secret().unwrap();
         assert!(reopened.model_secret().is_err());
-        assert_eq!(
-            reopened.export_sync_data().unwrap().content_hash().unwrap(),
-            before
-        );
+        assert_eq!(reopened.export_sync_data().unwrap().tables, before);
         assert_eq!(
             reopened.daily_review_settings().unwrap().schedule_time,
             "08:15"

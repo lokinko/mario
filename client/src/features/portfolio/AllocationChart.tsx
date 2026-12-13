@@ -1,6 +1,5 @@
-import { Segmented } from "antd";
 import { useEffect, useRef, useState } from "react";
-import { Money } from "../../components/AmountPrivacy";
+import { Money, Segmented } from "../../components/ui";
 import { getAllocation, type Allocation } from "../../api/portfolio";
 import { formatAmount } from "../../lib/format";
 import { DATA_SAVED, SERVER_DATA_UPDATED } from "../../lib/syncEvents";
@@ -26,7 +25,6 @@ function allocationVersion(snapshot: Snapshot, dataRevision: number): string {
     Array.isArray(snapshot.holdingTrades) ? snapshot.holdingTrades.length : 0,
   ].join("\0");
 }
-
 const colors = [
   "var(--info)",
   "var(--danger)",
@@ -36,7 +34,6 @@ const colors = [
   "#9a7fb8",
   "#5f9ea0",
 ];
-
 function arc(start: number, end: number) {
   const point = (pct: number) => {
     const angle = (2 * Math.PI * pct) / 100 - Math.PI / 2;
@@ -44,7 +41,6 @@ function arc(start: number, end: number) {
   };
   return `M ${point(start)} A 40 40 0 ${end - start > 50 ? 1 : 0} 1 ${point(end)}`;
 }
-
 export function AllocationChart({
   snapshot,
   active = true,

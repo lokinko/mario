@@ -1,5 +1,3 @@
-import { EmptyState } from "../../components/EmptyState";
-import { Button, Input, Tag } from "antd";
 import { Search } from "lucide-react";
 import {
   useCallback,
@@ -8,6 +6,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import { Act, Button, EmptyState, Input, Sel, Tag } from "../../components/ui";
 import type { Holding, Snapshot } from "../../types/user";
 import { isClosedHolding } from "./holdingMetrics";
 
@@ -31,7 +30,6 @@ function useIsCompactViewport() {
   }, []);
   return compact;
 }
-
 export type HoldingSort =
   "value-desc" | "value-asc" | "pnl-desc" | "pnl-asc" | "name";
 export type HoldingFilters = {
@@ -44,25 +42,23 @@ export const defaultHoldingFilters: HoldingFilters = {
   sort: "value-desc",
   showClosed: false,
 };
-
-const columns = [
-  "资产 / 币种",
-  "持仓数",
-  "现价 / 成本价",
-  "当前市值",
-  "浮动盈亏",
-  "已结算收益",
-  "操作",
+const COLS: [string, "name" | "value" | "pnl" | null][] = [
+  ["资产 / 币种", "name"],
+  ["持仓数", null],
+  ["现价 / 成本价", null],
+  ["当前市值", "value"],
+  ["浮动盈亏", "pnl"],
+  ["已结算收益", null],
+  ["操作", null],
 ];
-
-export function HoldingsList({
-  snapshot,
-  holdings,
-  filters,
-  onFiltersChange,
-  renderRow,
-  onRecordTrade,
-}: {
+const SORT_OPTS: [HoldingSort, string][] = [
+  ["value-desc", "市值从高到低"],
+  ["value-asc", "市值从低到高"],
+  ["pnl-desc", "浮动盈亏从高到低"],
+  ["pnl-asc", "浮动盈亏从低到高"],
+  ["name", "名称排序"],
+];
+export function HoldingsList(p: {
   snapshot: Snapshot;
   holdings: Holding[];
   filters: HoldingFilters;
@@ -71,60 +67,58 @@ export function HoldingsList({
   onRecordTrade: () => void;
 }) {
   const compactViewport = useIsCompactViewport();
-  const { search, sort, showClosed } = filters;
-  const update = (changes: Partial<HoldingFilters>) =>
-    onFiltersChange({ ...filters, ...changes });
-  const currency = snapshot.profile.baseCurrency;
+  const { search, sort, showClosed } = p.filters;
+  const upd = (u: Partial<HoldingFilters>) =>
+    p.onFiltersChange({ ...p.filters, ...u });
+  const ccy = p.snapshot.profile.baseCurrency;
   const closed = useCallback(
     (item: Holding) =>
       isClosedHolding(
         item,
         Boolean(
-          snapshot.holdingTradeSummaries?.[item.id] ||
-          snapshot.stockOptionTotals?.[item.id],
+          p.snapshot.holdingTradeSummaries?.[item.id] ||
+          p.snapshot.stockOptionTotals?.[item.id],
         ),
-      ) && !snapshot.stockOptionTotals?.[item.id]?.openContracts,
-    [snapshot.holdingTradeSummaries, snapshot.stockOptionTotals],
+      ) && !p.snapshot.stockOptionTotals?.[item.id]?.openContracts,
+    [p.snapshot.holdingTradeSummaries, p.snapshot.stockOptionTotals],
   );
   const closedCount = useMemo(
-    () => holdings.filter(closed).length,
-    [holdings, closed],
+    () => p.holdings.filter(closed).length,
+    [p.holdings, closed],
   );
   const query = search.trim().toLocaleLowerCase();
   const visible = useMemo(
     () =>
-      holdings.filter(
-        (item) =>
-          (showClosed || !closed(item)) &&
-          `${item.name} ${item.symbol} ${item.assetClass} ${item.currency}`
+      p.holdings.filter(
+        (h) =>
+          (showClosed || !closed(h)) &&
+          `${h.name} ${h.symbol} ${h.assetClass} ${h.currency}`
             .toLocaleLowerCase()
             .includes(query),
       ),
-    [holdings, showClosed, closed, query],
+    [p.holdings, showClosed, closed, query],
   );
   const groups = useMemo(
     () =>
-      Array.from(new Set(visible.map((item) => item.currency)))
-        .sort((a, b) =>
-          a === currency ? -1 : b === currency ? 1 : a.localeCompare(b),
-        )
+      [...new Set(visible.map((h) => h.currency))]
+        .sort((a, b) => (a === ccy ? -1 : b === ccy ? 1 : a.localeCompare(b)))
         .map((code) => ({
           currency: code,
-          holdings: visible.filter((item) => item.currency === code),
+          holdings: visible.filter((h) => h.currency === code),
         })),
-    [visible, currency],
+    [visible, ccy],
   );
   const hasMissingFx = useMemo(
     () =>
-      holdings.some(
-        (item) =>
-          !closed(item) &&
-          item.currency !== currency &&
-          !(item.fxRateToBase != null && item.fxRateToBase > 0),
+      p.holdings.some(
+        (h) =>
+          !closed(h) &&
+          h.currency !== ccy &&
+          !(h.fxRateToBase != null && h.fxRateToBase > 0),
       ),
-    [holdings, closed, currency],
+    [p.holdings, closed, ccy],
   );
-  if (holdings.length === 0)
+  if (!p.holdings.length)
     return (
       <div
         className="facts-assets investment-assets"
@@ -137,7 +131,7 @@ export function HoldingsList({
             <EmptyState
               title="还没有持仓"
               action={
-                <Button type="primary" onClick={onRecordTrade}>
+                <Button type="primary" onClick={p.onRecordTrade}>
                   记录第一笔交易
                 </Button>
               }
@@ -146,6 +140,18 @@ export function HoldingsList({
         </div>
       </div>
     );
+  const colDir = (k: "name" | "value" | "pnl" | null) =>
+    !k
+      ? undefined
+      : k === "name"
+        ? sort === "name"
+          ? "ascending"
+          : undefined
+        : sort.startsWith(k)
+          ? sort.endsWith("asc")
+            ? "ascending"
+            : "descending"
+          : undefined;
   return (
     <>
       <p className="sr-only" id="holdings-sort-help">
@@ -153,7 +159,7 @@ export function HoldingsList({
           ? "按币种分组，组内按名称排列 · 已清仓默认收起"
           : sort.startsWith("pnl")
             ? `按币种分组，组内按原币浮动盈亏${sort === "pnl-asc" ? "从低到高" : "从高到低"}排列 · 已清仓默认收起`
-            : `按币种分组，组内按折合 ${currency} 市值${sort === "value-asc" ? "从低到高" : "从高到低"}排列 · 已清仓默认收起，展开后按最近交易排列`}
+            : `按币种分组，组内按折合 ${ccy} 市值${sort === "value-asc" ? "从低到高" : "从高到低"}排列 · 已清仓默认收起，展开后按最近交易排列`}
         {sort !== "name" &&
           hasMissingFx &&
           " · 缺少汇率的资产排在未清仓资产末尾"}
@@ -162,14 +168,14 @@ export function HoldingsList({
         <div className="position-filters">
           <Tag variant="filled">{visible.length} 项</Tag>
           {closedCount > 0 && (
-            <button
-              className="text-button closed-toggle"
+            <Act
+              c="text-button closed-toggle"
               data-presentation="true"
               aria-expanded={showClosed}
-              onClick={() => update({ showClosed: !showClosed })}
+              on={() => upd({ showClosed: !showClosed })}
             >
               {showClosed ? "收起已清仓" : "已清仓"} {closedCount} 项 ›
-            </button>
+            </Act>
           )}
         </div>
         <div className="holdings-tools">
@@ -180,24 +186,17 @@ export function HoldingsList({
               aria-label="搜索持仓"
               placeholder="搜索名称、代码或币种"
               value={search}
-              onChange={(event) => update({ search: event.target.value })}
+              onChange={(e) => upd({ search: e.target.value })}
             />
           </div>
           {compactViewport && (
-            <select
-              aria-label="持仓排序"
-              aria-describedby="holdings-sort-help"
-              value={sort}
-              onChange={(event) =>
-                update({ sort: event.target.value as HoldingSort })
-              }
-            >
-              <option value="value-desc">市值从高到低</option>
-              <option value="value-asc">市值从低到高</option>
-              <option value="pnl-desc">浮动盈亏从高到低</option>
-              <option value="pnl-asc">浮动盈亏从低到高</option>
-              <option value="name">名称排序</option>
-            </select>
+            <Sel
+              label="持仓排序"
+              describedBy="holdings-sort-help"
+              v={sort}
+              on={(v) => upd({ sort: v as HoldingSort })}
+              opts={SORT_OPTS}
+            />
           )}
         </div>
       </div>
@@ -208,84 +207,64 @@ export function HoldingsList({
         aria-colcount={7}
       >
         <div role="row" className="holdings-list-header">
-          {columns.map((label) => (
-            <span
-              role="columnheader"
-              key={label}
-              aria-sort={
-                label === "资产 / 币种" && sort === "name"
-                  ? "ascending"
-                  : (label === "当前市值" && sort.startsWith("value")) ||
-                      (label === "浮动盈亏" && sort.startsWith("pnl"))
-                    ? sort.endsWith("asc")
-                      ? "ascending"
-                      : "descending"
-                    : undefined
-              }
-            >
-              {["资产 / 币种", "当前市值", "浮动盈亏"].includes(label) ? (
-                <button
-                  className="column-sort"
-                  data-presentation="true"
-                  onClick={() =>
-                    update({
-                      sort:
-                        label === "资产 / 币种"
-                          ? "name"
-                          : label === "当前市值"
-                            ? sort === "value-desc"
-                              ? "value-asc"
-                              : "value-desc"
-                            : sort === "pnl-desc"
-                              ? "pnl-asc"
-                              : "pnl-desc",
-                    })
-                  }
-                >
-                  {label}
-                  {label === "资产 / 币种" && sort === "name"
-                    ? " ▲"
-                    : (label === "当前市值" && sort.startsWith("value")) ||
-                        (label === "浮动盈亏" && sort.startsWith("pnl"))
-                      ? sort.endsWith("asc")
-                        ? " ▲"
-                        : " ▼"
-                      : ""}
-                </button>
-              ) : (
-                label
-              )}
-            </span>
-          ))}
+          {COLS.map(([label, key]) => {
+            const dir = colDir(key);
+            return (
+              <span role="columnheader" key={label} aria-sort={dir}>
+                {key ? (
+                  <Act
+                    c="column-sort"
+                    data-presentation="true"
+                    on={() =>
+                      upd({
+                        sort:
+                          key === "name"
+                            ? "name"
+                            : sort === `${key}-desc`
+                              ? `${key}-asc`
+                              : `${key}-desc`,
+                      })
+                    }
+                  >
+                    {label}
+                    {dir === "ascending"
+                      ? " ▲"
+                      : dir === "descending"
+                        ? " ▼"
+                        : ""}
+                  </Act>
+                ) : (
+                  label
+                )}
+              </span>
+            );
+          })}
         </div>
-        {groups.map((group) => (
+        {groups.map((g) => (
           <div
             role="rowgroup"
-            aria-label={group.currency + " 持仓"}
-            key={group.currency}
+            aria-label={g.currency + " 持仓"}
+            key={g.currency}
           >
             {groups.length > 1 && (
               <div role="row" className="holdings-currency-header">
                 <div role="cell" aria-colspan={7}>
-                  <strong>{group.currency}</strong>
-                  <span>{group.holdings.length} 项持仓</span>
+                  <strong>{g.currency}</strong>
+                  <span>{g.holdings.length} 项持仓</span>
                 </div>
               </div>
             )}
-            {group.holdings.map(renderRow)}
+            {g.holdings.map(p.renderRow)}
           </div>
         ))}
-        {visible.length === 0 && (
+        {!visible.length && (
           <div className="empty-state" role="row">
             <div role="cell" aria-colspan={7}>
               <p>{query ? "没有找到匹配的持仓。" : "暂无未清仓持仓。"}</p>
               {query && (
-                <button
-                  className="text-button"
-                  onClick={() => update({ search: "" })}
-                >
+                <Act c="text-button" on={() => upd({ search: "" })}>
                   清除筛选
-                </button>
+                </Act>
               )}
             </div>
           </div>

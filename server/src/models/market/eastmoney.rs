@@ -1,13 +1,5 @@
 //! Public market identities shared by source parsing and persisted-evidence validation.
-#[derive(Clone, Debug)]
-pub(crate) struct Security {
-    pub market: u16,
-    pub code: String,
-    pub currency: &'static str,
-    pub exchange: &'static str,
-    pub mic: &'static str,
-}
-
+st! { #[derive(Clone, Debug)] pub(crate) struct Security { pub market: u16, pub code: String, pub currency: &'static str, pub exchange: &'static str, pub mic: &'static str } }
 pub(crate) fn security(symbol: &str, exchange: &str) -> Option<Security> {
     let (market, code, currency, expected, mic) = if let Some(code) = symbol.strip_suffix(".SS") {
         if code.len() != 6 || !code.bytes().all(|b| b.is_ascii_digit()) {
@@ -24,7 +16,6 @@ pub(crate) fn security(symbol: &str, exchange: &str) -> Option<Security> {
             return None;
         }
         let number = code.parse::<u32>().ok()?;
-        // RMB counters and non-equity HK instruments require other currency metadata.
         if number == 0 || number >= 80000 {
             return None;
         }
@@ -51,7 +42,6 @@ pub(crate) fn security(symbol: &str, exchange: &str) -> Option<Security> {
         mic,
     })
 }
-
 impl Security {
     pub fn secid(&self) -> String {
         format!("{}.{}", self.market, self.code)

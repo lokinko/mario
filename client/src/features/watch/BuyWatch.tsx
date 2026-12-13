@@ -1,3 +1,4 @@
+import { Plus, RefreshCw, Search, SlidersHorizontal } from "lucide-react";
 import {
   useCallback,
   useDeferredValue,
@@ -6,54 +7,33 @@ import {
   useRef,
   useState,
 } from "react";
-import { Button, Input, Segmented, Tabs } from "antd";
-import { Plus, RefreshCw, Search, SlidersHorizontal } from "lucide-react";
+import * as WatchApi from "../../api/watch";
 import {
-  getWatchBoard,
-  getWatchCatalog,
-  type CatalogBoard,
-  saveWatch,
-  saveWatchGrid,
-  setWatchPinned,
-  deleteWatch,
-  readWatchAlerts,
-  refreshWatch,
-  type WatchBoard,
-  type WatchInput,
-  type WatchRow,
-} from "../../api/watch";
-import type { Snapshot } from "../../types/user";
-import { PageHeader } from "../../components/PageHeader";
-import { Callout } from "../../components/Callout";
-import { Drawer } from "../../components/Drawer";
+  Act,
+  Button,
+  Callout,
+  Drawer,
+  Input,
+  PageHeader,
+  Segmented,
+  Sel,
+  Tabs,
+} from "../../components/ui";
+import * as SC from "../../lib/sessionCache";
+import { SERVER_DATA_UPDATED } from "../../lib/syncEvents";
 import { useRequestGuard } from "../../lib/useRequestGuard";
 import { currentSession } from "../../lib/webSession";
-import {
-  fetchSessionCache,
-  invalidateSessionCache,
-  readSessionCacheEntry,
-  writeSessionCache,
-} from "../../lib/sessionCache";
-import { SERVER_DATA_UPDATED } from "../../lib/syncEvents";
+import type { Snapshot } from "../../types/user";
+import { DividendCalendar } from "./DividendCalendar";
+import * as Pres from "./presentation";
+import { WatchCatalogEditor } from "./WatchCatalogEditor";
+import { WatchCatalogDetails, WatchDetails } from "./WatchDetails";
+import { WatchList } from "./WatchList";
+import { WatchRuleStrip } from "./WatchRuleStrip";
 import "./watch.css";
 
-import { WatchRuleStrip } from "./WatchRuleStrip";
-import { WatchCatalogEditor } from "./WatchCatalogEditor";
-import { WatchList } from "./WatchList";
-import { WatchCatalogDetails } from "./WatchCatalogDetails";
-import { WatchDetails } from "./WatchDetails";
-import { DividendCalendar } from "./DividendCalendar";
-import {
-  canonical,
-  displayWatch,
-  type WatchDisplayRow,
-  selectRows,
-  sortOptions,
-  type WatchSort,
-} from "./presentation";
-
-const empty: WatchInput = { symbol: "", name: "", thesis: "" };
-const emptyRows: WatchRow[] = [];
+const empty: WatchApi.WatchInput = { symbol: "", name: "", thesis: "" };
+const emptyRows: WatchApi.WatchRow[] = [];
 const WATCH_BOARD_STALE_MS = 30_000;
 const WATCH_CATALOG_STALE_MS = 60_000;
 
@@ -73,48 +53,55 @@ export function BuyWatch({
   const [mode, setMode] = useState<"watch" | "calendar">("watch");
   const [calendarVisited, setCalendarVisited] = useState(false);
   const [session] = useState(currentSession);
-  const [board, setBoardState] = useState<WatchBoard | null>(
+  const [board, setBoardState] = useState<WatchApi.WatchBoard | null>(
     () =>
-      readSessionCacheEntry<WatchBoard>(session, "watch:board", {
+      SC.readSessionCacheEntry<WatchApi.WatchBoard>(session, "watch:board", {
         ttlMs: WATCH_BOARD_STALE_MS,
       })?.value ?? null,
   );
-  const [catalog, setCatalogState] = useState<CatalogBoard | null>(
+  const [catalog, setCatalogState] = useState<WatchApi.CatalogBoard | null>(
     () =>
-      readSessionCacheEntry<CatalogBoard>(session, "watch:catalog", {
-        ttlMs: WATCH_CATALOG_STALE_MS,
-      })?.value ?? null,
+      SC.readSessionCacheEntry<WatchApi.CatalogBoard>(
+        session,
+        "watch:catalog",
+        {
+          ttlMs: WATCH_CATALOG_STALE_MS,
+        },
+      )?.value ?? null,
   );
   const boardLoadedAtRef = useRef<number>(
-    readSessionCacheEntry<WatchBoard>(session, "watch:board", {
+    SC.readSessionCacheEntry<WatchApi.WatchBoard>(session, "watch:board", {
       ttlMs: WATCH_BOARD_STALE_MS,
     })?.updatedAt ?? 0,
   );
   const catalogLoadedAtRef = useRef<number>(
-    readSessionCacheEntry<CatalogBoard>(session, "watch:catalog", {
+    SC.readSessionCacheEntry<WatchApi.CatalogBoard>(session, "watch:catalog", {
       ttlMs: WATCH_CATALOG_STALE_MS,
     })?.updatedAt ?? 0,
   );
   const remoteStaleRef = useRef(false);
   const [invalidationTick, setInvalidationTick] = useState(0);
   const setBoard = useCallback(
-    (next: WatchBoard) => {
+    (next: WatchApi.WatchBoard) => {
       setBoardState(next);
       boardLoadedAtRef.current = Date.now();
-      writeSessionCache(session, "watch:board", next, { persist: "idle" });
+      SC.writeSessionCache(session, "watch:board", next, { persist: "idle" });
     },
     [session],
   );
   const setCatalog = useCallback(
     (
       next:
-        CatalogBoard | ((previous: CatalogBoard | null) => CatalogBoard | null),
+        | WatchApi.CatalogBoard
+        | ((
+            previous: WatchApi.CatalogBoard | null,
+          ) => WatchApi.CatalogBoard | null),
     ) => {
       setCatalogState((previous) => {
         const resolved = typeof next === "function" ? next(previous) : next;
         if (resolved) {
           catalogLoadedAtRef.current = Date.now();
-          writeSessionCache(session, "watch:catalog", resolved, {
+          SC.writeSessionCache(session, "watch:catalog", resolved, {
             persist: "idle",
           });
         }
@@ -128,25 +115,26 @@ export function BuyWatch({
   const [group, setGroup] = useState("favorites");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const [form, setForm] = useState<WatchInput>(empty);
+  const [form, setForm] = useState<WatchApi.WatchInput>(empty);
   const [editing, setEditing] = useState(false);
   const [open, setOpen] = useState(false);
   const [dirty, setDirty] = useState(false);
   const [expanded, setExpanded] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const deferredQuery = useDeferredValue(query);
-  const [sort, setSort] = useState<WatchSort>("yield");
+  const [sort, setSort] = useState<Pres.WatchSort>("yield");
   const [ownership, setOwnership] = useState("all");
   const guard = useRequestGuard();
   const catalogGuard = useRequestGuard();
+
   const loadCatalog = useCallback(
     async (usePrefetch = false) => {
       const current = catalogGuard.begin();
       try {
-        const data = await fetchSessionCache(
+        const data = await SC.fetchSessionCache(
           session,
           "watch:catalog",
-          getWatchCatalog,
+          WatchApi.getWatchCatalog,
           { persist: "idle", usePrefetch },
         );
         if (current()) {
@@ -163,10 +151,10 @@ export function BuyWatch({
     async (usePrefetch = false) => {
       const current = guard.begin();
       try {
-        const data = await fetchSessionCache(
+        const data = await SC.fetchSessionCache(
           session,
           "watch:board",
-          getWatchBoard,
+          WatchApi.getWatchBoard,
           { persist: "idle", usePrefetch },
         );
         if (current()) {
@@ -179,9 +167,10 @@ export function BuyWatch({
     },
     [guard, session, setBoard],
   );
+
   useEffect(() => {
     const onRemoteUpdate = () => {
-      invalidateSessionCache(session, (key) => key.startsWith("watch:"));
+      SC.invalidateSessionCache(session, (key) => key.startsWith("watch:"));
       remoteStaleRef.current = true;
       setInvalidationTick((value) => value + 1);
     };
@@ -189,15 +178,16 @@ export function BuyWatch({
     return () =>
       window.removeEventListener(SERVER_DATA_UPDATED, onRemoteUpdate);
   }, [session]);
+
   useEffect(() => {
     if (!active) return;
     const now = Date.now();
-    const boardEntry = readSessionCacheEntry<WatchBoard>(
+    const boardEntry = SC.readSessionCacheEntry<WatchApi.WatchBoard>(
       session,
       "watch:board",
       { ttlMs: WATCH_BOARD_STALE_MS },
     );
-    const catalogEntry = readSessionCacheEntry<CatalogBoard>(
+    const catalogEntry = SC.readSessionCacheEntry<WatchApi.CatalogBoard>(
       session,
       "watch:catalog",
       { ttlMs: WATCH_CATALOG_STALE_MS },
@@ -215,12 +205,12 @@ export function BuyWatch({
         : !catalogLoadedAtRef.current ||
           now - catalogLoadedAtRef.current >= WATCH_CATALOG_STALE_MS);
     remoteStaleRef.current = false;
-    // Load personal rows and the compact directory concurrently, reusing any bootstrap prefetch.
     const tasks: Promise<void>[] = [];
     if (needBoard) tasks.push(load(true));
     if (needCatalog) tasks.push(loadCatalog(true));
     if (tasks.length) void Promise.all(tasks);
   }, [active, invalidationTick, load, loadCatalog, session]);
+
   useEffect(() => {
     if (!active || busy || mode !== "watch") return;
     const timer = window.setInterval(() => {
@@ -234,10 +224,10 @@ export function BuyWatch({
 
   const inspectFromCalendar = useCallback(
     (symbol: string) => {
-      const normalized = canonical(symbol);
+      const normalized = Pres.canonical(symbol);
       setMode("watch");
       const inFavorites = board?.rows.some(
-        (row) => canonical(row.entry.symbol) === normalized,
+        (row) => Pres.canonical(row.entry.symbol) === normalized,
       );
       if (inFavorites) {
         setGroup("favorites");
@@ -246,7 +236,7 @@ export function BuyWatch({
         return;
       }
       const catalogMatch = catalog?.rows.find(
-        (row) => canonical(row.company.symbol) === normalized,
+        (row) => Pres.canonical(row.company.symbol) === normalized,
       );
       if (catalogMatch) {
         setGroup(catalogMatch.industryId);
@@ -271,10 +261,10 @@ export function BuyWatch({
     [rows],
   );
   const canAdd = Boolean(board) && rows.length < 50;
-  const currentRows = useMemo<WatchDisplayRow[]>(
+  const currentRows = useMemo<Pres.WatchDisplayRow[]>(
     () =>
       own
-        ? rows.map(displayWatch)
+        ? rows.map(Pres.displayWatch)
         : (catalog?.rows.filter((row) => row.industryId === group) ?? []),
     [own, rows, catalog?.rows, group],
   );
@@ -304,12 +294,12 @@ export function BuyWatch({
                   "0",
               ) > 0,
           )
-          .map((h) => canonical(h.symbol)),
+          .map((h) => Pres.canonical(h.symbol)),
       ),
     [holdings, snapshot.accounting?.holdings],
   );
   const visible = useMemo(
-    () => selectRows(currentRows, deferredQuery, sort, held, ownership),
+    () => Pres.selectRows(currentRows, deferredQuery, sort, held, ownership),
     [currentRows, deferredQuery, sort, held, ownership],
   );
   const activeRow = useMemo(
@@ -327,7 +317,7 @@ export function BuyWatch({
   canAddRef.current = canAdd;
 
   const run = useCallback(
-    async (action: () => Promise<WatchBoard | void>) => {
+    async (action: () => Promise<WatchApi.WatchBoard | void>) => {
       if (busyRef.current) return false;
       const current = guard.begin();
       setBusy(true);
@@ -347,9 +337,9 @@ export function BuyWatch({
     [guard, setBoard],
   );
 
-  const refresh = useCallback(() => run(refreshWatch), [run]);
+  const refresh = useCallback(() => run(WatchApi.refreshWatch), [run]);
   const add = useCallback(
-    (row: WatchDisplayRow) => {
+    (row: Pres.WatchDisplayRow) => {
       if (
         !boardRef.current ||
         favoritesRef.current.has(row.company.symbol) ||
@@ -358,7 +348,7 @@ export function BuyWatch({
       )
         return;
       void run(async () => {
-        await saveWatch(
+        await WatchApi.saveWatch(
           {
             symbol: row.company.symbol,
             name: row.company.name,
@@ -369,16 +359,19 @@ export function BuyWatch({
         flash(
           `已将${row.company.name}加入自选，收盘后自动检查，也可在自选中立即检查。`,
         );
-        return getWatchBoard();
+        return WatchApi.getWatchBoard();
       });
     },
     [flash, run],
   );
   const handlePin = useCallback(
-    (row: WatchRow) => {
+    (row: WatchApi.WatchRow) => {
       if (!boardRef.current) return;
       void run(async () => {
-        const entry = await setWatchPinned(row.entry.symbol, !row.entry.pinned);
+        const entry = await WatchApi.setWatchPinned(
+          row.entry.symbol,
+          !row.entry.pinned,
+        );
         const current = boardRef.current;
         if (!current) return;
         return {
@@ -391,17 +384,17 @@ export function BuyWatch({
     },
     [run],
   );
-  const handleDetails = useCallback((row: WatchDisplayRow) => {
+  const handleDetails = useCallback((row: Pres.WatchDisplayRow) => {
     setExpanded(row.company.symbol);
   }, []);
   const handleRetry = useCallback(() => {
     void refresh();
   }, [refresh]);
   const handleRead = useCallback(
-    (row: WatchRow) => {
+    (row: WatchApi.WatchRow) => {
       void run(async () => {
-        await readWatchAlerts(row.entry.symbol);
-        return getWatchBoard();
+        await WatchApi.readWatchAlerts(row.entry.symbol);
+        return WatchApi.getWatchBoard();
       });
     },
     [run],
@@ -425,13 +418,16 @@ export function BuyWatch({
     </div>
   );
 
-  const close = () => {
-    if (dirty && !window.confirm("放弃未保存的观察资料？")) return;
+  const closeForm = () => {
     setOpen(false);
     setDirty(false);
     onSaved();
   };
-  const edit = (entry?: WatchInput) => {
+  const close = () => {
+    if (dirty && !window.confirm("放弃未保存的观察资料？")) return;
+    closeForm();
+  };
+  const edit = (entry?: WatchApi.WatchInput) => {
     setForm(
       entry
         ? { symbol: entry.symbol, name: entry.name, thesis: entry.thesis }
@@ -441,19 +437,17 @@ export function BuyWatch({
     setDirty(false);
     setOpen(true);
   };
-  const change = (key: keyof WatchInput, value: string) => {
+  const change = (key: keyof WatchApi.WatchInput, value: string) => {
     setForm({ ...form, [key]: value });
     setDirty(true);
     onEdited();
   };
   const save = () =>
     void run(async () => {
-      await saveWatch(form);
-      setOpen(false);
-      setDirty(false);
-      onSaved();
+      await WatchApi.saveWatch(form);
+      closeForm();
       flash("已保存观察公司，交易日收盘后自动检查，也可现在检查。");
-      return getWatchBoard();
+      return WatchApi.getWatchBoard();
     });
   const reset = () => {
     setQuery("");
@@ -532,11 +526,7 @@ export function BuyWatch({
             {catalogEditing && catalog && (
               <WatchCatalogEditor
                 board={catalog}
-                initialIndustry={
-                  group === "favorites"
-                    ? catalog.catalog.industries[0].id
-                    : group
-                }
+                initialIndustry={own ? catalog.catalog.industries[0].id : group}
                 onClose={() => {
                   setCatalogEditing(false);
                   onSaved();
@@ -622,17 +612,17 @@ export function BuyWatch({
             {error && !open && !activeRow && !publicActive && (
               <Callout tone="danger">
                 <span>{!board ? `自选读取失败：${error}` : error}</span>
-                <button disabled={busy} onClick={() => void load()}>
+                <Act d={busy} on={() => void load()}>
                   重新读取
-                </button>
+                </Act>
               </Callout>
             )}
             {catalogError && !open && !publicActive && (
               <Callout tone="danger">
                 <span>行业目录读取失败：{catalogError}</span>
-                <button disabled={busy} onClick={() => void loadCatalog()}>
+                <Act d={busy} on={() => void loadCatalog()}>
                   重新读取行业目录
-                </button>
+                </Act>
               </Callout>
             )}
             {!catalog && !catalogError && (
@@ -656,41 +646,33 @@ export function BuyWatch({
                     </div>
                     <label className="watch-select">
                       <SlidersHorizontal size={15} />
-                      <select
-                        aria-label="持仓筛选"
-                        value={ownership}
-                        onChange={(e) => setOwnership(e.target.value)}
-                      >
-                        <option value="all">全部持仓状态</option>
-                        <option value="held">已持有</option>
-                        <option value="unheld">未持有</option>
-                      </select>
+                      <Sel
+                        label="持仓筛选"
+                        v={ownership}
+                        on={setOwnership}
+                        opts={[
+                          ["all", "全部持仓状态"],
+                          ["held", "已持有"],
+                          ["unheld", "未持有"],
+                        ]}
+                      />
                     </label>
                     <label className="watch-sort">
                       排序
-                      <select
-                        aria-label="观察排序"
-                        value={sort}
-                        onChange={(e) => setSort(e.target.value as WatchSort)}
-                      >
-                        {Object.entries(sortOptions).map(([value, label]) => (
-                          <option key={value} value={value}>
-                            {label}
-                          </option>
-                        ))}
-                      </select>
+                      <Sel
+                        label="观察排序"
+                        v={sort}
+                        on={(v) => setSort(v as Pres.WatchSort)}
+                        opts={Object.entries(Pres.sortOptions)}
+                      />
                     </label>
                     <span className="sr-only" aria-live="polite">
                       显示 {visible.length} / {currentRows.length} 家
                     </span>
                     {(query || ownership !== "all") && (
-                      <button
-                        type="button"
-                        className="text-button watch-clear-filter"
-                        onClick={reset}
-                      >
+                      <Act c="text-button watch-clear-filter" on={reset}>
                         清除筛选
-                      </button>
+                      </Act>
                     )}
                   </div>
                 )}
@@ -698,18 +680,18 @@ export function BuyWatch({
                   <section className="panel watch-empty-start">
                     <h3>暂无观察公司</h3>
                     <div className="watch-empty-actions">
-                      <button className="primary" onClick={() => edit()}>
+                      <Act c="primary" on={() => edit()}>
                         加入第一家公司
-                      </button>
+                      </Act>
                       {catalog && (
-                        <button
-                          className="text-button"
-                          onClick={() =>
+                        <Act
+                          c="text-button"
+                          on={() =>
                             changeGroup(catalog.catalog.industries[0].id)
                           }
                         >
                           按行业浏览公司
-                        </button>
+                        </Act>
                       )}
                     </div>
                   </section>
@@ -734,9 +716,9 @@ export function BuyWatch({
                 {currentRows.length > 0 && visible.length === 0 && (
                   <section className="panel watch-no-results">
                     <h3>当前条件下没有公司</h3>
-                    <button className="secondary" onClick={reset}>
+                    <Act c="secondary" on={reset}>
                       清除筛选
-                    </button>
+                    </Act>
                   </section>
                 )}
                 {!own && board && !canAdd && (
@@ -768,7 +750,9 @@ export function BuyWatch({
                 onGridEdited={onEdited}
                 onGridClosed={onSaved}
                 onGridSave={(plan) =>
-                  run(() => saveWatchGrid(activeRow.entry.symbol, plan))
+                  run(() =>
+                    WatchApi.saveWatchGrid(activeRow.entry.symbol, plan),
+                  )
                 }
                 onEdit={() => {
                   setExpanded(null);
@@ -781,9 +765,9 @@ export function BuyWatch({
                     )
                   )
                     void run(async () => {
-                      await deleteWatch(activeRow.entry.symbol);
+                      await WatchApi.deleteWatch(activeRow.entry.symbol);
                       setExpanded(null);
-                      return getWatchBoard();
+                      return WatchApi.getWatchBoard();
                     });
                 }}
               />
@@ -792,11 +776,7 @@ export function BuyWatch({
               <Drawer
                 busy={busy}
                 dirty={dirty}
-                onClose={() => {
-                  setOpen(false);
-                  setDirty(false);
-                  onSaved();
-                }}
+                onClose={closeForm}
                 title={editing ? "编辑观察公司" : "加入观察公司"}
               >
                 <form
@@ -810,31 +790,28 @@ export function BuyWatch({
                   {!editing && holdings.length > 0 && (
                     <label>
                       从已有持仓选择
-                      <select
-                        aria-label="从已有持仓选择"
-                        value=""
-                        onChange={(e) => {
-                          const h = holdings.find(
-                            (h) => h.id === e.target.value,
-                          );
+                      <Sel
+                        label="从已有持仓选择"
+                        v=""
+                        on={(v) => {
+                          const h = holdings.find((x) => x.id === v);
                           if (h) {
                             setForm({
                               ...form,
-                              symbol: canonical(h.symbol),
+                              symbol: Pres.canonical(h.symbol),
                               name: h.name,
                             });
                             setDirty(true);
                             onEdited();
                           }
                         }}
-                      >
-                        <option value="">手动填写或选择持仓</option>
-                        {holdings.map((h) => (
-                          <option key={h.id} value={h.id}>
-                            {h.name} · {h.symbol}
-                          </option>
-                        ))}
-                      </select>
+                        opts={[
+                          ["", "手动填写或选择持仓"],
+                          ...holdings.map(
+                            (h) => [h.id, `${h.name} · ${h.symbol}`] as const,
+                          ),
+                        ]}
+                      />
                     </label>
                   )}
                   <div className="form-grid">
@@ -861,7 +838,8 @@ export function BuyWatch({
                   </div>
                   <label>
                     我认可它的理由
-                    <Input.TextArea
+                    <textarea
+                      className="ui-input"
                       rows={5}
                       maxLength={2000}
                       disabled={busy}

@@ -1,24 +1,14 @@
 //! Persistence adapters for the narrow capabilities consumed by AI use cases.
-use crate::{
-    models::{
-        connection::ModelConfig,
-        daily::HistoryQuery,
-        daily_review::{
-            DailyReviewFeedItem, DailyReviewFeedQuery, DailyReviewPortfolioSummary, DailyReviewRun,
-            DailyReviewScope, DailyReviewSettings, DailyReviewUserContext, ReviewTrackedAsset,
-            ReviewWatchSignal,
-        },
-        provider::ModelProviderKind,
-    },
-    ports::ai_account::{DailyReviewAccount, ModelConfiguration, ModelSettingsStore},
-    AppResult,
+use super::settings::ai::AiSetting;
+use crate::db::Database;
+use crate::models::{
+    connection::ModelConfig, daily::HistoryQuery, daily_review as dr, provider::ModelProviderKind,
+    watch::WatchStatus,
 };
-use {super::settings::ai::AiSetting, crate::db::Database};
-
+use crate::ports::ai_account::{DailyReviewAccount, ModelConfiguration, ModelSettingsStore};
+use crate::AppResult;
 impl ModelConfiguration for Database {
-    fn model_config(&self) -> AppResult<ModelConfig> {
-        Database::model_config(self)
-    }
+    fwd! { Database; fn model_config(&self) -> AppResult<ModelConfig>; }
     fn model_source(&self) -> AppResult<Option<String>> {
         self.ai_setting(AiSetting::Source)
     }
@@ -36,20 +26,10 @@ impl ModelConfiguration for Database {
     }
 }
 impl ModelSettingsStore for Database {
-    fn revision(&self) -> AppResult<String> {
-        Database::revision(self)
-    }
-    fn save_model_configuration(
-        &self,
-        provider: ModelProviderKind,
-        base_url: &str,
-        model: &str,
-        api_key: Option<&str>,
-    ) -> AppResult<()> {
-        Database::save_model_configuration(self, provider, base_url, model, api_key)
-    }
-    fn save_server_model(&self, model: &str) -> AppResult<()> {
-        Database::save_server_model(self, model)
+    fwd! { Database;
+        fn revision(&self) -> AppResult<String>;
+        fn save_model_configuration(&self, p: ModelProviderKind, u: &str, m: &str, k: Option<&str>) -> AppResult<()>;
+        fn save_server_model(&self, m: &str) -> AppResult<()>;
     }
     fn set_bridge_id(&self, id: &str) -> AppResult<()> {
         self.set_ai_setting(AiSetting::Bridge, id)
@@ -61,16 +41,37 @@ impl ModelSettingsStore for Database {
         self.remove_model_secret()
     }
 }
-
-impl DailyReviewAccount for Database {
-    fn daily_review_settings(&self) -> AppResult<DailyReviewSettings> {
-        Database::daily_review_settings(self)
+fn tracked(
+    h: &crate::models::portfolio::Holding,
+    mv: Option<f64>,
+    weight: Option<f64>,
+    change: &str,
+) -> dr::ReviewTrackedAsset {
+    dr::ReviewTrackedAsset {
+        symbol: h.symbol.clone(),
+        name: h.name.clone(),
+        asset_class: h.asset_class.clone(),
+        in_portfolio: true,
+        currency: h.currency.clone(),
+        market_value: mv,
+        weight_pct: weight,
+        unrealized_pnl_pct: (h.cost_basis > 0.0)
+            .then(|| ((h.market_value - h.cost_basis) / h.cost_basis) * 100.0),
+        change_kind: change.into(),
+        valuation_date: h.valuation_date.clone(),
+        ..Default::default()
     }
-    fn save_daily_review_settings(
-        &self,
-        settings: &DailyReviewSettings,
-    ) -> AppResult<DailyReviewSettings> {
-        Database::save_daily_review_settings(self, settings)
+}
+impl DailyReviewAccount for Database {
+    fwd! { Database;
+        fn daily_review_settings(&self) -> AppResult<dr::DailyReviewSettings>;
+        fn save_daily_review_settings(&self, s: &dr::DailyReviewSettings) -> AppResult<dr::DailyReviewSettings>;
+        fn daily_review_runs(&self, limit: usize) -> AppResult<Vec<dr::DailyReviewRun>>;
+        fn has_daily_review_for_day(&self, d: &str) -> AppResult<bool>;
+        fn daily_review_unread_count(&self) -> AppResult<usize>;
+        fn daily_review_items(&self, q: &dr::DailyReviewFeedQuery) -> AppResult<(Vec<dr::DailyReviewFeedItem>, bool, Option<String>)>;
+        fn save_daily_review_run(&self, r: &dr::DailyReviewRun, items: &[dr::DailyReviewFeedItem]) -> AppResult<()>;
+        fn mark_daily_review_read(&self, id: Option<&str>, all: bool) -> AppResult<usize>;
     }
     fn daily_review_timezone(&self) -> AppResult<String> {
         Ok(Database::daily_history(
@@ -82,39 +83,12 @@ impl DailyReviewAccount for Database {
         )?
         .timezone)
     }
-    fn daily_review_runs(&self, limit: usize) -> AppResult<Vec<DailyReviewRun>> {
-        Database::daily_review_runs(self, limit)
-    }
-    fn has_daily_review_for_day(&self, review_day: &str) -> AppResult<bool> {
-        Database::has_daily_review_for_day(self, review_day)
-    }
-    fn daily_review_unread_count(&self) -> AppResult<usize> {
-        Database::daily_review_unread_count(self)
-    }
-    fn daily_review_items(
-        &self,
-        query: &DailyReviewFeedQuery,
-    ) -> AppResult<(Vec<DailyReviewFeedItem>, bool, Option<String>)> {
-        Database::daily_review_items(self, query)
-    }
-    fn save_daily_review_run(
-        &self,
-        run: &DailyReviewRun,
-        items: &[DailyReviewFeedItem],
-    ) -> AppResult<()> {
-        Database::save_daily_review_run(self, run, items)
-    }
-    fn mark_daily_review_read(&self, id: Option<&str>, all: bool) -> AppResult<usize> {
-        Database::mark_daily_review_read(self, id, all)
-    }
     fn daily_review_context(
         &self,
         requested_day: Option<chrono::NaiveDate>,
-        scope: DailyReviewScope,
-    ) -> AppResult<DailyReviewUserContext> {
+        scope: dr::DailyReviewScope,
+    ) -> AppResult<dr::DailyReviewUserContext> {
         use chrono::{Days, NaiveDate};
-        use std::collections::BTreeMap;
-
         let history = Database::daily_history(
             self,
             &HistoryQuery {
@@ -127,210 +101,157 @@ impl DailyReviewAccount for Database {
                 .with_timezone(&chrono_tz::Asia::Shanghai)
                 .date_naive()
         });
-        let review_date =
+        let rdate =
             requested_day.unwrap_or_else(|| today.checked_sub_days(Days::new(1)).unwrap_or(today));
-        let review_day = review_date.to_string();
-
-        let target_record = history
+        let rday = rdate.to_string();
+        let target = history
             .records
             .iter()
-            .find(|r| r.day == review_day)
-            .or_else(|| history.records.iter().find(|r| r.day <= review_day))
+            .find(|r| r.day == rday)
+            .or_else(|| history.records.iter().find(|r| r.day <= rday))
             .or_else(|| history.records.first());
-        let prev_record =
-            target_record.and_then(|target| history.records.iter().find(|r| r.day < target.day));
-
-        let portfolio = target_record.map(|record| {
-            let prev_total = prev_record
-                .and_then(|p| (p.base_currency == record.base_currency).then_some(p.total_assets))
+        let prev = target.and_then(|t| history.records.iter().find(|r| r.day < t.day));
+        let portfolio = target.map(|rec| {
+            let pt = prev
+                .and_then(|p| (p.base_currency == rec.base_currency).then_some(p.total_assets))
                 .flatten()
                 .filter(|v| *v > 0.0);
-            let change_pct = record
-                .previous_day_change
-                .zip(prev_total)
-                .map(|(delta, prev)| (delta / prev) * 100.0);
-            DailyReviewPortfolioSummary {
-                review_day: record.day.clone(),
-                base_currency: record.base_currency.clone(),
-                total_assets: record.total_assets,
-                net_assets: record.net_assets,
-                previous_day_change: record.previous_day_change,
-                previous_day_change_pct: change_pct,
-                carried: record.carried,
-                missing_fx: record.missing_fx.clone(),
+            dr::DailyReviewPortfolioSummary {
+                review_day: rec.day.clone(),
+                base_currency: rec.base_currency.clone(),
+                total_assets: rec.total_assets,
+                net_assets: rec.net_assets,
+                previous_day_change: rec.previous_day_change,
+                previous_day_change_pct: rec
+                    .previous_day_change
+                    .zip(pt)
+                    .map(|(d, p)| (d / p) * 100.0),
+                carried: rec.carried,
+                missing_fx: rec.missing_fx.clone(),
             }
         });
-
         let snapshot = Database::snapshot(self)?;
-        let total_base = target_record
+        let total_base = target
             .and_then(|r| r.total_assets)
             .filter(|v| *v > 0.0)
             .or_else(|| {
                 (snapshot.valuation_status.comparable && snapshot.total_value > 0.0)
                     .then_some(snapshot.total_value)
             });
-
-        let mut by_key = BTreeMap::<String, ReviewTrackedAsset>::new();
-
-        if let Some(record) = target_record {
-            for asset in &record.assets {
-                if asset.holding.asset_class == "现金" && asset.holding.market_value <= 0.0 {
+        let key_of = |sym: &str, id: &str| {
+            if !sym.trim().is_empty() {
+                sym.trim().to_ascii_uppercase()
+            } else {
+                format!("id:{id}")
+            }
+        };
+        let mut by_key = std::collections::BTreeMap::<String, dr::ReviewTrackedAsset>::new();
+        if let Some(rec) = target {
+            for a in &rec.assets {
+                if (a.holding.asset_class == "现金" && a.holding.market_value <= 0.0)
+                    || (a.removed && a.change_kind != "removed")
+                {
                     continue;
                 }
-                if asset.removed && asset.change_kind != "removed" {
-                    continue;
-                }
-                let prev_value = prev_record
+                let prev_val = prev
                     .and_then(|p| {
                         p.assets
                             .iter()
-                            .find(|a| a.holding.id == asset.holding.id && !a.removed)
+                            .find(|x| x.holding.id == a.holding.id && !x.removed)
                     })
-                    .and_then(|a| a.base_value)
+                    .and_then(|x| x.base_value)
                     .filter(|v| *v > 0.0);
-                let day_change_pct = asset
-                    .previous_day_change
-                    .zip(prev_value)
-                    .map(|(delta, prev)| (delta / prev) * 100.0);
-                let weight_pct = asset
-                    .base_value
-                    .zip(total_base)
-                    .map(|(v, t)| (v / t) * 100.0);
-                let unrealized_pnl_pct = (asset.holding.cost_basis > 0.0).then(|| {
-                    ((asset.holding.market_value - asset.holding.cost_basis)
-                        / asset.holding.cost_basis)
-                        * 100.0
-                });
-                let key = if !asset.holding.symbol.trim().is_empty() {
-                    asset.holding.symbol.trim().to_ascii_uppercase()
-                } else {
-                    format!("id:{}", asset.holding.id)
+                let weight = a.base_value.zip(total_base).map(|(v, t)| (v / t) * 100.0);
+                let add = |dst: &mut Option<f64>, src: Option<f64>| {
+                    if let (Some(x), Some(y)) = (*dst, src) {
+                        *dst = Some(x + y);
+                    }
                 };
                 by_key
-                    .entry(key)
-                    .and_modify(|existing| {
-                        existing.in_portfolio = true;
-                        if let (Some(a), Some(b)) = (existing.market_value, asset.base_value) {
-                            existing.market_value = Some(a + b);
-                        }
-                        if let (Some(a), Some(b)) = (existing.weight_pct, weight_pct) {
-                            existing.weight_pct = Some(a + b);
-                        }
-                        if let (Some(a), Some(b)) =
-                            (existing.day_change_amount, asset.previous_day_change)
-                        {
-                            existing.day_change_amount = Some(a + b);
-                        }
+                    .entry(key_of(&a.holding.symbol, &a.holding.id))
+                    .and_modify(|e| {
+                        e.in_portfolio = true;
+                        add(&mut e.market_value, a.base_value);
+                        add(&mut e.weight_pct, weight);
+                        add(&mut e.day_change_amount, a.previous_day_change);
                     })
-                    .or_insert(ReviewTrackedAsset {
-                        symbol: asset.holding.symbol.clone(),
-                        name: asset.holding.name.clone(),
-                        asset_class: asset.holding.asset_class.clone(),
-                        in_portfolio: true,
-                        in_watchlist: false,
-                        currency: asset.holding.currency.clone(),
-                        market_value: asset.base_value.or(Some(asset.holding.market_value)),
-                        weight_pct,
-                        unrealized_pnl_pct,
-                        day_change_amount: asset.previous_day_change,
-                        day_change_pct,
-                        pct_point_change: asset.pct_point_change,
-                        change_kind: asset.change_kind.clone(),
-                        valuation_date: asset.holding.valuation_date.clone(),
+                    .or_insert_with(|| dr::ReviewTrackedAsset {
+                        day_change_amount: a.previous_day_change,
+                        day_change_pct: a
+                            .previous_day_change
+                            .zip(prev_val)
+                            .map(|(d, p)| (d / p) * 100.0),
+                        pct_point_change: a.pct_point_change,
+                        ..tracked(
+                            &a.holding,
+                            a.base_value.or(Some(a.holding.market_value)),
+                            weight,
+                            &a.change_kind,
+                        )
                     });
             }
         } else {
-            for holding in &snapshot.holdings {
-                if holding.market_value <= 0.0 && holding.quantity == Some(0.0) {
-                    continue;
-                }
-                let key = if !holding.symbol.trim().is_empty() {
-                    holding.symbol.trim().to_ascii_uppercase()
-                } else {
-                    format!("id:{}", holding.id)
-                };
-                let unrealized_pnl_pct = (holding.cost_basis > 0.0).then(|| {
-                    ((holding.market_value - holding.cost_basis) / holding.cost_basis) * 100.0
-                });
-                by_key.entry(key).or_insert(ReviewTrackedAsset {
-                    symbol: holding.symbol.clone(),
-                    name: holding.name.clone(),
-                    asset_class: holding.asset_class.clone(),
-                    in_portfolio: true,
-                    in_watchlist: false,
-                    currency: holding.currency.clone(),
-                    market_value: Some(holding.market_value),
-                    weight_pct: total_base.map(|t| (holding.market_value / t) * 100.0),
-                    unrealized_pnl_pct,
-                    day_change_amount: None,
-                    day_change_pct: None,
-                    pct_point_change: None,
-                    change_kind: "baseline".into(),
-                    valuation_date: holding.valuation_date.clone(),
+            for h in snapshot
+                .holdings
+                .iter()
+                .filter(|h| h.market_value > 0.0 || h.quantity != Some(0.0))
+            {
+                by_key.entry(key_of(&h.symbol, &h.id)).or_insert_with(|| {
+                    tracked(
+                        h,
+                        Some(h.market_value),
+                        total_base.map(|t| (h.market_value / t) * 100.0),
+                        "baseline",
+                    )
                 });
             }
         }
-
         let mut watch_signals = Vec::new();
-        if matches!(scope, DailyReviewScope::HoldingsAndWatch) {
-            if let Ok(board) = Database::watch_board(self, review_date) {
+        if matches!(scope, dr::DailyReviewScope::HoldingsAndWatch) {
+            if let Ok(board) = Database::watch_board(self, rdate) {
                 for row in board.rows {
-                    let symbol = row.entry.input.symbol.clone();
-                    let name = row.entry.input.name.clone();
+                    let (symbol, name) = (row.entry.input.symbol, row.entry.input.name);
                     by_key
                         .entry(symbol.to_ascii_uppercase())
-                        .and_modify(|existing| existing.in_watchlist = true)
-                        .or_insert(ReviewTrackedAsset {
+                        .and_modify(|e| e.in_watchlist = true)
+                        .or_insert_with(|| dr::ReviewTrackedAsset {
                             symbol: symbol.clone(),
                             name: name.clone(),
                             asset_class: "股票".into(),
-                            in_portfolio: false,
                             in_watchlist: true,
                             currency: "CNY".into(),
-                            market_value: None,
-                            weight_pct: None,
-                            unrealized_pnl_pct: None,
-                            day_change_amount: None,
-                            day_change_pct: None,
-                            pct_point_change: None,
                             change_kind: "watch".into(),
                             valuation_date: row
                                 .latest
                                 .as_ref()
                                 .map(|o| o.observed_on.clone())
                                 .unwrap_or_default(),
+                            ..Default::default()
                         });
                     if let Some(obs) = row.latest {
-                        let status_text = match obs.status {
-                            crate::models::watch::WatchStatus::Attention => "满足买点观察条件",
-                            crate::models::watch::WatchStatus::Waiting => "观察等待中",
-                            crate::models::watch::WatchStatus::Incomplete => "数据待补齐",
+                        let st = match obs.status {
+                            WatchStatus::Attention => "满足买点观察条件",
+                            WatchStatus::Waiting => "观察等待中",
+                            WatchStatus::Incomplete => "数据待补齐",
                         };
-                        let yield_text = obs
+                        let y = obs
                             .yield_pct
-                            .map(|y| format!("TTM股息率 {y:.2}%"))
-                            .unwrap_or_else(|| "股息率待定".into());
-                        let price_text = obs
+                            .map_or_else(|| "股息率待定".into(), |v| format!("TTM股息率 {v:.2}%"));
+                        let p = obs
                             .price
-                            .map(|p| format!("收盘价 {p:.2}"))
-                            .unwrap_or_default();
-                        watch_signals.push(ReviewWatchSignal {
+                            .map_or_else(String::new, |v| format!("收盘价 {v:.2}"));
+                        watch_signals.push(dr::ReviewWatchSignal {
                             symbol,
                             name,
                             day: obs.observed_on,
-                            alert: row.alert
-                                || matches!(
-                                    obs.status,
-                                    crate::models::watch::WatchStatus::Attention
-                                ),
-                            summary: format!("{status_text}（{price_text}，{yield_text}）"),
+                            alert: row.alert || matches!(obs.status, WatchStatus::Attention),
+                            summary: format!("{st}（{p}，{y}）"),
                         });
                     }
                 }
             }
         }
-
-        let mut tracked_assets: Vec<ReviewTrackedAsset> = by_key.into_values().collect();
+        let mut tracked_assets: Vec<_> = by_key.into_values().collect();
         tracked_assets.sort_by(|a, b| {
             b.in_portfolio
                 .cmp(&a.in_portfolio)
@@ -341,11 +262,10 @@ impl DailyReviewAccount for Database {
                 })
                 .then_with(|| a.symbol.cmp(&b.symbol))
         });
-
-        Ok(DailyReviewUserContext {
+        Ok(dr::DailyReviewUserContext {
             timezone: history.timezone,
             today: history.today,
-            review_day,
+            review_day: rday,
             portfolio,
             tracked_assets,
             watch_signals,

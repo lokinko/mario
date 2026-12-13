@@ -15,11 +15,9 @@ export async function saveDownload(
     window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 }
-
 export function saveTextDownload(name: string, text: string, mimeType: string) {
   return saveDownload(name, new TextEncoder().encode(text), mimeType);
 }
-
 export function saveAttachmentDownload(file: {
   name: string;
   dataBase64: string;

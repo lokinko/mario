@@ -1,6 +1,3 @@
-import { currentSession } from "../../lib/webSession";
-import { Callout } from "../../components/Callout";
-import { Button, Input } from "antd";
 import {
   createContext,
   Fragment,
@@ -10,31 +7,256 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import {
-  ArrowRight,
-  BookOpen,
-  LoaderCircle,
-  LogOut,
-  UserRound,
-  UsersRound,
-} from "lucide-react";
-import {
-  forgetWebAccount,
-  savedWebAccounts,
-  setWebToken,
-  switchWebAccount,
-  webToken,
-  type WebAccount,
-} from "../../lib/webSession";
+import * as I from "lucide-react";
+import { probeService } from "../../api/account";
+import { Act, Button, Callout, Input } from "../../components/ui";
+import * as Svc from "../../lib/service";
 import { requestJson } from "../../lib/transport";
-import { serviceUrl, serviceUrlStorageKey } from "../../lib/service";
-
-import { OpenAiSignIn } from "./OpenAiSignIn";
-import { ServerAddress } from "./ServerAddress";
-import { completeOpenAiSignIn, type OpenAiLoginResult } from "./openaiLogin";
-
+import * as WS from "../../lib/webSession";
+interface MarioLoginSession {
+  token: string;
+  userId: string;
+  email: string;
+  expiresAt: number;
+}
+interface OpenAiLoginResult {
+  session: MarioLoginSession | null;
+  linked: boolean;
+  returnSearch?: string;
+}
+const sameOriginApi = () => {
+  const base = Svc.serviceUrl();
+  if (new URL(base, window.location.href).origin !== window.location.origin)
+    throw new Error("ChatGPT 网站登录需要从同源部署的 Mario 页面发起。");
+  return base;
+};
+async function openAiSignIn(link: boolean, signal: AbortSignal) {
+  const base = sameOriginApi(),
+    tok = WS.webToken();
+  if (link && !tok) throw new Error("请先登录 Mario，再关联 ChatGPT。");
+  const { url } = await requestJson<{ url: string }>(
+    `${base}/auth/openai/start`,
+    {
+      method: "POST",
+      signal,
+      headers: {
+        "Content-Type": "application/json",
+        ...(link ? { Authorization: `Bearer ${tok}` } : {}),
+      },
+      body: JSON.stringify({ link }),
+    },
+  );
+  signal.throwIfAborted();
+  if (WS.webToken() !== tok || Svc.serviceUrl() !== base)
+    throw new Error("Mario 账号已切换，请重新发起 ChatGPT 登录。");
+  const target = new URL(url);
+  if (target.origin !== "https://auth.openai.com")
+    throw new Error("授权地址不属于 OpenAI。");
+  sessionStorage.setItem(
+    `mario.openai-login:${base}`,
+    JSON.stringify({
+      token: tok,
+      createdAt: Date.now(),
+      returnSearch: window.location.search,
+    }),
+  );
+  return target.href;
+}
+async function completeOpenAiSignIn(): Promise<OpenAiLoginResult> {
+  const base = sameOriginApi(),
+    key = `mario.openai-login:${base}`;
+  let ctx: {
+    token?: string;
+    createdAt?: number;
+    returnSearch?: unknown;
+  } | null = null;
+  try {
+    ctx = JSON.parse(sessionStorage.getItem(key) || "null");
+  } catch {}
+  sessionStorage.removeItem(key);
+  if (
+    !ctx ||
+    ctx.token !== WS.webToken() ||
+    !Number.isFinite(ctx.createdAt) ||
+    Date.now() - ctx.createdAt! > 600000
+  )
+    throw new Error("Mario 账号已切换或登录上下文已过期，请重新登录。");
+  const res = await requestJson<OpenAiLoginResult>(
+    `${base}/auth/openai/complete`,
+    { method: "POST" },
+  );
+  if (ctx.token !== WS.webToken() || base !== Svc.serviceUrl())
+    throw new Error("Mario 账号已切换，请重新登录。");
+  if (res.linked === true && res.session === null) return res;
+  const s = res.session as MarioLoginSession | null;
+  if (
+    res.linked === false &&
+    s &&
+    typeof s.token === "string" &&
+    /^[a-f0-9]{64}$/.test(s.token) &&
+    typeof s.userId === "string" &&
+    s.userId.length > 0 &&
+    s.userId.length <= 100 &&
+    typeof s.email === "string" &&
+    s.email.length <= 254 &&
+    Number.isFinite(s.expiresAt) &&
+    s.expiresAt * 1000 > Date.now()
+  )
+    return {
+      session: s,
+      linked: false,
+      returnSearch:
+        typeof ctx.returnSearch === "string" ? ctx.returnSearch : undefined,
+    };
+  throw new Error("登录返回结果无效，请重新登录。");
+}
+function OpenAiSignIn({ link = false, disabled = false }) {
+  const [enabled, setEnabled] = useState(false),
+    [busy, setBusy] = useState(false),
+    [msg, setMsg] = useState("");
+  const ctrl = useRef<AbortController | null>(null),
+    alive = useRef(false);
+  useEffect(() => {
+    alive.current = true;
+    const ac = new AbortController();
+    if (
+      new URL(Svc.serviceUrl(), window.location.href).origin ===
+      window.location.origin
+    )
+      void requestJson<{ enabled: boolean }>(
+        `${Svc.serviceUrl()}/auth/openai/config`,
+        { signal: ac.signal },
+      )
+        .then((v) => !ac.signal.aborted && setEnabled(v.enabled === true))
+        .catch(() => {});
+    return () => {
+      alive.current = false;
+      ac.abort();
+      ctrl.current?.abort();
+    };
+  }, []);
+  if (!enabled) return null;
+  return (
+    <div className="form-grid single-column">
+      <Act
+        c="secondary siwc-button"
+        data-oai-siwc-button=""
+        d={disabled || busy}
+        on={async () => {
+          const cur = (ctrl.current = new AbortController());
+          setBusy(true);
+          setMsg("");
+          try {
+            const url = await openAiSignIn(link, cur.signal);
+            if (alive.current && !cur.signal.aborted)
+              window.location.assign(url);
+          } catch (e) {
+            if (alive.current && !cur.signal.aborted)
+              setMsg(
+                e instanceof Error ? e.message : "ChatGPT 登录失败，请重试。",
+              );
+          } finally {
+            if (alive.current) setBusy(false);
+          }
+        }}
+      >
+        <span className="siwc-mark" aria-hidden="true" />
+        <span>
+          {busy
+            ? "等待 ChatGPT 授权…"
+            : link
+              ? "关联 ChatGPT 登录"
+              : "Continue with ChatGPT"}
+        </span>
+      </Act>
+      <small>仅用于 Mario 账号登录与关联；模型订阅授权单独开通。</small>
+      {msg && <p role="status">{msg}</p>}
+    </div>
+  );
+}
+export function ServerAddress({
+  onSwitched = () => window.location.reload(),
+}: {
+  onSwitched?: () => void;
+}) {
+  const [editing, setEditing] = useState(false),
+    [value, setValue] = useState(Svc.serviceUrl),
+    [busy, setBusy] = useState(false),
+    [error, setError] = useState("");
+  const apply = async (next: string | null) => {
+    if (busy) return;
+    setError("");
+    let target: string;
+    try {
+      target = Svc.normalizeServiceUrl(next ?? Svc.defaultServiceUrl());
+    } catch (e) {
+      return setError(e instanceof Error ? e.message : String(e));
+    }
+    if (!window.confirm("切换服务器会重新加载页面，未保存的输入将丢失。"))
+      return;
+    setBusy(true);
+    try {
+      await probeService(target);
+      Svc.setServiceUrl(next === null ? null : target);
+      onSwitched();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+      setBusy(false);
+    }
+  };
+  const cancel = () => (
+    setEditing(false),
+    setValue(Svc.serviceUrl()),
+    setError("")
+  );
+  return (
+    <div className="server-address">
+      <span>服务器地址</span>
+      {editing ? (
+        <div className="server-address-edit">
+          <input
+            aria-label="服务器地址"
+            value={value}
+            disabled={busy}
+            autoFocus
+            placeholder="https://example.com/api"
+            onChange={(e) => setValue(e.target.value)}
+            onKeyDown={(e) =>
+              e.key === "Enter"
+                ? (e.preventDefault(), void apply(value))
+                : e.key === "Escape" && cancel()
+            }
+          />
+          <Act
+            c="primary"
+            d={busy || !value.trim()}
+            on={() => void apply(value)}
+          >
+            {busy ? "连接中…" : "保存并重新连接"}
+          </Act>
+          <Act c="text-button" d={busy} on={cancel}>
+            取消
+          </Act>
+        </div>
+      ) : (
+        <div className="server-address-current">
+          <code>{Svc.serviceUrl()}</code>
+          <Act c="text-button" on={() => setEditing(true)}>
+            修改
+          </Act>
+          {Svc.hasCustomServiceUrl() && (
+            <Act c="text-button" d={busy} on={() => void apply(null)}>
+              恢复默认
+            </Act>
+          )}
+        </div>
+      )}
+      {error && <Callout tone="danger">{error}</Callout>}
+    </div>
+  );
+}
 const AccountAccess = createContext<{
-  accounts: WebAccount[];
+  accounts: WS.WebAccount[];
   connected: string;
   picking: boolean;
   openPicker: () => void;
@@ -44,53 +266,39 @@ const AccountAccess = createContext<{
   disconnect: () => void;
   busy: boolean;
 } | null>(null);
-
-function SavedAccounts({
-  accounts,
-  currentToken,
-  busy,
-  onSelect,
-}: {
-  accounts: WebAccount[];
+const SavedAccounts = (p: {
+  accounts: WS.WebAccount[];
   currentToken?: string;
   busy: boolean;
-  onSelect: (token: string) => void;
-}) {
-  return (
-    <div
-      className="form-grid single-column"
-      role="group"
-      aria-label="已登录账号"
-    >
-      {accounts.map((account) => (
-        <button
-          type="button"
-          className="secondary"
-          key={account.token}
-          disabled={busy || currentToken === account.token}
-          onClick={() => onSelect(account.token)}
-        >
-          <UsersRound size={16} />
-          {currentToken === account.token ? "当前账号：" : "切换到 "}
-          {account.email || "已有账号"}
-        </button>
-      ))}
-    </div>
-  );
-}
-
+  onSelect: (t: string) => void;
+}) => (
+  <div className="form-grid single-column" role="group" aria-label="已登录账号">
+    {p.accounts.map((a) => (
+      <Act
+        key={a.token}
+        c="secondary"
+        d={p.busy || p.currentToken === a.token}
+        on={() => p.onSelect(a.token)}
+      >
+        <I.UsersRound size={16} />
+        {p.currentToken === a.token ? "当前账号：" : "切换到 "}
+        {a.email || "已有账号"}
+      </Act>
+    ))}
+  </div>
+);
 export function AccountSettings() {
-  const account = useContext(AccountAccess);
-  if (!account) return null;
-  const currentEmail = account.accounts.find(
-    (item) => item.token === account.connected,
+  const acc = useContext(AccountAccess);
+  if (!acc) return null;
+  const currentEmail = acc.accounts.find(
+    (item) => item.token === acc.connected,
   )?.email;
   return (
     <section className="panel form-panel account-panel" aria-label="账号">
       <div className="panel-title">
         <div className="account-identity">
           <h2>
-            <UserRound size={16} />
+            <I.UserRound size={16} />
             账号
           </h2>
           {currentEmail && (
@@ -98,65 +306,44 @@ export function AccountSettings() {
           )}
         </div>
         <div className="account-actions">
-          {!account.picking && (
-            <button
-              type="button"
-              className="secondary"
-              disabled={account.busy}
-              onClick={account.openPicker}
-            >
-              <UsersRound size={16} />
+          {!acc.picking && (
+            <Act c="secondary" d={acc.busy} on={acc.openPicker}>
+              <I.UsersRound size={16} />
               切换账号
-            </button>
+            </Act>
           )}
-          <button
-            type="button"
-            className="secondary"
-            disabled={account.busy}
-            onClick={account.disconnect}
-          >
-            {account.busy ? (
-              <LoaderCircle size={16} className="spin" />
+          <Act c="secondary" d={acc.busy} on={acc.disconnect}>
+            {acc.busy ? (
+              <I.LoaderCircle size={16} className="spin" />
             ) : (
-              <LogOut size={16} />
+              <I.LogOut size={16} />
             )}
             退出账号
-          </button>
+          </Act>
         </div>
       </div>
-      <OpenAiSignIn link disabled={account.busy} />
-      {account.picking && (
+      <OpenAiSignIn link disabled={acc.busy} />
+      {acc.picking && (
         <>
           <SavedAccounts
-            accounts={account.accounts}
-            currentToken={account.connected}
-            busy={account.busy}
-            onSelect={account.selectAccount}
+            accounts={acc.accounts}
+            currentToken={acc.connected}
+            busy={acc.busy}
+            onSelect={acc.selectAccount}
           />
           <div className="form-actions">
-            <button
-              type="button"
-              className="secondary"
-              disabled={account.busy}
-              onClick={account.addAccount}
-            >
+            <Act c="secondary" d={acc.busy} on={acc.addAccount}>
               登录其他账号
-            </button>
-            <button
-              type="button"
-              className="text-button"
-              disabled={account.busy}
-              onClick={account.closePicker}
-            >
+            </Act>
+            <Act c="text-button" d={acc.busy} on={acc.closePicker}>
               取消切换
-            </button>
+            </Act>
           </div>
         </>
       )}
     </section>
   );
 }
-
 export function WebAccess({
   children,
   publicPreviewHref,
@@ -166,40 +353,52 @@ export function WebAccess({
   publicPreviewHref?: string;
   onPreload?: () => void;
 }) {
-  const [connected, setConnected] = useState(webToken);
-  const [accounts, setAccounts] = useState(savedWebAccounts);
-  const [picking, setPicking] = useState(false);
-  const [addingAccount, setAddingAccount] = useState(false);
-  const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
-  const [register, setRegister] = useState(false);
-  const [error, setError] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [notice, setNotice] = useState("");
+  const [connected, setConnected] = useState(WS.webToken),
+    [accounts, setAccounts] = useState(WS.savedWebAccounts),
+    [picking, setPicking] = useState(false),
+    [adding, setAdding] = useState(false),
+    [register, setRegister] = useState(false),
+    [email, setEmail] = useState(""),
+    [password, setPassword] = useState(""),
+    [error, setError] = useState(""),
+    [notice, setNotice] = useState(""),
+    [busy, setBusy] = useState(false);
   const [openAiReturn] = useState(() =>
     new URLSearchParams(window.location.hash.slice(1)).get("openai-login"),
   );
   const [completingOpenAi, setCompletingOpenAi] = useState(
     openAiReturn === "complete",
   );
-  const openAiCompletion = useRef<Promise<OpenAiLoginResult> | null>(null);
-  const disconnecting = useRef(false);
+  const openAiDone = useRef<Promise<OpenAiLoginResult> | null>(null),
+    disconnecting = useRef(false);
+  const resetCreds = () => (
+    setEmail(""),
+    setPassword(""),
+    setRegister(false),
+    setError("")
+  );
+  const applySession = (token: string | undefined) => {
+    WS.currentSession().acceptRevision();
+    WS.currentSession().blockStaleWrites(false);
+    resetCreds();
+    setConnected(token);
+    setAccounts(WS.savedWebAccounts());
+    setAdding(false);
+    setPicking(false);
+  };
   useEffect(() => {
     if (!openAiReturn) return;
     history.replaceState(null, "", location.pathname + location.search);
-    if (openAiReturn !== "complete") {
-      setError(
+    if (openAiReturn !== "complete")
+      return setError(
         openAiReturn === "conflict"
           ? "邮箱或 ChatGPT 身份已有账号关联。请先用原 Mario 账号登录，再在账号设置关联或核对。"
           : "ChatGPT 登录未完成、已取消或已过期，请重新发起。",
       );
-      return;
-    }
     let disposed = false;
     setBusy(true);
-    // React StrictMode reattaches to the same one-use completion request.
-    openAiCompletion.current ??= completeOpenAiSignIn();
-    void openAiCompletion.current
+    openAiDone.current ??= completeOpenAiSignIn();
+    void openAiDone.current
       .then(
         ({ session, returnSearch }) => {
           if (disposed) return;
@@ -209,63 +408,37 @@ export function WebAccess({
               url.search = returnSearch;
               history.replaceState(null, "", url);
             }
-            setWebToken(session.token, session.expiresAt, session);
-            resetAccountState();
-            setConnected(session.token);
-            setAccounts(savedWebAccounts());
-            setAddingAccount(false);
-            setPicking(false);
+            WS.setWebToken(session.token, session.expiresAt, session);
+            applySession(session.token);
           } else
             setNotice("已关联 ChatGPT，下次可直接使用 ChatGPT 登录 Mario。");
         },
-        () => {
-          if (!disposed)
-            setError(
-              "无法完成 ChatGPT 登录交接，账号可能已切换或交接已过期，请重新登录。",
-            );
-        },
+        () =>
+          !disposed &&
+          setError(
+            "无法完成 ChatGPT 登录交接，账号可能已切换或交接已过期，请重新登录。",
+          ),
       )
-      .finally(() => {
-        if (!disposed) {
-          setBusy(false);
-          setCompletingOpenAi(false);
-        }
-      });
+      .finally(() => !disposed && (setBusy(false), setCompletingOpenAi(false)));
     return () => {
       disposed = true;
     };
   }, []);
-  const resetAccountState = () => {
-    currentSession().acceptRevision();
-    currentSession().blockStaleWrites(false);
-    setEmail("");
-    setPassword("");
-    setRegister(false);
-    setError("");
-  };
   const clear = () => {
-    const token = webToken();
-    if (token) forgetWebAccount(token);
-    else setWebToken();
-    resetAccountState();
-    setConnected(undefined);
-    setAccounts(savedWebAccounts());
-    setAddingAccount(false);
-    setPicking(false);
+    const t = WS.webToken();
+    if (t) WS.forgetWebAccount(t);
+    else WS.setWebToken();
+    applySession(undefined);
   };
   const selectAccount = (token: string) => {
     if (busy) return;
-    if (!switchWebAccount(token)) {
-      setAccounts(savedWebAccounts());
-      setError("该账号的登录已过期，请重新登录。");
-      return;
-    }
+    if (!WS.switchWebAccount(token))
+      return (
+        setAccounts(WS.savedWebAccounts()),
+        setError("该账号的登录已过期，请重新登录。")
+      );
     onPreload?.();
-    resetAccountState();
-    setConnected(token);
-    setAccounts(savedWebAccounts());
-    setAddingAccount(false);
-    setPicking(false);
+    applySession(token);
   };
   const disconnect = async () => {
     if (disconnecting.current || !connected) return;
@@ -273,16 +446,16 @@ export function WebAccess({
     setBusy(true);
     setError("");
     try {
-      await requestJson(`${serviceUrl()}/auth/logout`, {
+      await requestJson(`${Svc.serviceUrl()}/auth/logout`, {
         method: "POST",
         headers: { Authorization: `Bearer ${connected}` },
       });
-      const currentToken = webToken();
-      forgetWebAccount(connected);
-      if (!currentToken || currentToken === connected) clear();
-      else setAccounts(savedWebAccounts());
+      const cur = WS.webToken();
+      WS.forgetWebAccount(connected);
+      if (!cur || cur === connected) clear();
+      else setAccounts(WS.savedWebAccounts());
     } catch {
-      if (webToken() === connected)
+      if (WS.webToken() === connected)
         setError("退出失败，请联网后重试以撤销服务端会话。");
     } finally {
       disconnecting.current = false;
@@ -290,35 +463,28 @@ export function WebAccess({
     }
   };
   useEffect(() => {
-    const expire = () => {
-      clear();
-      setError("该账号的登录已过期，请重新登录，或选择其他已登录账号。");
+    const expire = () => (
+      clear(),
+      setError("该账号的登录已过期，请重新登录，或选择其他已登录账号。")
+    );
+    const restore = (e: StorageEvent) => {
+      if (e.storageArea !== localStorage) return;
+      if (e.key === Svc.serviceUrlStorageKey()) return window.location.reload();
+      const t = WS.webToken();
+      setAccounts(WS.savedWebAccounts());
+      if (t !== connected) applySession(t);
     };
     window.addEventListener("mario:session-expired", expire);
-    return () => window.removeEventListener("mario:session-expired", expire);
-  }, []);
-  useEffect(() => {
-    const restore = (event: StorageEvent) => {
-      if (event.storageArea !== localStorage) return;
-      if (event.key === serviceUrlStorageKey()) {
-        window.location.reload();
-        return;
-      }
-      const token = webToken();
-      setAccounts(savedWebAccounts());
-      if (token === connected) return;
-      resetAccountState();
-      setConnected(token);
-      setAddingAccount(false);
-      setPicking(false);
-    };
     window.addEventListener("storage", restore);
-    return () => window.removeEventListener("storage", restore);
+    return () => {
+      window.removeEventListener("mario:session-expired", expire);
+      window.removeEventListener("storage", restore);
+    };
   }, [connected]);
   useEffect(() => {
     if (connected || !onPreload) return;
-    const timer = window.setTimeout(() => onPreload(), 120);
-    return () => window.clearTimeout(timer);
+    const t = window.setTimeout(() => onPreload(), 120);
+    return () => window.clearTimeout(t);
   }, [connected, onPreload]);
   if (completingOpenAi)
     return (
@@ -326,7 +492,7 @@ export function WebAccess({
         <p role="status">正在完成 ChatGPT 登录…</p>
       </div>
     );
-  if (connected && !addingAccount)
+  if (connected && !adding)
     return (
       <AccountAccess.Provider
         value={{
@@ -335,17 +501,14 @@ export function WebAccess({
           picking,
           busy,
           disconnect: () => void disconnect(),
-          openPicker: () => {
-            setAccounts(savedWebAccounts());
-            setPicking(true);
-            setError("");
-          },
+          openPicker: () => (
+            setAccounts(WS.savedWebAccounts()),
+            setPicking(true),
+            setError("")
+          ),
           closePicker: () => setPicking(false),
           selectAccount,
-          addAccount: () => {
-            resetAccountState();
-            setAddingAccount(true);
-          },
+          addAccount: () => (resetCreds(), setAdding(true)),
         }}
       >
         {(error || notice) && (
@@ -365,6 +528,45 @@ export function WebAccess({
         <Fragment key={connected}>{children}</Fragment>
       </AccountAccess.Provider>
     );
+  const submit = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (busy) return;
+    setBusy(true);
+    setError("");
+    onPreload?.();
+    const startToken = WS.webToken(),
+      startServer = Svc.serviceUrl();
+    try {
+      const base = Svc.serviceUrl(),
+        apiUrl = new URL(base, location.href);
+      if (
+        !["localhost", "127.0.0.1", "[::1]"].includes(apiUrl.hostname) &&
+        apiUrl.protocol !== "https:"
+      )
+        throw new Error("远程访问请使用 HTTPS");
+      const res = await requestJson<{
+        token: string;
+        expiresAt: number;
+        email?: string;
+        userId?: string;
+      }>(`${base}/auth/${register ? "register" : "login"}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email, password }),
+      });
+      if (WS.webToken() !== startToken || Svc.serviceUrl() !== startServer)
+        return;
+      WS.setWebToken(res.token, res.expiresAt, {
+        email: res.email || email,
+        userId: res.userId,
+      });
+      applySession(res.token);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
   return (
     <div className="web-access">
       <header className="login-wordmark">
@@ -379,67 +581,21 @@ export function WebAccess({
       <section className="login-intro" aria-labelledby="login-intro-title">
         <h2 id="login-intro-title">个人投资工作台</h2>
         <p>跟踪关注的公司，记录真实交易，带着资料讨论投资判断。</p>
-        {publicPreviewHref && !addingAccount && (
+        {publicPreviewHref && !adding && (
           <a className="login-preview" href={publicPreviewHref}>
-            <BookOpen size={21} aria-hidden="true" />
+            <I.BookOpen size={21} aria-hidden="true" />
             <div>
               <strong>免登录查看红利观察</strong>
               <span>查 A 股历史分红与近一年股价</span>
             </div>
-            <ArrowRight size={18} aria-hidden="true" />
+            <I.ArrowRight size={18} aria-hidden="true" />
           </a>
         )}
       </section>
       <form
         className="login-form"
         aria-labelledby="login-title"
-        onSubmit={async (event) => {
-          event.preventDefault();
-          if (busy) return;
-          setBusy(true);
-          setError("");
-          onPreload?.();
-          const startingToken = webToken();
-          const startingServer = serviceUrl();
-          try {
-            const base = serviceUrl();
-            const apiUrl = new URL(base, location.href);
-            if (
-              !["localhost", "127.0.0.1", "[::1]"].includes(apiUrl.hostname) &&
-              apiUrl.protocol !== "https:"
-            )
-              throw new Error("远程访问请使用 HTTPS");
-            const result = await requestJson<{
-              token: string;
-              expiresAt: number;
-              email?: string;
-              userId?: string;
-            }>(`${base}/auth/${register ? "register" : "login"}`, {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({
-                email,
-                password,
-              }),
-            });
-            // Another tab may have switched accounts while login was in flight.
-            if (webToken() !== startingToken || serviceUrl() !== startingServer)
-              return;
-            setWebToken(result.token, result.expiresAt, {
-              email: result.email || email,
-              userId: result.userId,
-            });
-            resetAccountState();
-            setConnected(result.token);
-            setAccounts(savedWebAccounts());
-            setAddingAccount(false);
-            setPicking(false);
-          } catch (error) {
-            setError(error instanceof Error ? error.message : String(error));
-          } finally {
-            setBusy(false);
-          }
-        }}
+        onSubmit={(e) => void submit(e)}
       >
         <h1 id="login-title">{register ? "创建 mario 账号" : "登录 mario"}</h1>
         <OpenAiSignIn disabled={busy} />
@@ -463,7 +619,8 @@ export function WebAccess({
         </label>
         <label>
           密码
-          <Input.Password
+          <Input
+            type="password"
             placeholder="输入密码（至少 12 位）"
             required
             minLength={12}
@@ -476,7 +633,8 @@ export function WebAccess({
         <details
           className="server-address-details login-server-details"
           open={
-            Boolean(localStorage.getItem(serviceUrlStorageKey())) || undefined
+            Boolean(localStorage.getItem(Svc.serviceUrlStorageKey())) ||
+            undefined
           }
         >
           <summary>自定义服务器地址</summary>
@@ -487,36 +645,24 @@ export function WebAccess({
         {error && <Callout tone="danger">{error}</Callout>}
         <Button
           type="primary"
-          autoInsertSpace={false}
           htmlType="submit"
           disabled={busy}
           loading={busy}
-          block
+          className="ui-btn-block"
         >
           {busy ? "连接中…" : register ? "创建账号" : "登录"}
         </Button>
-        <button
-          type="button"
-          className="text-button"
-          disabled={busy}
-          onClick={() => {
-            setRegister(!register);
-            setError("");
-          }}
+        <Act
+          c="text-button"
+          d={busy}
+          on={() => (setRegister(!register), setError(""))}
         >
           {register ? "已有账号，去登录" : "注册新账号"}
-        </button>
+        </Act>
         {connected && (
-          <button
-            type="button"
-            className="text-button"
-            disabled={busy}
-            onClick={() => {
-              selectAccount(connected);
-            }}
-          >
+          <Act c="text-button" d={busy} on={() => selectAccount(connected)}>
             返回当前账号
-          </button>
+          </Act>
         )}
       </form>
     </div>

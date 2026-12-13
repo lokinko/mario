@@ -1,14 +1,6 @@
 import { useState } from "react";
-import { Button, Input } from "antd";
-import {
-  getWatchCatalog,
-  saveWatchCatalog,
-  resolveCatalogCompany,
-  type CatalogBoard,
-} from "../../api/watch";
-import { Drawer } from "../../components/Drawer";
-import { Callout } from "../../components/Callout";
-
+import * as WatchApi from "../../api/watch";
+import { Button, Callout, Drawer, Input, Sel } from "../../components/ui";
 export function WatchCatalogEditor({
   board,
   initialIndustry,
@@ -16,21 +8,21 @@ export function WatchCatalogEditor({
   onEdited,
   onSaved,
 }: {
-  board: CatalogBoard;
+  board: WatchApi.CatalogBoard;
   initialIndustry: string;
   onClose: () => void;
   onEdited: () => void;
-  onSaved: (board: CatalogBoard) => void;
+  onSaved: (board: WatchApi.CatalogBoard) => void;
 }) {
-  const [draft, setDraft] = useState(() => structuredClone(board.catalog));
-  const [revision, setRevision] = useState(board.revision);
-  const [industryId, setIndustryId] = useState(initialIndustry);
-  const [selected, setSelected] = useState("");
-  const [query, setQuery] = useState("");
-  const [dirty, setDirty] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const [formDirty, setFormDirty] = useState(false);
+  const [draft, setDraft] = useState(() => structuredClone(board.catalog)),
+    [revision, setRevision] = useState(board.revision),
+    [industryId, setIndustryId] = useState(initialIndustry),
+    [selected, setSelected] = useState(""),
+    [query, setQuery] = useState(""),
+    [dirty, setDirty] = useState(false),
+    [busy, setBusy] = useState(false),
+    [error, setError] = useState(""),
+    [formDirty, setFormDirty] = useState(false);
   const industry = draft.industries.find((item) => item.id === industryId)!;
   const edited = () => {
     setDirty(true);
@@ -43,75 +35,56 @@ export function WatchCatalogEditor({
   };
   const discardForm = () =>
     !formDirty || window.confirm("当前公司尚未应用修改，确认放弃？");
-  const apply = async () => {
+  const withBusy = async (fn: () => Promise<void>) => {
     setBusy(true);
     setError("");
     try {
-      const company = await resolveCatalogCompany(query.trim());
-      if (
-        draft.industries.some((item) =>
-          item.companies.some(
-            (other) =>
-              other.symbol === company.symbol && other.symbol !== selected,
-          ),
-        )
-      ) {
-        setError("该公司已在公共目录中，请编辑原有记录");
-        return;
-      }
-      setDraft({
-        ...draft,
-        industries: draft.industries.map((item) => ({
-          ...item,
-          companies:
-            item.id === industryId
-              ? [
-                  ...item.companies.filter(
-                    (other) => other.symbol !== selected,
-                  ),
-                  company,
-                ]
-              : item.companies.filter((other) => other.symbol !== selected),
-        })),
-      });
-      edited();
-      reset();
-    } catch (error) {
-      setError(String(error));
+      await fn();
+    } catch (e) {
+      setError(String(e));
     } finally {
       setBusy(false);
     }
   };
-  const reload = async () => {
+  const replace = (rm: string, add?: WatchApi.CatalogCompany) =>
+    setDraft({
+      ...draft,
+      industries: draft.industries.map((i) => ({
+        ...i,
+        companies: [
+          ...i.companies.filter((c) => c.symbol !== rm),
+          ...(add && i.id === industryId ? [add] : []),
+        ],
+      })),
+    });
+  const apply = () =>
+    withBusy(async () => {
+      const company = await WatchApi.resolveCatalogCompany(query.trim());
+      if (
+        draft.industries.some((i) =>
+          i.companies.some(
+            (c) => c.symbol === company.symbol && c.symbol !== selected,
+          ),
+        )
+      )
+        return setError("该公司已在公共目录中，请编辑原有记录");
+      replace(selected, company);
+      edited();
+      reset();
+    });
+  const reload = () => {
     if (
       (dirty || formDirty) &&
       !window.confirm("重新读取将放弃当前目录草稿，确认继续？")
     )
       return;
-    setBusy(true);
-    try {
-      const latest = await getWatchCatalog();
+    void withBusy(async () => {
+      const latest = await WatchApi.getWatchCatalog();
       setDraft(structuredClone(latest.catalog));
       setRevision(latest.revision);
       reset();
       setDirty(false);
-      setError("");
-    } catch (error) {
-      setError(String(error));
-    } finally {
-      setBusy(false);
-    }
-  };
-  const save = async () => {
-    setBusy(true);
-    setError("");
-    try {
-      onSaved(await saveWatchCatalog(draft, revision));
-    } catch (error) {
-      setError(String(error));
-    } finally {
-      setBusy(false);
-    }
+    });
   };
   return (
     <Drawer
@@ -127,46 +100,42 @@ export function WatchCatalogEditor({
         {error && (
           <Callout tone="danger">
             {error}
-            <Button disabled={busy} onClick={() => void reload()}>
+            <Button disabled={busy} onClick={reload}>
               重新读取目录
             </Button>
           </Callout>
         )}
         <label>
           领域
-          <select
-            value={industryId}
-            disabled={busy}
-            onChange={(event) => {
-              if (!discardForm()) return;
-              setIndustryId(event.target.value);
-              reset();
+          <Sel
+            v={industryId}
+            d={busy}
+            on={(v) => {
+              if (discardForm()) {
+                setIndustryId(v);
+                reset();
+              }
             }}
-          >
-            {draft.industries.map((item) => (
-              <option key={item.id} value={item.id}>
-                {item.name}
-              </option>
-            ))}
-          </select>
+            opts={draft.industries.map((i) => [i.id, i.name] as const)}
+          />
         </label>
         <ul className="watch-catalog-companies">
-          {industry.companies.map((company) => (
-            <li key={company.symbol}>
+          {industry.companies.map((c) => (
+            <li key={c.symbol}>
               <span>
-                {company.name} · {company.symbol}
+                {c.name} · {c.symbol}
               </span>
               <Button
                 disabled={busy}
                 onClick={() => {
                   if (!discardForm()) return;
-                  setSelected(company.symbol);
-                  setQuery(company.symbol);
+                  setSelected(c.symbol);
+                  setQuery(c.symbol);
                   setFormDirty(false);
                   setError("");
                 }}
               >
-                编辑 {company.name}
+                编辑 {c.name}
               </Button>
               <Button
                 danger
@@ -174,32 +143,24 @@ export function WatchCatalogEditor({
                 onClick={() => {
                   if (
                     !window.confirm(
-                      `从全站公共目录移除${company.name}？已加入的个人自选会保留。`,
+                      `从全站公共目录移除${c.name}？已加入的个人自选会保留。`,
                     )
                   )
                     return;
-                  setDraft({
-                    ...draft,
-                    industries: draft.industries.map((item) => ({
-                      ...item,
-                      companies: item.companies.filter(
-                        (other) => other.symbol !== company.symbol,
-                      ),
-                    })),
-                  });
-                  if (selected === company.symbol) reset();
+                  replace(c.symbol);
+                  if (selected === c.symbol) reset();
                   edited();
                 }}
               >
-                移除 {company.name}
+                移除 {c.name}
               </Button>
             </li>
           ))}
         </ul>
         {!industry.companies.length && <p>此领域暂无公司</p>}
         <form
-          onSubmit={(event) => {
-            event.preventDefault();
+          onSubmit={(e) => {
+            e.preventDefault();
             void apply();
           }}
           onChange={() => {
@@ -215,7 +176,7 @@ export function WatchCatalogEditor({
               disabled={busy}
               required
               placeholder="例如 国电电力 或 600795"
-              onChange={(event) => setQuery(event.target.value)}
+              onChange={(e) => setQuery(e.target.value)}
             />
           </label>
           <div className="watch-actions">
@@ -240,7 +201,11 @@ export function WatchCatalogEditor({
             type="primary"
             loading={busy}
             disabled={!dirty || formDirty || busy}
-            onClick={() => void save()}
+            onClick={() =>
+              void withBusy(async () =>
+                onSaved(await WatchApi.saveWatchCatalog(draft, revision)),
+              )
+            }
           >
             保存公共目录
           </Button>

@@ -1,15 +1,24 @@
-//! Process dependency assembly and ownership of public quote refresh tasks.
-use crate::{
-    application::portfolio::MarketServices,
-    market_data::{EcbFxRateProvider, PublicMarketSource},
-    models::market::{quotes::FxRateQuery, today},
-    ports::market::FxRateProvider,
-    AppResult,
-};
-use std::sync::Arc;
-
-pub(crate) fn model_services() -> Arc<crate::application::model_settings::ModelServices> {
-    Arc::new(crate::application::model_settings::ModelServices {
+//! Process dependency assembly and staggered background refresh tasks for 2c4g stability.
+use crate::accounts::Accounts;
+use crate::application::model_settings::{ModelServices, ServerOpenAi};
+use crate::application::portfolio::MarketServices;
+use crate::application::public_prices::PublicPriceService;
+use crate::market_data::{EcbFxRateProvider, PublicMarketSource};
+use crate::models::market::{quotes::FxRateQuery, today};
+use crate::ports::market::{FxRateProvider, SecurityMarketProvider};
+use crate::storage::ConnectionPool;
+use crate::{AppError as E, AppResult as R};
+use std::{sync::Arc, time::Duration};
+fn staggered_interval(delay_secs: u64, period_secs: u64) -> tokio::time::Interval {
+    let mut iv = tokio::time::interval_at(
+        tokio::time::Instant::now() + Duration::from_secs(delay_secs),
+        Duration::from_secs(period_secs),
+    );
+    iv.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    iv
+}
+pub(crate) fn model_services() -> Arc<ModelServices> {
+    Arc::new(ModelServices {
         connector: Arc::new(crate::ai::management::ModelConnectorAdapter),
         bridges: Arc::new(crate::ai::management::BridgeRegistryAdapter),
         catalog: Arc::new(crate::ai::model_catalog::OpenAiModelCatalog::default()),
@@ -17,140 +26,83 @@ pub(crate) fn model_services() -> Arc<crate::application::model_settings::ModelS
         server: None,
     })
 }
-
-pub(crate) fn model_services_from_env(
-) -> AppResult<Arc<crate::application::model_settings::ModelServices>> {
+pub(crate) fn model_services_from_env() -> R<Arc<ModelServices>> {
     let mut services = model_services();
     if let Some(key) = std::env::var("OPENAI_API_KEY")
         .ok()
-        .filter(|key| !key.trim().is_empty())
+        .filter(|k| !k.trim().is_empty())
     {
-        Arc::get_mut(&mut services).unwrap().server =
-            Some(crate::application::model_settings::ServerOpenAi::new(
-                std::env::var("OPENAI_MODEL").unwrap_or_else(|_| "gpt-5.4".into()),
-                key,
-            )?);
+        let model = std::env::var("OPENAI_MODEL").unwrap_or_else(|_| "gpt-5.4".into());
+        Arc::get_mut(&mut services).unwrap().server = Some(ServerOpenAi::new(model, key)?);
     }
     Ok(services)
 }
-
-pub(crate) struct MarketRuntime {
-    pub services: Arc<MarketServices>,
-    pub public_prices: Arc<crate::application::public_prices::PublicPriceService>,
-    pub watch_provider: Arc<dyn crate::ports::market::SecurityMarketProvider>,
-    pub watch_catalog: Arc<crate::application::watch_catalog::WatchCatalogService>,
-    pub dividend_calendar: Arc<crate::application::dividend_calendar::DividendCalendarService>,
-    pub dividend_plans: Arc<crate::application::dividend_plans::PublicDividendPlanService>,
-    pub announcements: Arc<crate::application::announcements::PublicAnnouncementService>,
-    tasks: Vec<tokio::task::JoinHandle<()>>,
-}
+st! { pub(crate) struct MarketRuntime { pub services: Arc<MarketServices>, pub public_prices: Arc<PublicPriceService>, pub watch_provider: Arc<dyn SecurityMarketProvider>, pub watch_catalog: Arc<crate::application::watch_catalog::WatchCatalogService>, pub dividend_calendar: Arc<crate::application::dividend_calendar::DividendCalendarService>, pub dividend_plans: Arc<crate::application::dividend_plans::PublicDividendPlanService>, pub announcements: Arc<crate::application::announcements::PublicAnnouncementService>, tasks: Vec<tokio::task::JoinHandle<()>> } }
 impl MarketRuntime {
-    pub fn start_account_tasks(
-        &mut self,
-        accounts: Arc<crate::accounts::Accounts>,
-        tenant_connections: Arc<crate::storage::ConnectionPool>,
-    ) {
-        let services = self.services.clone();
-        let price_accounts = accounts.clone();
-        let price_connections = tenant_connections.clone();
-        // Stagger background tasks so boot on 2c4g hosts stays responsive instead of launching
-        // hundreds of concurrent market refreshes and lock contentions simultaneously.
+    pub fn start_account_tasks(&mut self, accounts: Arc<Accounts>, pool: Arc<ConnectionPool>) {
+        let (services, acc1, pool1) = (self.services.clone(), accounts.clone(), pool.clone());
         self.tasks.push(tokio::spawn(async move {
             tracing::info!("holding closing price background checks started; first run in 30s and every 5 minutes");
-            let mut interval = tokio::time::interval_at(
-                tokio::time::Instant::now() + std::time::Duration::from_secs(30),
-                std::time::Duration::from_secs(300),
-            );
-            interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            let mut iv = staggered_interval(30, 300);
             loop {
-                interval.tick().await;
-                let users = match price_accounts.user_ids() {
-                    Ok(users) => users,
-                    Err(error) => {
-                        tracing::warn!(%error, "closing price account enumeration failed");
-                        continue;
-                    }
-                };
-                for user in users {
-                    let result = async {
-                        let db = crate::db::Database::pooled(&price_connections, &user)?;
-                        services.for_account(&db).refresh_closing_prices().await
-                    }.await;
-                    match result {
-                        Ok(result) => {
-                            tracing::info!(%user, updated = result.updated_count, failed = result.errors.len(), "holding closing price refresh completed");
-                            for error in result.errors {
-                                tracing::warn!(%user, %error, "holding closing price refresh failed; keeping prior valuation");
-                            }
-                        }
+                iv.tick().await;
+                for user in acc1.user_ids().unwrap_or_default() {
+                    let res = async { services.for_account(&crate::db::Database::pooled(&pool1, &user)?).refresh_closing_prices().await }.await;
+                    match res {
+                        Ok(r) => tracing::info!(%user, updated = r.updated_count, failed = r.errors.len(), "closing price refresh"),
                         Err(error) => tracing::warn!(%user, %error, "account closing price refresh failed"),
                     }
                 }
             }
         }));
-        let catalog = self.watch_catalog.clone();
-        let calendar = self.dividend_calendar.clone();
-        let plans = self.dividend_plans.clone();
+        let (catalog, calendar, plans) = (
+            self.watch_catalog.clone(),
+            self.dividend_calendar.clone(),
+            self.dividend_plans.clone(),
+        );
         self.tasks.push(tokio::spawn(async move {
-            let mut interval = tokio::time::interval_at(
-                tokio::time::Instant::now() + std::time::Duration::from_secs(90),
-                std::time::Duration::from_secs(1800),
-            );
-            interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            let mut iv = staggered_interval(90, 1800);
             loop {
-                interval.tick().await;
-                if let Err(error) = catalog.refresh(None, false).await {
-                    tracing::warn!(%error, "public catalogue refresh failed");
-                }
-                let plans_result = async {
-                    let symbols = calendar
+                iv.tick().await;
+                let (m, p) = tokio::join!(catalog.refresh(None, false), async {
+                    let syms: Vec<_> = calendar
                         .companies(&[], crate::models::watch::calendar::CalendarScope::Public)?
                         .into_iter()
-                        .map(|company| company.symbol)
-                        .filter(|symbol| crate::models::market::is_a_share_stock(symbol))
-                        .collect::<Vec<_>>();
-                    plans.refresh(&symbols).await
+                        .map(|c| c.symbol)
+                        .filter(|s| crate::models::market::is_a_share_stock(s))
+                        .collect();
+                    plans.refresh(&syms).await
+                });
+                if let Err(error) = m {
+                    tracing::warn!(%error, "public catalogue refresh failed");
                 }
-                .await;
-                if let Err(error) = plans_result {
+                if let Err(error) = p {
                     tracing::warn!(%error, "public dividend calendar refresh failed");
                 }
             }
         }));
-        let provider = self.watch_provider.clone();
-        let plans = self.dividend_plans.clone();
+        let (provider, plans) = (self.watch_provider.clone(), self.dividend_plans.clone());
         self.tasks.push(tokio::spawn(async move {
-            let mut interval = tokio::time::interval_at(
-                tokio::time::Instant::now() + std::time::Duration::from_secs(60),
-                std::time::Duration::from_secs(1800),
-            );
-            interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            let mut iv = staggered_interval(60, 1800);
             loop {
-                interval.tick().await;
-                let users = match accounts.user_ids() {
-                    Ok(users) => users,
-                    Err(error) => {
-                        tracing::warn!(%error, "observation account enumeration failed");
-                        continue;
-                    }
-                };
-                for user in users {
-                    let result = async {
-                        let db = crate::db::Database::pooled(&tenant_connections, &user)?;
+                iv.tick().await;
+                for user in accounts.user_ids().unwrap_or_default() {
+                    let res = async {
+                        let db = crate::db::Database::pooled(&pool, &user)?;
                         let _lock = db.lock_account()?;
-                        let symbols = db
+                        let syms: Vec<_> = db
                             .watch_entries()?
                             .into_iter()
-                            .map(|entry| entry.input.symbol)
-                            .collect::<Vec<_>>();
-                        if let Err(error) = db.without_account_lock(plans.refresh(&symbols)).await? {
-                            tracing::warn!(%error, "personal calendar refresh failed; price checks continue");
+                            .map(|e| e.input.symbol)
+                            .collect();
+                        if let Err(error) = db.without_account_lock(plans.refresh(&syms)).await? {
+                            tracing::warn!(%error, "personal calendar refresh failed");
                         }
                         crate::application::watch::refresh(&db, provider.clone(), false).await?;
-                        Ok::<_, crate::AppError>(())
+                        Ok::<_, E>(())
                     }
                     .await;
-                    if let Err(error) = result {
+                    if let Err(error) = res {
                         tracing::warn!(%error, "account observation refresh failed");
                     }
                 }
@@ -159,135 +111,108 @@ impl MarketRuntime {
     }
     pub fn start_daily_review_task(
         &mut self,
-        accounts: Arc<crate::accounts::Accounts>,
-        tenant_connections: Arc<crate::storage::ConnectionPool>,
-        model_services: Arc<crate::application::model_settings::ModelServices>,
-        analysis_executor: Arc<dyn crate::ports::analysis::AnalysisExecutor>,
+        accounts: Arc<Accounts>,
+        pool: Arc<ConnectionPool>,
+        ms: Arc<ModelServices>,
+        exec: Arc<dyn crate::ports::analysis::AnalysisExecutor>,
     ) {
-        let announcements = self.announcements.clone();
-        let plans = self.dividend_plans.clone();
+        let (announcements, plans) = (self.announcements.clone(), self.dividend_plans.clone());
         self.tasks.push(tokio::spawn(async move {
-            tracing::info!("daily automated review background scheduler started; checking every 5 minutes");
-            let mut interval = tokio::time::interval(std::time::Duration::from_secs(300));
-            interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-            // Skip immediate boot tick so startup completes cleanly before first check.
-            interval.tick().await;
+            let mut iv = staggered_interval(300, 300);
             loop {
-                interval.tick().await;
-                let users = match accounts.user_ids() {
-                    Ok(users) => users,
-                    Err(error) => {
-                        tracing::warn!(%error, "daily review account enumeration failed");
-                        continue;
-                    }
-                };
-                for user in users {
-                    let result = async {
-                        let db = crate::db::Database::pooled(&tenant_connections, &user)?;
+                iv.tick().await;
+                for user in accounts.user_ids().unwrap_or_default() {
+                    let res = async {
+                        let db = crate::db::Database::pooled(&pool, &user)?;
                         let _lock = db.lock_account()?;
-                        let service = crate::application::daily_review::DailyReviewService::new(
-                            &db,
-                            model_services.server.as_ref(),
-                        );
-                        let symbols = service.tracked_symbols()?;
-                        if !symbols.is_empty() {
-                            if let Err(error) = db
-                                .without_account_lock(announcements.refresh(&symbols, false))
-                                .await?
-                            {
-                                tracing::warn!(%user, %error, "background official announcement refresh failed; using cache");
+                        let svc = crate::application::daily_review::DailyReviewService::new(&db, ms.server.as_ref());
+                        let syms = svc.tracked_symbols()?;
+                        if !syms.is_empty() {
+                            if let Err(error) = db.without_account_lock(announcements.refresh(&syms, false)).await? {
+                                tracing::warn!(%user, %error, "announcement refresh failed");
                             }
                         }
-                        if let Some(run) = service
-                            .run_if_due(
-                                chrono::Utc::now(),
-                                announcements.as_ref(),
-                                plans.as_ref(),
-                                analysis_executor.as_ref(),
-                            )
-                            .await?
-                        {
-                            tracing::info!(
-                                %user,
-                                review_day = %run.review_day,
-                                status = ?run.status,
-                                items = run.item_count,
-                                announcements = run.announcement_count,
-                                "scheduled daily review completed"
-                            );
+                        if let Some(run) = svc.run_if_due(chrono::Utc::now(), announcements.as_ref(), plans.as_ref(), exec.as_ref()).await? {
+                            tracing::info!(%user, review_day = %run.review_day, items = run.item_count, "scheduled daily review completed");
                         }
-                        Ok::<_, crate::AppError>(())
-                    }
-                    .await;
-                    if let Err(error) = result {
-                        tracing::warn!(%user, %error, "scheduled daily review check failed");
-                    }
+                        Ok::<_, E>(())
+                    }.await;
+                    if let Err(error) = res { tracing::warn!(%user, %error, "scheduled daily review check failed"); }
                 }
             }
         }));
     }
-    pub fn new(database_url: &str) -> AppResult<Self> {
-        let public_dividends = Arc::new(crate::db::PublicDividends::postgres(
-            database_url,
-            &crate::market_data::watch_archive::initial_histories()?,
-        )?);
+    pub fn new(database_url: &str) -> R<Self> {
+        let (public_dividends, public_prices_db, public_watch, public_plans_db, public_ann_db) =
+            std::thread::scope(|s| -> R<_> {
+                let d = s.spawn(|| {
+                    crate::db::PublicDividends::postgres(
+                        database_url,
+                        &crate::market_data::watch_archive::initial_histories()?,
+                    )
+                });
+                let p = s.spawn(|| crate::db::PublicPrices::postgres(database_url));
+                let w = s.spawn(|| crate::db::PublicWatch::postgres(database_url));
+                let pl = s.spawn(|| crate::db::PublicDividendPlans::postgres(database_url));
+                let a = s.spawn(|| crate::db::PublicAnnouncements::postgres(database_url));
+                Ok((
+                    Arc::new(d.join().unwrap()?),
+                    Arc::new(p.join().unwrap()?),
+                    Arc::new(w.join().unwrap()?),
+                    Arc::new(pl.join().unwrap()?),
+                    Arc::new(a.join().unwrap()?),
+                ))
+            })?;
         let fx = Arc::new(EcbFxRateProvider::new()?);
-        let prices = Arc::new(crate::application::public_prices::PublicPriceService::new(
-            Arc::new(crate::db::PublicPrices::postgres(database_url)?),
+        let prices = Arc::new(PublicPriceService::new(
+            public_prices_db,
             Arc::new(PublicMarketSource::new()?),
         ));
         let services = Arc::new(MarketServices::new(fx.clone(), prices.clone()));
-        let refresh_prices = prices.clone();
-        let universe_source = crate::market_data::price_universe::Csi300Source::new()?;
+        let (refresh_prices, universe_source) = (
+            prices.clone(),
+            crate::market_data::price_universe::Csi300Source::new()?,
+        );
         let price_task = tokio::spawn(async move {
-            let mut interval = tokio::time::interval_at(
-                tokio::time::Instant::now() + std::time::Duration::from_secs(15),
-                std::time::Duration::from_secs(300),
-            );
-            interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            let mut iv = staggered_interval(15, 300);
             loop {
-                interval.tick().await;
+                iv.tick().await;
                 if let Err(error) = refresh_prices.refresh_universe(&universe_source).await {
-                    tracing::warn!(%error,"CSI300 universe refresh failed; retaining prior scope");
+                    tracing::warn!(%error, "CSI300 universe refresh failed");
                 }
                 refresh_prices.refresh_registered().await;
             }
         });
         let fx_task = tokio::spawn(async move {
-            let mut interval = tokio::time::interval_at(
-                tokio::time::Instant::now() + std::time::Duration::from_secs(5),
-                std::time::Duration::from_secs(3600),
-            );
-            interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            let mut iv = staggered_interval(5, 3600);
             loop {
-                interval.tick().await;
-                let query = FxRateQuery {
+                iv.tick().await;
+                let q = FxRateQuery {
                     from_currency: "USD".into(),
                     to_currency: "CNY".into(),
                     on_date: today(),
                 };
-                if let Err(error) = fx.quote(&query).await {
+                if let Err(error) = fx.quote(&q).await {
                     tracing::warn!(%error, "automatic FX refresh failed");
                 }
             }
         });
         let public_source = Arc::new(crate::market_data::watch::PublicWatchProvider::new()?);
-        let watch_provider: Arc<dyn crate::ports::market::SecurityMarketProvider> =
+        let watch_provider: Arc<dyn SecurityMarketProvider> =
             Arc::new(crate::application::watch_market::SharedWatchProvider::new(
                 public_source.clone(),
                 public_dividends,
                 prices.clone(),
             ));
-        let public_watch = Arc::new(crate::db::PublicWatch::postgres(database_url)?);
         let dividend_plans = Arc::new(
             crate::application::dividend_plans::PublicDividendPlanService::new(
-                Arc::new(crate::db::PublicDividendPlans::postgres(database_url)?),
+                public_plans_db,
                 public_source,
             ),
         );
         let announcements = Arc::new(
             crate::application::announcements::PublicAnnouncementService::new(
-                Arc::new(crate::db::PublicAnnouncements::postgres(database_url)?),
+                public_ann_db,
                 Arc::new(crate::market_data::announcements::CninfoAnnouncementProvider::new()?),
             ),
         );
@@ -316,26 +241,20 @@ impl MarketRuntime {
 }
 impl Drop for MarketRuntime {
     fn drop(&mut self) {
-        for task in &self.tasks {
-            task.abort();
+        for t in &self.tasks {
+            t.abort();
         }
     }
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;
     #[tokio::test]
     async fn ending_the_server_lifetime_cancels_both_refresh_tasks() {
-        let runtime =
-            MarketRuntime::new(&std::env::var("MARIO_TEST_DATABASE_URL").unwrap()).unwrap();
-        let handles: Vec<_> = runtime
-            .tasks
-            .iter()
-            .map(|task| task.abort_handle())
-            .collect();
-        drop(runtime);
+        let rt = MarketRuntime::new(&std::env::var("MARIO_TEST_DATABASE_URL").unwrap()).unwrap();
+        let handles: Vec<_> = rt.tasks.iter().map(|t| t.abort_handle()).collect();
+        drop(rt);
         tokio::task::yield_now().await;
-        assert!(handles.iter().all(|handle| handle.is_finished()));
+        assert!(handles.iter().all(|h| h.is_finished()));
     }
 }

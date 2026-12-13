@@ -1,5 +1,4 @@
 import { httpRequest } from "../lib/httpClient";
-
 export type ActivityPage = "watch" | "facts" | "review" | "settings";
 export interface PriceCollectionDay {
   date: string;

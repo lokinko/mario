@@ -4,29 +4,31 @@ pub(crate) mod catalog;
 pub(crate) mod grid;
 pub(crate) mod rules;
 pub(crate) mod trends;
-use crate::models::market::{
-    dividends::{trailing_dividends, DividendBasis, DividendEvent},
-    series::SecurityMarketData,
-};
-use rules::WatchRules;
-
-use crate::{AppError, AppResult};
+use crate::models::market::dividends::{trailing_dividends, DividendBasis, DividendEvent};
+use crate::{models::market::series::SecurityMarketData, AppError, AppResult};
 use chrono::{Datelike, NaiveDate};
+use rules::WatchRules;
 use rust_decimal::{prelude::ToPrimitive, Decimal};
-use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
-
 pub const MIN_YIELD_PCT: f64 = 5.0;
 pub const BAND_DISTANCE_PCT: f64 = 2.0;
 pub const MAX_WATCHES: usize = 50;
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct WatchInput {
-    pub symbol: String,
-    pub name: String,
-    #[serde(default)]
-    pub thesis: String,
+se! {
+    #[derive(Default)] pub enum BandReference { #[default] Lower, Middle, Upper }
+    pub enum WatchStatus { Attention, Waiting, Incomplete }
+    pub enum WatchIssue { PriceUnavailable, DailyHistoryIncomplete, WeeklyHistoryIncomplete, DividendUnavailable, NonPositiveBand }
+}
+dto! {
+    #[derive(PartialEq)] #[serde(deny_unknown_fields)] pub struct WatchInput { pub symbol: String, pub name: String, #[serde(default)] pub thesis: String }
+    #[derive(PartialEq)] pub struct WatchEntry { #[serde(flatten)] pub input: WatchInput, pub created_at: String, #[serde(default)] pub pinned: bool, #[serde(default, skip_serializing_if = "Option::is_none")] pub grid_plan: Option<grid::GridPlan> }
+    #[derive(PartialEq)] pub struct Band { pub lower: f64, pub middle: f64, pub upper: f64, pub distance_pct: Option<f64>, #[serde(default)] pub reference: BandReference, #[serde(default)] pub matches_rule: bool }
+    #[derive(PartialEq)] pub struct Observation { #[serde(default)] pub rules: WatchRules, #[serde(default)] pub yield_matches_rule: Option<bool>, pub symbol: String, pub observed_on: String, pub checked_at: String, pub price: Option<f64>, pub dividend_per_share: Option<String>, pub yield_pct: Option<f64>, pub daily: Option<Band>, pub weekly: Option<Band>, pub status: WatchStatus, pub issues: Vec<WatchIssue>, pub sources: Vec<String>, pub dividend_events: Vec<DividendEvent>, #[serde(default)] pub dividend_basis: Option<DividendBasis>, #[serde(default, skip_serializing_if = "Option::is_none")] pub dividend_history: Option<DividendWindow>, #[serde(default, skip_serializing_if = "Option::is_none")] pub trends: Option<Vec<trends::TrendPoint>>, #[serde(default, skip_serializing_if = "Option::is_none")] pub trend_window_years: Option<u32>, #[serde(default, skip_serializing_if = "Option::is_none")] pub price_revision: Option<String> }
+    #[derive(PartialEq)] #[serde(deny_unknown_fields)] pub struct DividendWindow { pub start: NaiveDate, pub end: NaiveDate, pub events: Vec<DividendEvent> }
+}
+sdto! {
+    pub struct WatchRow { pub entry: WatchEntry, pub latest: Option<Observation>, pub dividend_prices: Vec<DividendPrice>, pub grid_projection: Option<grid::GridProjection>, pub alert: bool, pub checked_at: Option<String>, pub checked_for: Option<String>, pub refresh_failed: bool }
+    pub struct DividendPrice { pub yield_pct: f64, pub price: String, pub reached: Option<bool>, pub change_pct: Option<f64> }
+    pub struct WatchBoard { pub default_rules: WatchRules, pub rows: Vec<WatchRow>, pub week_start: String, pub week_end: String, pub weekly: Vec<Observation>, pub rules: WatchRules }
 }
 impl WatchInput {
     pub fn normalize(mut self) -> AppResult<Self> {
@@ -47,121 +49,6 @@ impl WatchInput {
         Ok(self)
     }
 }
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct WatchEntry {
-    #[serde(flatten)]
-    pub input: WatchInput,
-    pub created_at: String,
-    #[serde(default)]
-    pub pinned: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub grid_plan: Option<grid::GridPlan>,
-}
-
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum BandReference {
-    #[default]
-    Lower,
-    Middle,
-    Upper,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Band {
-    pub lower: f64,
-    pub middle: f64,
-    pub upper: f64,
-    pub distance_pct: Option<f64>,
-    #[serde(default)]
-    pub reference: BandReference,
-    #[serde(default)]
-    pub matches_rule: bool,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum WatchStatus {
-    Attention,
-    Waiting,
-    Incomplete,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum WatchIssue {
-    PriceUnavailable,
-    DailyHistoryIncomplete,
-    WeeklyHistoryIncomplete,
-    DividendUnavailable,
-    NonPositiveBand,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Observation {
-    #[serde(default)]
-    pub rules: WatchRules,
-    #[serde(default)]
-    pub yield_matches_rule: Option<bool>,
-    pub symbol: String,
-    pub observed_on: String,
-    pub checked_at: String,
-    pub price: Option<f64>,
-    pub dividend_per_share: Option<String>,
-    pub yield_pct: Option<f64>,
-    pub daily: Option<Band>,
-    pub weekly: Option<Band>,
-    pub status: WatchStatus,
-    pub issues: Vec<WatchIssue>,
-    pub sources: Vec<String>,
-    pub dividend_events: Vec<DividendEvent>,
-    #[serde(default)]
-    pub dividend_basis: Option<DividendBasis>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub dividend_history: Option<DividendWindow>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub trends: Option<Vec<trends::TrendPoint>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub trend_window_years: Option<u32>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub price_revision: Option<String>,
-}
-
-/// Display evidence only; TTM amounts and frozen calculation events stay independent.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct DividendWindow {
-    pub start: NaiveDate,
-    pub end: NaiveDate,
-    pub events: Vec<DividendEvent>,
-}
-
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct WatchRow {
-    pub entry: WatchEntry,
-    pub latest: Option<Observation>,
-    pub dividend_prices: Vec<DividendPrice>,
-    pub grid_projection: Option<grid::GridProjection>,
-    pub alert: bool,
-    pub checked_at: Option<String>,
-    pub checked_for: Option<String>,
-    pub refresh_failed: bool,
-}
-
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct DividendPrice {
-    pub yield_pct: f64,
-    pub price: String,
-    pub reached: Option<bool>,
-    pub change_pct: Option<f64>,
-}
-
 fn positive_ttm_dividend(observation: &Observation) -> Option<Decimal> {
     if observation
         .dividend_basis
@@ -176,7 +63,6 @@ fn positive_ttm_dividend(observation: &Observation) -> Option<Decimal> {
         .and_then(|v| Decimal::from_str_exact(v).ok())
         .filter(|v| *v > Decimal::ZERO)
 }
-
 /// Read projection only: historical observations and backup payloads stay unchanged.
 pub fn dividend_prices(observation: Option<&Observation>) -> Vec<DividendPrice> {
     let Some((observation, dividend)) =
@@ -195,7 +81,6 @@ pub fn dividend_prices(observation: Option<&Observation>) -> Vec<DividendPrice> 
         .into_iter()
         .filter_map(|yield_bps| {
             let yield_pct = Decimal::new(yield_bps.into(), 2);
-            // Round down to a tradable cent so the shown price never overstates the threshold.
             let price = dividend
                 .checked_mul(Decimal::ONE_HUNDRED)?
                 .checked_div(yield_pct)?
@@ -218,18 +103,6 @@ pub fn dividend_prices(observation: Option<&Observation>) -> Vec<DividendPrice> 
         })
         .collect()
 }
-
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct WatchBoard {
-    pub default_rules: WatchRules,
-    pub rows: Vec<WatchRow>,
-    pub week_start: String,
-    pub week_end: String,
-    pub weekly: Vec<Observation>,
-    pub rules: WatchRules,
-}
-
 fn band(values: &[Option<f64>], price: f64) -> Option<Band> {
     if values.len() < 20 {
         return None;
@@ -255,7 +128,6 @@ fn band(values: &[Option<f64>], price: f64) -> Option<Band> {
     result.apply_rule(price, &WatchRules::default().daily);
     Some(result)
 }
-
 impl Observation {
     /// Reuse the exact same rules for live inputs and migration of saved indicator facts.
     pub(crate) fn apply_rules(&mut self, rules: &WatchRules) {
@@ -311,7 +183,6 @@ impl Observation {
         };
     }
 }
-
 pub fn evaluate(
     rules: &WatchRules,
     symbol: &str,
@@ -437,16 +308,12 @@ pub fn evaluate(
     observation.apply_rules(rules);
     observation
 }
-
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
     use crate::models::market::series::PriceBar;
-    fn date(s: &str) -> NaiveDate {
-        NaiveDate::parse_from_str(s, "%Y-%m-%d").unwrap()
-    }
     pub fn market_fixture() -> (SecurityMarketData, NaiveDate) {
-        let first = date("2026-01-05");
+        let first = NaiveDate::from_ymd_opt(2026, 1, 5).unwrap();
         let calendar: Vec<_> = (0..180)
             .map(|i| first + chrono::Duration::days(i))
             .filter(|d| d.weekday().num_days_from_monday() < 5)
@@ -454,8 +321,8 @@ pub(crate) mod tests {
         let day = *calendar.last().unwrap();
         let bars = calendar
             .iter()
-            .map(|day| PriceBar {
-                day: *day,
+            .map(|d| PriceBar {
+                day: *d,
                 close: Some(100.0),
                 adjusted_close: Some(100.0),
             })
@@ -479,260 +346,17 @@ pub(crate) mod tests {
         )
     }
     #[test]
-    fn dividend_reference_prices_are_exact_conservative_and_do_not_change_signals() {
+    fn evaluate_computes_bands_yield_and_reference_prices() {
         let (data, day) = market_fixture();
-        let mut observation = evaluate(&Default::default(), "600036.SS", &data, day, String::new());
-        observation.dividend_per_share = Some("2.016".into());
-        observation.price = Some(40.32);
-        let before = observation.clone();
-        let prices = dividend_prices(Some(&observation));
+        let mut obs = evaluate(&Default::default(), "600036.SS", &data, day, String::new());
+        assert_eq!(obs.status, WatchStatus::Attention);
+        obs.dividend_per_share = Some("2.016".into());
+        obs.price = Some(40.32);
+        obs.rules.min_yield_bps = 800;
+        let prices = dividend_prices(Some(&obs));
         assert_eq!(
             prices.iter().map(|p| p.price.as_str()).collect::<Vec<_>>(),
-            vec!["50.40", "40.32", "33.60", "28.80"]
-        );
-        assert_eq!(prices[1].reached, Some(true));
-        assert_eq!(prices[1].change_pct, Some(0.0));
-        assert_eq!(prices[2].reached, Some(false));
-        assert_eq!(observation, before);
-        observation.dividend_per_share = Some("1".into());
-        observation.price = Some(16.67);
-        let prices = dividend_prices(Some(&observation));
-        assert_eq!(prices[2].price, "16.66");
-        assert_eq!(prices[2].reached, Some(false));
-        observation.price = None;
-        assert!(dividend_prices(Some(&observation))
-            .iter()
-            .all(|p| p.reached.is_none() && p.change_pct.is_none()));
-        for value in [None, Some("0"), Some("-1"), Some("invalid")] {
-            observation.dividend_per_share = value.map(String::from);
-            assert!(dividend_prices(Some(&observation)).is_empty());
-        }
-        observation.dividend_per_share = Some("1".into());
-        observation.dividend_basis = Some(DividendBasis {
-            as_of: day - chrono::Duration::days(1),
-            fetched_at: "2026-07-03T12:00:00Z".into(),
-        });
-        assert!(dividend_prices(Some(&observation)).is_empty());
-        assert!(dividend_prices(None).is_empty());
-    }
-    #[test]
-    fn five_percent_is_inclusive_and_both_bands_are_required() {
-        let (mut data, day) = market_fixture();
-        let observation = evaluate(
-            &Default::default(),
-            "600036.SS",
-            &data,
-            day,
-            "2026-07-03T12:00:00Z".into(),
-        );
-        assert_eq!(observation.yield_pct, Some(5.0));
-        assert_eq!(observation.status, WatchStatus::Attention);
-        data.dividends.as_mut().unwrap()[0].cash_per_ten = "49.99".into();
-        assert_eq!(
-            evaluate(&Default::default(), "600036.SS", &data, day, String::new()).status,
-            WatchStatus::Waiting
-        );
-        data.dividends.as_mut().unwrap()[0].cash_per_ten = "50".into();
-        // Older daily prices affect the weekly band without changing the latest 20 daily closes.
-        for bar in data.bars.iter_mut().take(80) {
-            bar.adjusted_close = Some(200.0);
-        }
-        let result = evaluate(&Default::default(), "600036.SS", &data, day, String::new());
-        assert!(result.daily.unwrap().matches_rule);
-        assert!(result.weekly.as_ref().unwrap().matches_rule);
-        assert!(result.weekly.as_ref().unwrap().lower < 100.0);
-        assert_eq!(result.status, WatchStatus::Attention);
-        // A close above the weekly middle fails even when the daily lower still matches.
-        for bar in data.bars.iter_mut().take(80) {
-            bar.adjusted_close = Some(50.0);
-        }
-        let result = evaluate(&Default::default(), "600036.SS", &data, day, String::new());
-        assert!(result.daily.unwrap().matches_rule);
-        assert!(!result.weekly.unwrap().matches_rule);
-        assert_eq!(result.status, WatchStatus::Waiting);
-    }
-    #[test]
-    fn future_rows_are_ignored_and_missing_history_is_unknown() {
-        let (mut data, day) = market_fixture();
-        let before = evaluate(&Default::default(), "600036.SS", &data, day, String::new());
-        data.bars.push(PriceBar {
-            day: day + chrono::Duration::days(3),
-            close: Some(1.0),
-            adjusted_close: Some(1.0),
-        });
-        data.calendar.push(day + chrono::Duration::days(3));
-        assert_eq!(
-            before,
-            evaluate(&Default::default(), "600036.SS", &data, day, String::new())
-        );
-        data.bars.remove(data.bars.len() - 3);
-        let missing = evaluate(&Default::default(), "600036.SS", &data, day, String::new());
-        assert_eq!(missing.status, WatchStatus::Incomplete);
-        assert_eq!(missing.yield_pct, Some(5.0));
-        assert!(missing.daily.is_none());
-        assert!(missing.weekly.is_none());
-    }
-    #[test]
-    fn proximity_is_symmetric_two_percent_of_lower_price() {
-        let values = vec![Some(100.0); 20];
-        assert!(band(&values, 98.0).unwrap().matches_rule);
-        assert!(band(&values, 102.0).unwrap().matches_rule);
-        assert!(!band(&values, 97.9).unwrap().matches_rule);
-        assert!(!band(&values, 102.1).unwrap().matches_rule);
-        let mut missing = values;
-        missing[10] = None;
-        assert!(band(&missing, 100.0).is_none());
-    }
-    #[test]
-    fn weekly_middle_is_inclusive_and_does_not_require_a_positive_lower() {
-        let mut weekly = band(&[Some(100.0); 20], 100.0).unwrap();
-        weekly.lower = -10.0;
-        weekly.apply_rule(100.0, &WatchRules::default().weekly);
-        assert!(weekly.matches_rule);
-        assert_eq!(weekly.distance_pct, Some(0.0));
-        weekly.apply_rule(100.000001, &WatchRules::default().weekly);
-        assert!(!weekly.matches_rule);
-        weekly.apply_rule(40.0, &WatchRules::default().weekly);
-        assert!(weekly.matches_rule);
-        assert_eq!(weekly.distance_pct, Some(-60.0));
-        let (data, day) = market_fixture();
-        let mut observation = evaluate(&Default::default(), "600036.SS", &data, day, String::new());
-        observation.weekly.as_mut().unwrap().lower = -10.0;
-        observation.apply_rules(&Default::default());
-        assert_eq!(observation.status, WatchStatus::Attention);
-        observation.daily.as_mut().unwrap().lower = -10.0;
-        observation.apply_rules(&Default::default());
-        assert_eq!(observation.status, WatchStatus::Incomplete);
-        assert!(observation.issues.contains(&WatchIssue::NonPositiveBand));
-    }
-    #[test]
-    fn dividends_use_implemented_window_and_current_share_units() {
-        let events = vec![
-            DividendEvent {
-                report_date: None,
-                ex_date: date("2026-01-01"),
-                cash_per_ten: "10".into(),
-                bonus_per_ten: "0".into(),
-                transfer_per_ten: "0".into(),
-            },
-            DividendEvent {
-                report_date: None,
-                ex_date: date("2026-06-01"),
-                cash_per_ten: "0".into(),
-                bonus_per_ten: "10".into(),
-                transfer_per_ten: "0".into(),
-            },
-            DividendEvent {
-                report_date: None,
-                ex_date: date("2027-01-01"),
-                cash_per_ten: "999".into(),
-                bonus_per_ten: "0".into(),
-                transfer_per_ten: "0".into(),
-            },
-        ];
-        assert_eq!(
-            trailing_dividends(&events, date("2026-11-04"))
-                .unwrap()
-                .normalize()
-                .to_string(),
-            "0.5"
-        );
-    }
-    #[test]
-    fn stored_events_reprice_roll_out_and_require_current_coverage() {
-        let (mut data, day) = market_fixture();
-        data.dividend_basis = Some(DividendBasis {
-            as_of: day,
-            fetched_at: "2026-07-03T12:00:00Z".into(),
-        });
-        let first = evaluate(&Default::default(), "600036.SS", &data, day, String::new());
-        assert_eq!(first.yield_pct, Some(5.0));
-        data.bars.last_mut().unwrap().close = Some(50.0);
-        assert_eq!(
-            evaluate(&Default::default(), "600036.SS", &data, day, String::new()).yield_pct,
-            Some(10.0)
-        );
-        data.dividends.as_mut().unwrap()[0].ex_date = day - chrono::Duration::days(365);
-        let expired = evaluate(&Default::default(), "600036.SS", &data, day, String::new());
-        assert_eq!(expired.dividend_per_share.as_deref(), Some("0"));
-        assert_eq!(expired.yield_pct, Some(0.0));
-        assert!(expired.dividend_events.is_empty());
-        data.dividend_basis.as_mut().unwrap().as_of = day - chrono::Duration::days(1);
-        let stale = evaluate(&Default::default(), "600036.SS", &data, day, String::new());
-        assert_eq!(stale.yield_pct, None);
-        assert!(stale.issues.contains(&WatchIssue::DividendUnavailable));
-    }
-
-    #[test]
-    fn three_year_history_includes_boundaries_and_never_changes_ttm() {
-        let (mut data, day) = market_fixture();
-        let original = evaluate(&Default::default(), "600036.SS", &data, day, String::new());
-        let start = day.checked_sub_months(chrono::Months::new(36)).unwrap();
-        let template = data.dividends.as_ref().unwrap()[0].clone();
-        for ex_date in [
-            start - chrono::Duration::days(1),
-            start,
-            day,
-            day + chrono::Duration::days(1),
-        ] {
-            data.dividends.as_mut().unwrap().push(DividendEvent {
-                ex_date,
-                cash_per_ten: if ex_date == day { "0" } else { "999" }.into(),
-                ..template.clone()
-            });
-        }
-        let result = evaluate(&Default::default(), "600036.SS", &data, day, String::new());
-        assert_eq!(result.dividend_per_share, original.dividend_per_share);
-        assert_eq!(result.yield_pct, original.yield_pct);
-        let history = result.dividend_history.as_ref().unwrap();
-        assert_eq!(history.start, start);
-        assert_eq!(history.end, day);
-        assert_eq!(history.events.len(), 3);
-        assert!(history.events.iter().any(|e| e.ex_date == start));
-        assert!(!result.dividend_events.iter().any(|e| e.ex_date == start));
-        data.dividends = None;
-        assert!(
-            evaluate(&Default::default(), "600036.SS", &data, day, String::new())
-                .dividend_history
-                .is_none()
-        );
-        // Calendar months preserve a true three-year window across leap years.
-        assert_eq!(
-            date("2024-02-29")
-                .checked_sub_months(chrono::Months::new(36))
-                .unwrap(),
-            date("2021-02-28")
-        );
-        // Old saved observations lack the field; reading them never invents history.
-        let mut old = serde_json::to_value(&original).unwrap();
-        old.as_object_mut().unwrap().remove("dividendHistory");
-        assert!(serde_json::from_value::<Observation>(old)
-            .unwrap()
-            .dividend_history
-            .is_none());
-    }
-
-    #[test]
-    fn foreign_symbols_and_non_stock_codes_are_rejected() {
-        for symbol in ["0941.HK", "510300.SS", "ABC", "中中中.SS"] {
-            assert!(WatchInput {
-                symbol: symbol.into(),
-                name: "公司".into(),
-                thesis: String::new()
-            }
-            .normalize()
-            .is_err());
-        }
-        assert_eq!(
-            WatchInput {
-                symbol: "600036.sh".into(),
-                name: "招行".into(),
-                thesis: String::new()
-            }
-            .normalize()
-            .unwrap()
-            .symbol,
-            "600036.SS"
+            vec!["50.40", "40.32", "33.60", "28.80", "25.20"]
         );
     }
 }

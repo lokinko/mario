@@ -1,96 +1,71 @@
-use {
-    crate::{
-        db::{
-            sync_format::{SyncDataset, SyncValue},
-            validation::{normalized_fx_provenance, validate_holding_valuation_evidence},
-        },
-        models::{market::quotes::SecurityPriceQuote, portfolio::FinancialProfile},
-        AppError, AppResult,
-    },
-    std::collections::{HashMap, HashSet},
-};
-
-pub(super) fn quote_identifier(value: &str) -> String {
-    format!("\"{}\"", value.replace('"', "\"\""))
+use crate::db::sync_format::{SyncDataset, SyncTable, SyncValue};
+use crate::db::validation::{normalized_fx_provenance, validate_holding_valuation_evidence};
+use crate::models::{market::quotes::SecurityPriceQuote, portfolio::FinancialProfile};
+use crate::{AppError, AppResult as R};
+use std::collections::{HashMap, HashSet};
+pub(super) fn quote_identifier(v: &str) -> String {
+    format!("\"{}\"", v.replace('"', "\"\""))
 }
-
-fn sync_text<'a>(row: &'a [SyncValue], index: usize, label: &str) -> AppResult<&'a str> {
-    match row.get(index) {
-        Some(SyncValue::Text(value)) => Ok(value),
+fn sync_text<'a>(row: &'a [SyncValue], i: usize, label: &str) -> R<&'a str> {
+    match row.get(i) {
+        Some(SyncValue::Text(v)) => Ok(v),
         _ => Err(AppError::Validation(format!("同步{label}字段类型无效"))),
     }
 }
-
-fn sync_optional_real(row: &[SyncValue], index: usize, label: &str) -> AppResult<Option<f64>> {
-    match row.get(index) {
+fn sync_opt_real(row: &[SyncValue], i: usize, label: &str) -> R<Option<f64>> {
+    match row.get(i) {
         Some(SyncValue::Null) => Ok(None),
-        Some(SyncValue::Real(value)) => Ok(Some(*value)),
+        Some(SyncValue::Real(v)) => Ok(Some(*v)),
         _ => Err(AppError::Validation(format!("同步{label}字段类型无效"))),
     }
 }
-
-fn validate_synced_fx_row(
-    row: &[SyncValue],
-    currency_index: usize,
-    rate_index: usize,
-    source_index: usize,
-    observed_index: usize,
-    base_currency: &str,
-    effective_index: usize,
-) -> AppResult<()> {
-    let currency = sync_text(row, currency_index, "币种")?;
-    let rate = sync_optional_real(row, rate_index, "汇率")?;
-    let source = sync_text(row, source_index, "汇率来源")?;
-    let observed_on = sync_text(row, observed_index, "汇率观察日")?;
-    let effective_on = sync_text(row, effective_index, "估值日期")?;
-    if currency.eq_ignore_ascii_case(base_currency) && rate.is_some() {
-        return Err(AppError::Validation(
-            "同步数据中的同币种记录不能携带折算汇率".into(),
-        ));
+fn sync_real(row: &[SyncValue], i: usize, label: &str) -> R<f64> {
+    match row.get(i) {
+        Some(SyncValue::Real(v)) => Ok(*v),
+        Some(SyncValue::Integer(v)) => Ok(*v as f64),
+        _ => Err(AppError::Validation(format!("同步{label}字段类型无效"))),
     }
-    let effective_on = if source_index == 10 && matches!(source, "central_daily" | "central_manual")
-    {
-        observed_on
+}
+fn find_table<'a>(ds: &'a SyncDataset, name: &str, msg: &str) -> R<&'a SyncTable> {
+    ds.tables
+        .iter()
+        .find(|t| t.name == name)
+        .ok_or_else(|| AppError::Validation(msg.into()))
+}
+fn validate_synced_fx_row(row: &[SyncValue], base: &str) -> R<()> {
+    let (ccy, rate, src, obs, eff_on) = (
+        sync_text(row, 7, "币种")?,
+        sync_opt_real(row, 8, "汇率")?,
+        sync_text(row, 10, "汇率来源")?,
+        sync_text(row, 11, "汇率观察日")?,
+        sync_text(row, 9, "估值日期")?,
+    );
+    reject!(
+        ccy.eq_ignore_ascii_case(base) && rate.is_some(),
+        "同步数据中的同币种记录不能携带折算汇率"
+    );
+    let eff = if matches!(src, "central_daily" | "central_manual") {
+        obs
     } else {
-        effective_on
+        eff_on
     };
-    let canonical = normalized_fx_provenance(
-        currency,
-        base_currency,
-        rate,
-        source,
-        observed_on,
-        effective_on,
-    )?;
-    if canonical.0 != source || canonical.1 != observed_on {
-        return Err(AppError::Validation("同步汇率来源不是规范形式".into()));
-    }
+    let canon = normalized_fx_provenance(ccy, base, rate, src, obs, eff)?;
+    reject!(canon.0 != src || canon.1 != obs, "同步汇率来源不是规范形式");
     Ok(())
 }
-
-pub(super) fn validate_synced_fx_provenance(dataset: &SyncDataset) -> AppResult<()> {
-    if dataset.schema_version < 6 {
+pub(super) fn validate_synced_fx_provenance(ds: &SyncDataset) -> R<()> {
+    if ds.schema_version < 6 {
         return Ok(());
     }
-    let profile_table = dataset
-        .tables
-        .iter()
-        .find(|table| table.name == "profile")
-        .ok_or_else(|| AppError::Validation("数据快照缺少 profile".into()))?;
-    let profile = match profile_table.rows.first() {
-        Some(profile_row) => {
-            serde_json::from_str::<FinancialProfile>(sync_text(profile_row, 1, "财务档案")?)
-                .map_err(|_| AppError::Validation("同步财务档案格式无效".into()))?
-        }
+    let profile = match find_table(ds, "profile", "数据快照缺少 profile")?
+        .rows
+        .first()
+    {
+        Some(r) => serde_json::from_str::<FinancialProfile>(sync_text(r, 1, "财务档案")?)
+            .map_err(|_| AppError::Validation("同步财务档案格式无效".into()))?,
         None => FinancialProfile::default(),
     };
-
-    let holdings = dataset
-        .tables
-        .iter()
-        .find(|table| table.name == "holdings")
-        .ok_or_else(|| AppError::Validation("数据快照缺少 holdings".into()))?;
-    for row in &holdings.rows {
+    for row in &find_table(ds, "holdings", "数据快照缺少 holdings")?.rows {
         if !sync_text(row, 7, "持仓币种")?.eq_ignore_ascii_case(&profile.base_currency)
             && matches!(row.get(8), Some(SyncValue::Null))
             && sync_text(row, 10, "汇率来源")?.is_empty()
@@ -98,57 +73,44 @@ pub(super) fn validate_synced_fx_provenance(dataset: &SyncDataset) -> AppResult<
         {
             continue;
         }
-        validate_synced_fx_row(row, 7, 8, 10, 11, &profile.base_currency, 9)?;
+        validate_synced_fx_row(row, &profile.base_currency)?;
     }
-
     Ok(())
 }
-
-pub(super) fn validate_synced_holding_valuations(dataset: &SyncDataset) -> AppResult<()> {
-    if dataset.schema_version < 9 {
+pub(super) fn validate_synced_holding_valuations(ds: &SyncDataset) -> R<()> {
+    if ds.schema_version < 9 {
         return Ok(());
     }
-    let holdings = dataset
-        .tables
-        .iter()
-        .find(|table| table.name == "holdings")
-        .ok_or_else(|| AppError::Validation("数据快照缺少 holdings".into()))?;
-    if dataset.schema_version >= 14 {
-        for row in &holdings.rows {
-            if sync_text(row, 3, "资产类别")? == "期权" {
-                continue;
+    let holdings = find_table(ds, "holdings", "数据快照缺少 holdings")?;
+    if ds.schema_version >= 14 {
+        for r in &holdings.rows {
+            if sync_text(r, 3, "资产类别")? != "期权" {
+                super::portfolio::validate_detail_totals(
+                    sync_opt_real(r, 14, "成本价")?,
+                    sync_opt_real(r, 15, "持仓数")?,
+                    sync_opt_real(r, 16, "当前价格")?,
+                    sync_real(r, 4, "市值")?,
+                    sync_real(r, 5, "总成本")?,
+                )?;
             }
-            super::portfolio::validate_detail_totals(
-                sync_optional_real(row, 14, "成本价")?,
-                sync_optional_real(row, 15, "持仓数")?,
-                sync_optional_real(row, 16, "当前价格")?,
-                sync_real(row, 4, "市值")?,
-                sync_real(row, 5, "总成本")?,
-            )?;
         }
     }
-    let holdings_by_id = holdings
+    let by_id = holdings
         .rows
         .iter()
-        .map(|row| Ok((sync_text(row, 0, "持仓 ID")?, row)))
-        .collect::<AppResult<HashMap<_, _>>>()?;
-    let valuations = dataset
-        .tables
-        .iter()
-        .find(|table| table.name == "holding_valuations")
-        .ok_or_else(|| AppError::Validation("数据快照缺少 holding_valuations".into()))?;
+        .map(|r| Ok((sync_text(r, 0, "持仓 ID")?, r)))
+        .collect::<R<HashMap<_, _>>>()?;
     let mut seen = HashSet::new();
-    for row in &valuations.rows {
-        let holding_id = sync_text(row, 0, "估值持仓 ID")?;
-        if !seen.insert(holding_id) {
-            return Err(AppError::Validation("同步数据包含重复持仓估值".into()));
-        }
-        let quantity = sync_real(row, 2, "持仓数量")?;
-        let market_value = sync_real(row, 4, "持仓估值")?;
-        let staleness = sync_real(row, 8, "价格回退天数")?;
-        if staleness.fract() != 0.0 {
-            return Err(AppError::Validation("同步价格回退天数无效".into()));
-        }
+    for row in &find_table(ds, "holding_valuations", "数据快照缺少 holding_valuations")?.rows
+    {
+        let hid = sync_text(row, 0, "估值持仓 ID")?;
+        reject!(!seen.insert(hid), "同步数据包含重复持仓估值");
+        let (qty, mv, stale) = (
+            sync_real(row, 2, "持仓数量")?,
+            sync_real(row, 4, "持仓估值")?,
+            sync_real(row, 8, "价格回退天数")?,
+        );
+        reject!(stale.fract() != 0.0, "同步价格回退天数无效");
         let quote = SecurityPriceQuote {
             exact_close: None,
             splits: Vec::new(),
@@ -157,7 +119,7 @@ pub(super) fn validate_synced_holding_valuations(dataset: &SyncDataset) -> AppRe
             close: sync_real(row, 3, "单位价格")?,
             requested_on: sync_text(row, 6, "请求日期")?.into(),
             observed_on: sync_text(row, 7, "观察日期")?.into(),
-            staleness_days: staleness as i64,
+            staleness_days: stale as i64,
             provider_code: sync_text(row, 9, "价格来源代码")?.into(),
             provider_name: sync_text(row, 10, "价格来源名称")?.into(),
             exchange: sync_text(row, 11, "交易所")?.into(),
@@ -168,55 +130,39 @@ pub(super) fn validate_synced_holding_valuations(dataset: &SyncDataset) -> AppRe
             methodology_url: sync_text(row, 16, "价格方法地址")?.into(),
             disclaimer: sync_text(row, 17, "价格限制")?.into(),
         };
-        validate_holding_valuation_evidence(quantity, &quote)?;
-        let expected_market_value = quantity * quote.close;
-        if (market_value - expected_market_value).abs()
-            > 0.005_f64.max(expected_market_value.abs() * 1e-10)
-        {
-            return Err(AppError::Validation(
-                "同步持仓估值与数量、单位价格不一致".into(),
-            ));
-        }
+        validate_holding_valuation_evidence(qty, &quote)?;
+        let expected = qty * quote.close;
+        reject!(
+            (mv - expected).abs() > 0.005_f64.max(expected.abs() * 1e-10),
+            "同步持仓估值与数量、单位价格不一致"
+        );
         chrono::DateTime::parse_from_rfc3339(sync_text(row, 18, "行情采集时间")?)
             .map_err(|_| AppError::Validation("同步行情采集时间无效".into()))?;
-        let holding = holdings_by_id
-            .get(holding_id)
+        let h = by_id
+            .get(hid)
             .ok_or_else(|| AppError::Validation("同步持仓估值找不到对应持仓".into()))?;
-        if sync_text(holding, 1, "持仓代码")? != quote.symbol
-            || !sync_text(holding, 7, "持仓币种")?.eq_ignore_ascii_case(&quote.currency)
-            || sync_text(holding, 9, "持仓估值日")? != quote.requested_on
-            || (sync_real(holding, 4, "持仓市值")? - market_value).abs() > 0.005
-        {
-            return Err(AppError::Validation("同步持仓与价格估值证据不一致".into()));
-        }
+        reject!(
+            sync_text(h, 1, "持仓代码")? != quote.symbol
+                || !sync_text(h, 7, "持仓币种")?.eq_ignore_ascii_case(&quote.currency)
+                || sync_text(h, 9, "持仓估值日")? != quote.requested_on
+                || (sync_real(h, 4, "持仓市值")? - mv).abs() > 0.005,
+            "同步持仓与价格估值证据不一致"
+        );
     }
-
     Ok(())
 }
-
-fn sync_real(row: &[SyncValue], index: usize, label: &str) -> AppResult<f64> {
-    match row.get(index) {
-        Some(SyncValue::Real(value)) => Ok(*value),
-        Some(SyncValue::Integer(value)) => Ok(*value as f64),
-        _ => Err(AppError::Validation(format!("同步{label}字段类型无效"))),
-    }
-}
-
-pub(super) fn validate_synced_settings(dataset: &SyncDataset) -> AppResult<()> {
+pub(super) fn validate_synced_settings(ds: &SyncDataset) -> R<()> {
     use super::settings::{ai::AiSetting, is_backup_setting, user::UserSetting};
-    let Some(table) = dataset.tables.iter().find(|table| table.name == "settings") else {
+    let Some(table) = ds.tables.iter().find(|t| t.name == "settings") else {
         return Ok(());
     };
     for row in &table.rows {
-        let key = sync_text(row, 0, "设置键")?;
-        let value = sync_text(row, 1, "设置值")?;
-        if !is_backup_setting(key) {
-            return Err(AppError::Validation("数据快照包含不支持的设置项".into()));
-        }
-        if key == UserSetting::WatchRules.key() {
-            serde_json::from_str::<crate::models::watch::rules::WatchRules>(value)?.validate()?;
-        } else if key == AiSetting::DailyReviewSettings.key() {
-            serde_json::from_str::<crate::models::daily_review::DailyReviewSettings>(value)?
+        let (k, v) = (sync_text(row, 0, "设置键")?, sync_text(row, 1, "设置值")?);
+        reject!(!is_backup_setting(k), "数据快照包含不支持的设置项");
+        if k == UserSetting::WatchRules.key() {
+            serde_json::from_str::<crate::models::watch::rules::WatchRules>(v)?.validate()?;
+        } else if k == AiSetting::DailyReviewSettings.key() {
+            serde_json::from_str::<crate::models::daily_review::DailyReviewSettings>(v)?
                 .validate()?;
         }
     }

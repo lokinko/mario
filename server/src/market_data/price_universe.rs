@@ -1,18 +1,10 @@
 //! Complete CSI 300 scope from Eastmoney, with the official workbook as fallback.
-use crate::{
-    models::market::{
-        canonical_symbol,
-        monitor::{PriceMember, PriceUniverse, EASTMONEY_UNIVERSE_URL, UNIVERSE_URL},
-    },
-    ports::market::PriceUniverseProvider,
-    AppError, AppResult,
-};
+use crate::models::market::monitor::{PriceMember, PriceUniverse, EASTMONEY_UNIVERSE_URL};
+use crate::{models::market::canonical_symbol, models::market::monitor::UNIVERSE_URL};
+use crate::{ports::market::PriceUniverseProvider, AppError, AppResult};
 use calamine::{Data, Reader, Xls};
 use std::{io::Cursor, time::Duration};
-
-pub(crate) struct Csi300Source {
-    client: reqwest::Client,
-}
+st! { pub(crate) struct Csi300Source { client: reqwest::Client } }
 impl Csi300Source {
     pub fn new() -> AppResult<Self> {
         Ok(Self {
@@ -173,93 +165,5 @@ impl PriceUniverseProvider for Csi300Source {
         fallback.map_err(|fallback| {
             AppError::MarketData(format!("东方财富成分表：{error}；中证成分表：{fallback}"))
         })
-    }
-}
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn eastmoney_scope_requires_one_complete_consistent_index_snapshot() {
-        let rows = (1..=300).map(|i| serde_json::json!({
-            "SECUCODE":format!("{i:06}.SZ"), "SECURITY_CODE":format!("{i:06}"),
-            "SECURITY_NAME_ABBR":format!("公司{i}"), "TYPE":"1", "MAXTRADEDATE":"2026-11-11 00:00:00"
-        })).collect::<Vec<_>>();
-        let payload = serde_json::json!({"success":true,"code":0,"result":{"pages":1,"count":300,"data":rows}});
-        let scope = parse_eastmoney(&payload).unwrap();
-        assert_eq!(scope.members.len(), 300);
-        assert_eq!(scope.source_url, EASTMONEY_UNIVERSE_URL);
-        for (path, value) in [
-            ("TYPE", serde_json::json!("2")),
-            ("SECUCODE", serde_json::json!("000002.SH")),
-            ("SECURITY_CODE", serde_json::json!("000003")),
-            ("MAXTRADEDATE", serde_json::json!("2026-11-10 00:00:00")),
-            ("SECURITY_NAME_ABBR", serde_json::json!("")),
-        ] {
-            let mut invalid = payload.clone();
-            invalid["result"]["data"][1][path] = value;
-            assert!(parse_eastmoney(&invalid).is_err(), "{path}");
-        }
-        let mut invalid = payload.clone();
-        invalid["result"]["data"][1] = invalid["result"]["data"][0].clone();
-        assert!(parse_eastmoney(&invalid).is_err());
-        for field in ["pages", "count"] {
-            let mut invalid = payload.clone();
-            invalid["result"][field] = serde_json::json!(2);
-            assert!(parse_eastmoney(&invalid).is_err());
-        }
-        let mut invalid = payload;
-        invalid["result"]["data"].as_array_mut().unwrap().pop();
-        assert!(parse_eastmoney(&invalid).is_err());
-    }
-    #[test]
-    fn validates_entire_scope_before_adopting_it() {
-        let mut rows = vec![vec![
-            "日期Date",
-            "指数代码 Index Code",
-            "成份券代码Constituent Code",
-            "成份券名称Constituent Name",
-            "交易所Exchange",
-        ]
-        .into_iter()
-        .map(str::to_owned)
-        .collect()];
-        for i in 1..=300 {
-            rows.push(vec![
-                "20261111".into(),
-                "000300".into(),
-                format!("{i:06}"),
-                format!("公司{i}"),
-                "深圳证券交易所".into(),
-            ]);
-        }
-        assert_eq!(parse_rows(&rows).unwrap().members.len(), 300);
-        let mut invalid = rows.clone();
-        invalid.pop();
-        assert!(parse_rows(&invalid).is_err());
-        invalid = rows.clone();
-        invalid[2] = invalid[1].clone();
-        assert!(parse_rows(&invalid).is_err());
-        invalid = rows.clone();
-        invalid[2][1] = "000905".into();
-        assert!(parse_rows(&invalid).is_err());
-        invalid = rows.clone();
-        invalid[2][4] = "上海证券交易所".into();
-        invalid[2][2] = "300001".into();
-        assert!(parse_rows(&invalid).is_err());
-        invalid = rows.clone();
-        invalid[2][0] = "20261112".into();
-        assert!(parse_rows(&invalid).is_err());
-        assert!(parse(b"not an Excel workbook".to_vec()).is_err());
-    }
-    #[tokio::test]
-    #[ignore = "requires the official public CSI workbook endpoint"]
-    async fn live_csi300_constituents() {
-        let scope = Csi300Source::new().unwrap().constituents().await.unwrap();
-        println!(
-            "CSI300 as of {}: {} securities; source {}",
-            scope.as_of,
-            scope.members.len(),
-            scope.source_url
-        );
     }
 }

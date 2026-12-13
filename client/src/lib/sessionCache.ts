@@ -1,13 +1,10 @@
 import type { AccountSession } from "./accountSession";
-
 export type CachePersistMode = "sync" | "idle" | "memory";
-
 export interface SessionCacheEntry<T> {
   value: T;
   updatedAt: number;
   stale: boolean;
 }
-
 interface InternalEntry {
   value: unknown;
   updatedAt: number;
@@ -15,7 +12,6 @@ interface InternalEntry {
   stale: boolean;
   version?: string;
 }
-
 const prefetchInflight = new WeakMap<
   AccountSession,
   Map<string, Promise<unknown>>
@@ -32,11 +28,8 @@ const pendingStorageWrites = new Map<
 const prefixClearedAt = new Map<string, number>();
 let globalClearedAt = 0;
 let clearSeq = 0;
-
 const CACHE_PREFIX = "mario.cache:";
-
 function fingerprint(value: string): string {
-  // Fast non-cryptographic hash so raw bearer tokens never appear in storage keys.
   let h1 = 0x811c9dc5;
   let h2 = 0x9e3779b9;
   for (let i = 0; i < value.length; i += 1) {
@@ -46,11 +39,8 @@ function fingerprint(value: string): string {
   }
   return `${(h1 >>> 0).toString(36)}_${(h2 >>> 0).toString(36)}`;
 }
-
-function accountPrefix(baseUrl: string, token: string): string {
-  return `${CACHE_PREFIX}${fingerprint(`${baseUrl}\0${token}`)}:`;
-}
-
+const accountPrefix = (baseUrl: string, token: string) =>
+  `${CACHE_PREFIX}${fingerprint(`${baseUrl}\0${token}`)}:`;
 function sessionMemory(session: AccountSession): Map<string, InternalEntry> {
   let map = memoryCache.get(session);
   if (!map) {
@@ -59,18 +49,14 @@ function sessionMemory(session: AccountSession): Map<string, InternalEntry> {
   }
   return map;
 }
-
-function clearedThreshold(prefix: string): number {
-  return Math.max(globalClearedAt, prefixClearedAt.get(prefix) ?? 0);
-}
-
-function cancelPendingWrite(fullKey: string): void {
+const clearedThreshold = (prefix: string) =>
+  Math.max(globalClearedAt, prefixClearedAt.get(prefix) ?? 0);
+function cancelPendingWrite(fullKey: string) {
   const pending = pendingStorageWrites.get(fullKey);
   if (!pending) return;
   pending.cancel();
   pendingStorageWrites.delete(fullKey);
 }
-
 function scheduleIdle(callback: () => void): () => void {
   const host = globalThis as typeof globalThis & {
     requestIdleCallback?: (
@@ -86,7 +72,6 @@ function scheduleIdle(callback: () => void): () => void {
   const id = setTimeout(callback, 0);
   return () => clearTimeout(id);
 }
-
 export function prefetchForSession<T>(
   session: AccountSession,
   key: string,
@@ -106,7 +91,6 @@ export function prefetchForSession<T>(
   map.set(key, promise);
   return promise;
 }
-
 export function consumePrefetch<T>(
   session: AccountSession,
   key: string,
@@ -120,7 +104,6 @@ export function consumePrefetch<T>(
   }
   return loader();
 }
-
 export function readSessionCacheEntry<T>(
   session: AccountSession,
   key: string,
@@ -152,7 +135,6 @@ export function readSessionCacheEntry<T>(
     const raw = sessionStorage.getItem(fullKey);
     if (!raw) return null;
     const value = JSON.parse(raw) as T;
-    // Hydrate memory cache from sessionStorage once; treat hydrated value as stale for SWR.
     sessionMemory(session).set(key, {
       value,
       updatedAt: 0,
@@ -165,14 +147,12 @@ export function readSessionCacheEntry<T>(
     return null;
   }
 }
-
 export function readSessionCache<T>(
   session: AccountSession,
   key: string,
 ): T | null {
   return readSessionCacheEntry<T>(session, key)?.value ?? null;
 }
-
 export function writeSessionCache<T>(
   session: AccountSession,
   key: string,
@@ -201,10 +181,7 @@ export function writeSessionCache<T>(
     }
     return;
   }
-  const entry = {
-    prefix,
-    cancel: () => {},
-  };
+  const entry = { prefix, cancel: () => {} };
   entry.cancel = scheduleIdle(() => {
     if (pendingStorageWrites.get(fullKey) !== entry) return;
     pendingStorageWrites.delete(fullKey);
@@ -217,7 +194,6 @@ export function writeSessionCache<T>(
   });
   pendingStorageWrites.set(fullKey, entry);
 }
-
 export function invalidateSessionCache(
   session: AccountSession,
   predicate?: string | ((key: string) => boolean),
@@ -233,7 +209,6 @@ export function invalidateSessionCache(
     if (!predicate || predicate(key)) entry.stale = true;
   }
 }
-
 export function fetchSessionCache<T>(
   session: AccountSession,
   key: string,
@@ -256,7 +231,6 @@ export function fetchSessionCache<T>(
   }
   const existing = map.get(key) as Promise<T> | undefined;
   if (existing) return existing;
-
   const source = options?.usePrefetch
     ? consumePrefetch(session, key, loader)
     : loader();
@@ -276,7 +250,6 @@ export function fetchSessionCache<T>(
   map.set(key, promise);
   return promise;
 }
-
 export function clearSessionCacheForToken(
   baseUrl: string,
   token?: string,

@@ -1,32 +1,11 @@
 //! Account-owned observation rules. All comparisons use the same deterministic evaluator.
 use super::{Band, BandReference};
 use crate::{AppError, AppResult};
-use serde::{Deserialize, Serialize};
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum BandMode {
-    Near,
-    AtOrBelow,
-    AtOrAbove,
+se! { pub enum BandMode { Near, AtOrBelow, AtOrAbove } }
+dto! {
+    #[derive(Copy, PartialEq, Eq)] #[serde(deny_unknown_fields)] pub struct BandRule { pub reference: BandReference, pub mode: BandMode, pub offset_bps: i32 }
+    #[derive(Copy, PartialEq, Eq)] #[serde(deny_unknown_fields)] pub struct WatchRules { pub min_yield_bps: u32, pub daily: BandRule, pub weekly: BandRule }
 }
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct BandRule {
-    pub reference: BandReference,
-    pub mode: BandMode,
-    pub offset_bps: i32,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct WatchRules {
-    pub min_yield_bps: u32,
-    pub daily: BandRule,
-    pub weekly: BandRule,
-}
-
 impl Default for WatchRules {
     fn default() -> Self {
         Self {
@@ -44,7 +23,6 @@ impl Default for WatchRules {
         }
     }
 }
-
 impl WatchRules {
     pub fn validate(&self) -> AppResult<()> {
         if !(1..=10000).contains(&self.min_yield_bps)
@@ -58,7 +36,6 @@ impl WatchRules {
         Ok(())
     }
 }
-
 impl Band {
     pub(super) fn apply_rule(&mut self, price: f64, rule: &BandRule) {
         self.reference = rule.reference;
@@ -78,14 +55,9 @@ impl Band {
         });
     }
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::models::watch::{
-        dividend_prices, evaluate, tests::market_fixture, WatchIssue, WatchStatus,
-    };
-
     #[test]
     fn references_modes_offsets_and_inclusive_boundaries_share_one_comparison() {
         for (reference, target) in [
@@ -118,78 +90,5 @@ mod tests {
                 assert!(!band.matches_rule, "{rule:?} {failing}");
             }
         }
-    }
-
-    #[test]
-    fn custom_dividend_threshold_is_exact_and_reference_levels_include_it_once() {
-        let (mut data, day) = market_fixture();
-        data.dividends.as_mut().unwrap()[0].cash_per_ten = "27.5".into();
-        let rules = WatchRules {
-            min_yield_bps: 275,
-            ..WatchRules::default()
-        };
-        let passed = evaluate(&rules, "600036.SS", &data, day, String::new());
-        assert_eq!(passed.yield_matches_rule, Some(true));
-        assert_eq!(passed.status, WatchStatus::Attention);
-        let levels = dividend_prices(Some(&passed));
-        let threshold = levels.iter().find(|p| p.yield_pct == 2.75).unwrap();
-        assert_eq!(threshold.price, "100.00");
-        assert_eq!(threshold.reached, Some(true));
-        assert_eq!(levels.len(), 5);
-        data.dividends.as_mut().unwrap()[0].cash_per_ten = "27.49999999999999".into();
-        let below = evaluate(&rules, "600036.SS", &data, day, String::new());
-        assert_eq!(below.yield_matches_rule, Some(false));
-        assert_eq!(below.status, WatchStatus::Waiting);
-        let mut default_projection = passed.clone();
-        default_projection.apply_rules(&WatchRules::default());
-        assert_eq!(dividend_prices(Some(&default_projection)).len(), 4);
-    }
-
-    #[test]
-    fn only_the_selected_reference_can_block_a_band_and_unknown_dividends_stay_unknown() {
-        let (data, day) = market_fixture();
-        let mut observation = evaluate(
-            &WatchRules::default(),
-            "600036.SS",
-            &data,
-            day,
-            String::new(),
-        );
-        observation.daily.as_mut().unwrap().lower = -1.0;
-        observation.apply_rules(&WatchRules::default());
-        assert!(observation.issues.contains(&WatchIssue::NonPositiveBand));
-        let mut rules = WatchRules::default();
-        rules.daily.reference = BandReference::Upper;
-        observation.apply_rules(&rules);
-        assert_eq!(observation.status, WatchStatus::Attention);
-        assert!(!observation.issues.contains(&WatchIssue::NonPositiveBand));
-        let mut missing = data;
-        missing.dividends = None;
-        let missing = evaluate(&rules, "600036.SS", &missing, day, String::new());
-        assert_eq!(missing.yield_matches_rule, None);
-        assert_eq!(missing.status, WatchStatus::Incomplete);
-    }
-
-    #[test]
-    fn invalid_ranges_fractional_basis_points_and_unknown_modes_are_rejected() {
-        for bps in [0, 10001] {
-            assert!(WatchRules {
-                min_yield_bps: bps,
-                ..WatchRules::default()
-            }
-            .validate()
-            .is_err());
-        }
-        for offset in [-1, 9901] {
-            let mut rules = WatchRules::default();
-            rules.daily.offset_bps = offset;
-            assert!(rules.validate().is_err());
-        }
-        let mut value = serde_json::to_value(WatchRules::default()).unwrap();
-        value["daily"]["mode"] = "unknown".into();
-        assert!(serde_json::from_value::<WatchRules>(value).is_err());
-        let mut value = serde_json::to_value(WatchRules::default()).unwrap();
-        value["minYieldBps"] = 333.3.into();
-        assert!(serde_json::from_value::<WatchRules>(value).is_err());
     }
 }

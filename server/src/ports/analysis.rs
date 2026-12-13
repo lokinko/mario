@@ -1,13 +1,8 @@
 //! Execution port consumes frozen data and has no storage or HTTP dependency.
-use crate::{
-    models::{
-        connection::ModelConfig,
-        daily_review::{AiReviewOutcome, DailyReviewPromptInput},
-    },
-    AppError, AppResult,
-};
+use crate::models::connection::ModelConfig;
+use crate::models::daily_review::{AiReviewOutcome, DailyReviewPromptInput};
+use crate::{AppError, AppResult};
 use async_trait::async_trait;
-
 #[async_trait]
 pub(crate) trait AnalysisExecutor: Send + Sync {
     /// Generate microblog-style daily review insights from frozen portfolio & official filings.

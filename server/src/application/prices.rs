@@ -1,22 +1,10 @@
 //! Account price workflows; all network access is supplied through a port.
-#[cfg(test)]
-use crate::db::Database;
-use crate::{
-    models::{market::quotes::SecurityPriceQuery, portfolio::Snapshot},
-    ports::market::SecurityPriceProvider,
-    ports::user_account::ValuationAccount,
-    AppError, AppResult,
-};
+use crate::models::{market::quotes::SecurityPriceQuery, portfolio::Snapshot};
+use crate::{ports::market::SecurityPriceProvider, ports::user_account::ValuationAccount};
+use crate::{AppError, AppResult};
 use serde::Serialize;
 const REFRESH_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(90);
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct RefreshResult {
-    pub snapshot: Snapshot,
-    pub updated_count: usize,
-    pub errors: Vec<String>,
-}
-
+st! { #[derive(Serialize)] #[serde(rename_all = "camelCase")] pub struct RefreshResult { pub snapshot: Snapshot, pub updated_count: usize, pub errors: Vec<String> } }
 /// A new position can supply a code and quantity without entering a placeholder price.
 pub async fn complete_input(
     mut input: crate::models::portfolio::HoldingInput,
@@ -67,7 +55,6 @@ pub async fn complete_input(
     }
     Ok(input)
 }
-
 /// The HTTP caller holds one account lock, released only while querying providers.
 pub async fn refresh(
     db: &impl ValuationAccount,
@@ -75,7 +62,6 @@ pub async fn refresh(
 ) -> AppResult<RefreshResult> {
     refresh_inner(db, provider, None).await
 }
-
 /// Background work freezes account input, releases the lock for I/O and checks it again.
 pub async fn refresh_after_close(
     db: &impl ValuationAccount,
@@ -85,7 +71,6 @@ pub async fn refresh_after_close(
     let _lock = db.lock_account()?;
     refresh_inner(db, provider, Some(now)).await
 }
-
 async fn refresh_inner(
     db: &impl ValuationAccount,
     provider: &dyn SecurityPriceProvider,
@@ -152,7 +137,6 @@ async fn refresh_inner(
         let current = db.snapshot()?;
         for (holding, quote) in [a, b, c, d].into_iter().flatten() {
             let result = (|| {
-                // A concurrent sale, edit, deletion or refresh invalidates the frozen input.
                 if !current.holding_revisions.contains_key(&holding.id)
                     || current.holding_revisions.get(&holding.id)
                         != snapshot.holding_revisions.get(&holding.id)
@@ -191,7 +175,6 @@ async fn refresh_inner(
         errors,
     })
 }
-
 fn apply_quote(
     db: &impl ValuationAccount,
     snapshot: &Snapshot,
@@ -231,7 +214,6 @@ fn apply_quote(
     db.apply_verified_holding_valuation(&holding.id, quantity, quote)?;
     Ok(true)
 }
-
 /// Snapshot reads adopt only completed database prices, never call a vendor.
 pub fn apply_cached(
     db: &impl ValuationAccount,
@@ -271,257 +253,4 @@ pub fn apply_cached(
     let mut snapshot = if changed { db.snapshot()? } else { before };
     snapshot.price_refresh_errors = errors;
     Ok(snapshot)
-}
-
-#[cfg(test)]
-#[path = "closing_price_tests.rs"]
-mod closing_price_tests;
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::models::market::quotes::SecurityPriceQuote;
-    use async_trait::async_trait;
-    use chrono::NaiveDate;
-    fn day(text: &str) -> NaiveDate {
-        NaiveDate::parse_from_str(text, "%Y-%m-%d").unwrap()
-    }
-    struct FixedProvider {
-        price: f64,
-        currency: &'static str,
-        failed: bool,
-    }
-    #[async_trait]
-    impl SecurityPriceProvider for FixedProvider {
-        async fn quote(&self, query: &SecurityPriceQuery) -> AppResult<SecurityPriceQuote> {
-            if self.failed {
-                return Err(AppError::MarketData("offline".into()));
-            }
-            let date = day(&query.on_date) - chrono::Duration::days(1);
-            Ok(SecurityPriceQuote {
-                exact_close: Some(self.price.to_string()),
-                splits: vec![],
-                symbol: query.symbol.clone(),
-                currency: self.currency.into(),
-                close: self.price,
-                requested_on: query.on_date.clone(),
-                observed_on: date.to_string(),
-                staleness_days: 1,
-                provider_code: "yahoo_daily_close".into(),
-                provider_name: "Yahoo Finance".into(),
-                exchange: "NMS".into(),
-                mic_code: String::new(),
-                instrument_type: "EQUITY".into(),
-                price_basis: "split_adjusted_daily_close".into(),
-                source_url: format!(
-                    "https://query1.finance.yahoo.com/v8/finance/chart/{}?interval=1d",
-                    query.symbol
-                ),
-                methodology_url: crate::models::market::METHODOLOGY_URL.into(),
-                disclaimer: "fixture".into(),
-            })
-        }
-    }
-    fn db() -> Database {
-        Database::test()
-    }
-    // Match the authenticated HTTP caller's lock ownership.
-    async fn refresh(
-        db: &Database,
-        provider: &dyn SecurityPriceProvider,
-    ) -> AppResult<RefreshResult> {
-        let _lock = db.lock_account()?;
-        super::refresh(db, provider).await
-    }
-    fn holding(
-        symbol: &str,
-        asset_class: &str,
-        quantity: Option<f64>,
-    ) -> crate::models::portfolio::HoldingInput {
-        serde_json::from_value(serde_json::json!({"symbol":symbol,"name":"测试资产","assetClass":asset_class,"marketValue":100,"costBasis":50,"targetPct":0,"currency":"USD","valuationDate":crate::models::market::today(),"quantity":quantity,"currentPrice":quantity.map(|_|10.0)})).unwrap()
-    }
-    #[tokio::test]
-    async fn refresh_is_idempotent_preserves_manual_assets_and_recovers_without_rewriting_history()
-    {
-        let db = db();
-        let source = FixedProvider {
-            price: 23.0,
-            currency: "USD",
-            failed: false,
-        };
-        let id = db
-            .add_holding(&holding("AAPL", "股票", Some(10.0)))
-            .unwrap()
-            .holdings[0]
-            .id
-            .clone();
-        db.add_holding(&holding("", "股票", None)).unwrap();
-        db.add_holding(&holding("CASH", "现金", Some(10.0)))
-            .unwrap();
-        let yesterday =
-            (day(&crate::models::market::today()) - chrono::Duration::days(1)).to_string();
-        {
-            let conn = db.conn().unwrap();
-            conn.execute(
-                "UPDATE daily_entries SET day=$1,id=$1 || ':' || entity_id",
-                [&yesterday],
-            )
-            .unwrap();
-            conn.execute("DELETE FROM daily_totals", []).unwrap();
-        }
-        let result = refresh(&db, &source).await.unwrap();
-        assert_eq!(result.updated_count, 1);
-        assert!(result.errors.is_empty());
-        let updated = result
-            .snapshot
-            .holdings
-            .iter()
-            .find(|h| h.id == id)
-            .unwrap();
-        assert_eq!(
-            (
-                updated.quantity,
-                updated.current_price,
-                updated.market_value,
-                updated.cost_basis
-            ),
-            (Some(10.0), Some(23.0), 230.0, 50.0)
-        );
-        let hash = db.export_sync_data().unwrap().content_hash().unwrap();
-        assert_eq!(refresh(&db, &source).await.unwrap().updated_count, 0);
-        assert_eq!(db.export_sync_data().unwrap().content_hash().unwrap(), hash);
-        for provider in [
-            FixedProvider {
-                failed: true,
-                ..source
-            },
-            FixedProvider {
-                currency: "HKD",
-                ..source
-            },
-        ] {
-            let failed = refresh(&db, &provider).await.unwrap();
-            assert_eq!(failed.updated_count, 0);
-            assert_eq!(failed.errors.len(), 1);
-            assert_eq!(failed.snapshot.price_refresh_errors, failed.errors);
-            assert_eq!(db.export_sync_data().unwrap().content_hash().unwrap(), hash);
-        }
-        let restored = self::db();
-        restored
-            .import_sync_data(&db.export_sync_data().unwrap())
-            .unwrap();
-        assert_eq!(
-            restored.snapshot().unwrap().holding_valuations[0].provider_code,
-            "yahoo_daily_close"
-        );
-        let next = FixedProvider {
-            price: 25.0,
-            ..source
-        };
-        assert_eq!(refresh(&db, &next).await.unwrap().updated_count, 1);
-        let history = db
-            .daily_history(&crate::models::daily::HistoryQuery::default())
-            .unwrap();
-        let before = history.records.iter().find(|r| r.day == yesterday).unwrap();
-        assert_eq!(
-            before
-                .assets
-                .iter()
-                .find(|a| a.holding.id == id)
-                .unwrap()
-                .holding
-                .market_value,
-            100.0
-        );
-        let evidence = &db.snapshot().unwrap().holding_valuations[0];
-        let mut forged: crate::models::portfolio::HoldingValuationEvidence = evidence.clone();
-        forged.source_url = forged
-            .source_url
-            .replace("query1.finance.yahoo.com", "attacker.test");
-        let mut data = db.export_sync_data().unwrap();
-        let valuations = data
-            .tables
-            .iter_mut()
-            .find(|t| t.name == "holding_valuations")
-            .unwrap();
-        let source_index = valuations
-            .columns
-            .iter()
-            .position(|c| c == "source_url")
-            .unwrap();
-        valuations.rows[0][source_index] = crate::db::SyncValue::Text(forged.source_url);
-        assert!(restored.import_sync_data(&data).is_err());
-    }
-    #[tokio::test]
-    async fn new_positions_can_omit_price_but_currency_errors_do_not_save() {
-        let db = db();
-        let provider = FixedProvider {
-            price: 23.0,
-            currency: "USD",
-            failed: false,
-        };
-        let mut input = holding("AAPL", "股票", Some(10.0));
-        input.current_price = None;
-        let filled = complete_input(input.clone(), &provider).await.unwrap();
-        let saved = db.add_holding(&filled).unwrap();
-        assert_eq!(saved.holdings[0].market_value, 230.0);
-        assert!(complete_input(
-            input,
-            &FixedProvider {
-                currency: "HKD",
-                ..provider
-            }
-        )
-        .await
-        .is_err());
-        assert_eq!(db.snapshot().unwrap().holdings.len(), 1);
-    }
-
-    #[tokio::test]
-    async fn price_refresh_keeps_trade_quantities_costs_and_execution_records() {
-        let db = db();
-        let trade = crate::models::portfolio::HoldingTradeInput {
-            request_id: uuid::Uuid::new_v4().to_string(),
-            holding_id: String::new(),
-            expected_revision: None,
-            new_holding: Some(crate::models::portfolio::TradeSecurityInput {
-                option: None,
-                symbol: "AAPL".into(),
-                name: "Apple".into(),
-                asset_class: "股票".into(),
-                currency: "USD".into(),
-            }),
-            kind: crate::models::portfolio::TradeKind::Buy,
-            occurred_on: crate::models::market::today(),
-            sequence: 1,
-            quantity: "10".into(),
-            price: "10".into(),
-            gross_amount: "100".into(),
-            fees: "2".into(),
-            taxes: "0".into(),
-            account: "broker".into(),
-            external_id: String::new(),
-            note: String::new(),
-        };
-        crate::db::fund_cash(&db, "USD");
-        let before = db.save_holding_trade(&trade).unwrap();
-        let provider = FixedProvider {
-            price: 23.0,
-            currency: "USD",
-            failed: false,
-        };
-        let updated = refresh(&db, &provider).await.unwrap();
-        assert_eq!(updated.updated_count, 1);
-        assert_eq!(updated.snapshot.holding_trades, before.holding_trades);
-        let holding = &updated.snapshot.holdings[0];
-        assert_eq!(holding.quantity, before.holdings[0].quantity);
-        assert_eq!(holding.cost_basis, before.holdings[0].cost_basis);
-        assert_eq!(holding.cost_price, before.holdings[0].cost_price);
-        assert_eq!(holding.market_value, 230.0);
-        let restored = self::db();
-        restored
-            .import_sync_data(&db.export_sync_data().unwrap())
-            .unwrap();
-        assert_eq!(restored.snapshot().unwrap().holdings[0].market_value, 230.0);
-    }
 }

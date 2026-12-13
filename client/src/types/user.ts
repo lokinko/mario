@@ -1,5 +1,4 @@
 import type { FxRateQuote } from "./market";
-
 export type ProfileField =
   | "monthlyIncome"
   | "monthlyExpense"
@@ -7,29 +6,25 @@ export type ProfileField =
   | "liabilities"
   | "horizonYears"
   | "maxDrawdownPct";
-
-export interface FinancialProfile {
+export type FinancialProfile = Record<ProfileField, number> & {
   providedFields?: ProfileField[] | null;
-  exactAmounts?: {
-    monthlyIncome: string;
-    monthlyExpense: string;
-    emergencyFund: string;
-    liabilities: string;
-  } | null;
-  monthlyIncome: number;
-  monthlyExpense: number;
-  emergencyFund: number;
-  liabilities: number;
-  horizonYears: number;
-  maxDrawdownPct: number;
+  exactAmounts?: Record<
+    "monthlyIncome" | "monthlyExpense" | "emergencyFund" | "liabilities",
+    string
+  > | null;
   baseCurrency: string;
-}
-
-export interface Holding {
+};
+export type Holding = Record<
+  | "id"
+  | "symbol"
+  | "name"
+  | "currency"
+  | "valuationDate"
+  | "fxRateSource"
+  | "fxRateObservedOn",
+  string
+> & {
   exactValues?: HoldingAmounts;
-  id: string;
-  symbol: string;
-  name: string;
   assetClass: "现金" | "债券" | "股票" | "基金" | "黄金" | "其他" | "期权";
   marketValue: number;
   costBasis: number;
@@ -37,73 +32,45 @@ export interface Holding {
   quantity?: number | null;
   currentPrice?: number | null;
   targetPct: number;
-  currency: string;
   fxRateToBase: number | null;
-  valuationDate: string;
-  fxRateSource: string;
-  fxRateObservedOn: string;
-}
-
-export interface HoldingValuationEvidence {
-  holdingId: string;
-  symbol: string;
-  quantity: number;
-  unitPrice: number;
-  marketValue: number;
-  currency: string;
-  requestedOn: string;
-  observedOn: string;
-  stalenessDays: number;
-  providerCode: string;
-  providerName: string;
-  exchange: string;
-  micCode: string;
-  instrumentType: string;
-  priceBasis: string;
-  sourceUrl: string;
-  methodologyUrl: string;
-  disclaimer: string;
-  capturedAt: string;
-}
-
-export interface PortfolioAllocationChange {
-  assetClass: string;
-  previousValue: number;
-  currentValue: number;
-  valueChange: number;
-  previousPct: number;
-  currentPct: number;
-  pctPointChange: number;
-}
-
-export interface RiskFinding {
+};
+export type HoldingValuationEvidence = Record<
+  | "holdingId"
+  | "symbol"
+  | "currency"
+  | "requestedOn"
+  | "observedOn"
+  | "providerCode"
+  | "providerName"
+  | "exchange"
+  | "micCode"
+  | "instrumentType"
+  | "priceBasis"
+  | "sourceUrl"
+  | "methodologyUrl"
+  | "disclaimer"
+  | "capturedAt",
+  string
+> &
+  Record<"quantity" | "unitPrice" | "marketValue" | "stalenessDays", number>;
+export type RiskFinding = Record<"title" | "detail" | "action", string> & {
   level: "high" | "medium" | "low";
-  title: string;
-  detail: string;
-  action: string;
-}
-
-export interface OptionContract {
-  underlyingId: string;
-  account: string;
-  optionType: "call" | "put";
-  side: "long" | "short";
-  strike: string;
-  expiresOn: string;
-  multiplier: string;
-}
-
-export interface StockOptionTotals {
-  marketValue: string;
-  costBasis: string;
-  unrealizedProfit: string | null;
-  settledProfit: string | null;
-  optionSettledProfit: string;
-  optionUnrealizedProfit: string;
-  usable: boolean;
-  openContracts: number;
-}
-
+};
+export type OptionContract = Record<
+  "underlyingId" | "account" | "strike" | "expiresOn" | "multiplier",
+  string
+> & { optionType: "call" | "put"; side: "long" | "short" };
+export type StockOptionTotals = Record<
+  | "marketValue"
+  | "costBasis"
+  | "optionSettledProfit"
+  | "optionUnrealizedProfit",
+  string
+> &
+  Record<"unrealizedProfit" | "settledProfit", string | null> & {
+    usable: boolean;
+    openContracts: number;
+  };
 export interface Snapshot {
   optionContracts?: Record<string, OptionContract>;
   stockOptionTotals?: Record<string, StockOptionTotals>;
@@ -116,22 +83,22 @@ export interface Snapshot {
   corporateActions?: {
     id: string;
     holdingId: string;
-    split: { effectiveOn: string; numerator: string; denominator: string };
+    split: Record<"effectiveOn" | "numerator" | "denominator", string>;
     applied: boolean;
     dismissed?: boolean;
     userDeclared?: boolean;
     symbol?: string;
     sourceUrl: string;
   }[];
-  cashBalances?: {
-    currency: string;
-    holdingId: string;
-    amount: string;
-    baselineId: string;
-    confirmedOn: string;
-    confirmedAt: string;
-    needsReconciliation: boolean;
-  }[];
+  cashBalances?: (Record<
+    | "currency"
+    | "holdingId"
+    | "amount"
+    | "baselineId"
+    | "confirmedOn"
+    | "confirmedAt",
+    string
+  > & { needsReconciliation: boolean })[];
   priceRefreshErrors?: string[];
   holdingTrades?: HoldingTrade[];
   holdingTradeSummaries?: Record<string, HoldingTradeSummary>;
@@ -148,91 +115,60 @@ export interface Snapshot {
   plan: PortfolioPlan;
   updatedAt: string;
 }
-
-export interface HoldingAmounts {
-  priceStatus?: string;
-  marketValue: string;
-  costBasis: string;
-  quantity: string | null;
-  costPrice: string | null;
-  currentPrice: string | null;
-}
-
-export interface AccountingHolding extends HoldingAmounts {
-  priceStatus?: string;
-  fxRate: string | null;
-  unrealizedProfit: string | null;
-  settledProfit: string | null;
-  usable: boolean;
-}
-
+export type HoldingAmounts = Record<"marketValue" | "costBasis", string> &
+  Record<"quantity" | "costPrice" | "currentPrice", string | null> & {
+    priceStatus?: string;
+  };
+export type AccountingHolding = HoldingAmounts &
+  Record<"fxRate" | "unrealizedProfit" | "settledProfit", string | null> & {
+    usable: boolean;
+  };
 export type AccountingTotals = Record<
   "value" | "cost" | "unrealized" | "realized",
   { value: string | null; missing: number }
 >;
-
 export type HoldingTradeKind = "buy" | "sell" | "dividend" | "expire";
-
-export interface HoldingTradeFields {
-  kind: HoldingTradeKind;
-  occurredOn: string;
-  sequence: number;
-  quantity: string;
-  price: string;
-  grossAmount: string;
-  fees: string;
-  taxes: string;
-  account: string;
-  externalId: string;
-  note: string;
-}
-
-export interface HoldingTrade extends HoldingTradeFields {
-  id: string;
-  holdingId: string;
-  currency: string;
-  createdAt: string;
-  updatedAt: string;
-}
-
-export interface TradeSecurityInput {
-  option?: OptionContract;
-  name: string;
-  symbol: string;
-  assetClass: Holding["assetClass"];
-  currency: string;
-}
-
-export interface HoldingTradeInput extends HoldingTradeFields {
+export type HoldingTradeFields = Record<
+  | "occurredOn"
+  | "quantity"
+  | "price"
+  | "grossAmount"
+  | "fees"
+  | "taxes"
+  | "account"
+  | "externalId"
+  | "note",
+  string
+> & { kind: HoldingTradeKind; sequence: number };
+export type HoldingTrade = HoldingTradeFields &
+  Record<"id" | "holdingId" | "currency" | "createdAt" | "updatedAt", string>;
+export type TradeSecurityInput = Record<
+  "name" | "symbol" | "currency",
+  string
+> & { option?: OptionContract; assetClass: Holding["assetClass"] };
+export type HoldingTradeInput = HoldingTradeFields & {
   requestId: string;
   holdingId: string;
   expectedRevision: string | null;
   newHolding: TradeSecurityInput | null;
-}
-
-export interface HoldingTradeUpdateInput extends HoldingTradeFields {
+};
+export type HoldingTradeUpdateInput = HoldingTradeFields & {
   expectedRevision: string;
-}
-
-export interface HoldingTradeDeleteInput {
-  expectedRevision: string;
-}
-
-export interface HoldingTradeSummary {
-  account: string;
-  quantity: string;
-  costBasis: string;
-  averageCost: string;
-  realizedProfit: string;
-  dividendIncome: string;
-  settledProfit: string;
-  totalFees: string;
-  totalTaxes: string;
-  netCashFlow: string;
-  profits: Record<string, string>;
-  cashFlows: Record<string, string>;
-}
-
+};
+export type HoldingTradeDeleteInput = { expectedRevision: string };
+export type HoldingTradeSummary = Record<
+  | "account"
+  | "quantity"
+  | "costBasis"
+  | "averageCost"
+  | "realizedProfit"
+  | "dividendIncome"
+  | "settledProfit"
+  | "totalFees"
+  | "totalTaxes"
+  | "netCashFlow",
+  string
+> & { profits: Record<string, string>; cashFlows: Record<string, string> };
 export interface PortfolioValuationStatus {
   baseCurrency: string;
   comparable: boolean;
@@ -242,53 +178,48 @@ export interface PortfolioValuationStatus {
   alignedValuationDate: string | null;
   issues: DataIssue[];
 }
-
 export type IssueCode =
   | "missingFxRate"
   | "pendingCorporateAction"
   | "quarantinedTrades"
   | "cashNeedsReconciliation"
   | "invalidTargetWeights";
-
 export interface DataIssue {
   code: IssueCode;
   holdingIds: string[];
   currency: string | null;
   message: string;
 }
-
-export interface PortfolioPlan {
+export type PortfolioPlan = Record<
+  | "monthlySurplus"
+  | "modeledAnnualReturnPct"
+  | "modeledAnnualVolatilityPct"
+  | "stressLossPct"
+  | "riskCapacityPct"
+  | "targetTotalPct",
+  number
+> & {
   exactMonthlySurplus?: string | null;
-  monthlySurplus: number;
-  modeledAnnualReturnPct: number;
-  modeledAnnualVolatilityPct: number;
-  stressLossPct: number;
-  riskCapacityPct: number;
   riskStatus: "within" | "near" | "over" | "insufficient";
   rebalancing: RebalanceAction[];
   rebalancingBlockedBy: IssueCode[];
   excludedHoldingIds: string[];
   asOf: string | null;
-  targetTotalPct: number;
   assumptions: string;
-}
-
-export interface RebalanceAction {
+};
+export type RebalanceAction = Record<
+  "currentPct" | "targetPct" | "deviationPct" | "amount",
+  number
+> & {
   exactAmount?: string | null;
   holdingId: string;
   name: string;
-  currentPct: number;
-  targetPct: number;
-  deviationPct: number;
-  amount: number;
   direction: "增加" | "减少";
-}
-
+};
 export interface AutoSyncResult {
   state: "synced" | "signed_out" | "busy";
   sync?: { localUpdated?: boolean } | null;
 }
-
 export interface DailyAsset {
   accounting?: AccountingHolding | null;
   exactBaseValue?: string | null;
@@ -301,7 +232,6 @@ export interface DailyAsset {
   pctPointChange?: number | null;
   changeKind?: string;
 }
-
 export interface DailyRecord {
   exactTotalAssets?: string | null;
   exactLiabilities?: string;
@@ -316,14 +246,12 @@ export interface DailyRecord {
   missingFx: string[];
   previousDayChange: number | null;
 }
-
 export interface DailyHistory {
   timezone: string;
   today: string;
   records: DailyRecord[];
   nextBefore: string | null;
 }
-
 export interface FxBook {
   baseCurrency: string;
   checkedAt: number;

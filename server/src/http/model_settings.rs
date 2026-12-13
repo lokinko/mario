@@ -3,14 +3,10 @@ use super::context::ModelSettingsContext;
 use crate::application::model_settings;
 use crate::models::connection::{
     AccountModelCatalog, AccountModelCatalogInput, AntigravityStatus, ModelConfig,
-    ModelConfigInput, ModelConnectionTest,
+    ModelConfigInput, ModelConnectionTest, ServerModelCatalog,
 };
-use crate::AppResult;
-use axum::{
-    routing::{get, post},
-    Json, Router,
-};
-
+use axum::routing::{get, post};
+use axum::{Json, Router};
 pub(super) fn router() -> Router {
     Router::new()
         .route(
@@ -25,60 +21,12 @@ pub(super) fn router() -> Router {
         .route("/api/model-config/antigravity", get(antigravity_models))
         .route("/api/model-key", axum::routing::delete(delete_model_key))
 }
-
-async fn model_config(state: ModelSettingsContext) -> AppResult<Json<ModelConfig>> {
-    Ok(Json(model_settings::configuration(
-        state.account(),
-        state.services().server.as_ref(),
-    )?))
-}
-
-async fn save_model_config(
-    state: ModelSettingsContext,
-    Json(input): Json<ModelConfigInput>,
-) -> AppResult<Json<ModelConfig>> {
-    Ok(Json(
-        model_settings::save(state.account(), input, state.services()).await?,
-    ))
-}
-
-async fn server_models(
-    state: ModelSettingsContext,
-) -> AppResult<Json<crate::models::connection::ServerModelCatalog>> {
-    Ok(Json(
-        model_settings::server_models(state.account(), state.services()).await?,
-    ))
-}
-
-async fn account_models(
-    state: ModelSettingsContext,
-    Json(input): Json<AccountModelCatalogInput>,
-) -> AppResult<Json<AccountModelCatalog>> {
-    Ok(Json(
-        model_settings::account_models(state.account(), input, state.services()).await?,
-    ))
-}
-
-async fn antigravity_models(state: ModelSettingsContext) -> AppResult<Json<AntigravityStatus>> {
-    Ok(Json(
-        model_settings::antigravity_models(state.account(), state.services()).await?,
-    ))
-}
-
-async fn test_model_config(state: ModelSettingsContext) -> AppResult<Json<ModelConnectionTest>> {
-    Ok(Json(
-        model_settings::test_connection(
-            state.account(),
-            state.services().connector.as_ref(),
-            state.services().server.as_ref(),
-        )
-        .await?,
-    ))
-}
-
-async fn delete_model_key(state: ModelSettingsContext) -> AppResult<Json<ModelConfig>> {
-    Ok(Json(model_settings::delete_key(
-        state.account(),
-        state.services().server.as_ref(),
-    )?))
+handlers! {
+    model_config(s: ModelSettingsContext) -> ModelConfig => model_settings::configuration(s.account(), s.services().server.as_ref())?;
+    save_model_config(s: ModelSettingsContext, Json(i): Json<ModelConfigInput>) -> ModelConfig => model_settings::save(s.account(), i, s.services()).await?;
+    server_models(s: ModelSettingsContext) -> ServerModelCatalog => model_settings::server_models(s.account(), s.services()).await?;
+    account_models(s: ModelSettingsContext, Json(i): Json<AccountModelCatalogInput>) -> AccountModelCatalog => model_settings::account_models(s.account(), i, s.services()).await?;
+    antigravity_models(s: ModelSettingsContext) -> AntigravityStatus => model_settings::antigravity_models(s.account(), s.services()).await?;
+    test_model_config(s: ModelSettingsContext) -> ModelConnectionTest => model_settings::test_connection(s.account(), s.services().connector.as_ref(), s.services().server.as_ref()).await?;
+    delete_model_key(s: ModelSettingsContext) -> ModelConfig => model_settings::delete_key(s.account(), s.services().server.as_ref())?;
 }

@@ -2,51 +2,15 @@
 use crate::models::portfolio::{HoldingTrade, HoldingTradeSummary, TradeKind};
 use crate::{AppError, AppResult};
 use rust_decimal::Decimal;
-use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct OptionContract {
-    pub underlying_id: String,
-    pub account: String,
-    pub option_type: OptionType,
-    pub side: OptionSide,
-    pub strike: String,
-    pub expires_on: String,
-    pub multiplier: String,
+se! {
+    pub enum OptionType { Call, Put }
+    pub enum OptionSide { Long, Short }
 }
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum OptionType {
-    Call,
-    Put,
-}
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum OptionSide {
-    Long,
-    Short,
-}
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct StockOptionTotals {
-    pub market_value: String,
-    pub cost_basis: String,
-    pub unrealized_profit: Option<String>,
-    pub settled_profit: Option<String>,
-    pub option_settled_profit: String,
-    pub option_unrealized_profit: String,
-    pub usable: bool,
-    pub open_contracts: usize,
-}
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct OptionPriceInput {
-    pub request_id: String,
-    pub expected_revision: String,
-    pub price: String,
-    pub observed_on: String,
+dto! {
+    #[derive(PartialEq)] #[serde(deny_unknown_fields)] pub struct OptionContract { pub underlying_id: String, pub account: String, pub option_type: OptionType, pub side: OptionSide, pub strike: String, pub expires_on: String, pub multiplier: String }
+    #[derive(Default)] pub struct StockOptionTotals { pub market_value: String, pub cost_basis: String, pub unrealized_profit: Option<String>, pub settled_profit: Option<String>, pub option_settled_profit: String, pub option_unrealized_profit: String, pub usable: bool, pub open_contracts: usize }
+    #[serde(deny_unknown_fields)] pub struct OptionPriceInput { pub request_id: String, pub expected_revision: String, pub price: String, pub observed_on: String }
 }
 fn invalid(message: &str) -> AppError {
     AppError::Validation(message.into())
@@ -66,17 +30,17 @@ impl OptionContract {
             .map_err(|_| invalid("期权到期日无效"))?;
         let strike = super::decimal::parse(&self.strike)?;
         let multiplier = super::decimal::parse(&self.multiplier)?;
-        if date.to_string() != self.expires_on
-            || strike <= Decimal::ZERO
-            || multiplier <= Decimal::ZERO
-            || multiplier.fract() != Decimal::ZERO
-            || multiplier > Decimal::from(1_000_000)
-            || self.account.trim().is_empty()
-            || self.account != self.account.trim()
-            || self.account.chars().count() > 120
-        {
-            return Err(invalid("请核对期权账户、行权价、到期日和整数合约乘数"));
-        }
+        reject!(
+            date.to_string() != self.expires_on
+                || strike <= Decimal::ZERO
+                || multiplier <= Decimal::ZERO
+                || multiplier.fract() != Decimal::ZERO
+                || multiplier > Decimal::from(1_000_000)
+                || self.account.trim().is_empty()
+                || self.account != self.account.trim()
+                || self.account.chars().count() > 120,
+            "请核对期权账户、行权价、到期日和整数合约乘数"
+        );
         Ok(())
     }
     pub(crate) fn signed_multiplier(&self) -> AppResult<Decimal> {
@@ -96,7 +60,6 @@ impl OptionContract {
         )
     }
 }
-
 /// Common execution shape/date/amount checks are performed by the transaction repository first.
 pub(crate) fn position(
     contract: &OptionContract,
@@ -109,7 +72,6 @@ pub(crate) fn position(
     let mut sequences = HashSet::new();
     let mut receipts = HashSet::new();
     let mut quantity = Decimal::ZERO;
-    // Signed basis: money paid for a long; net opening proceeds owed by a short.
     let mut basis = Decimal::ZERO;
     let mut realized = Decimal::ZERO;
     let mut cash = Decimal::ZERO;
@@ -120,35 +82,37 @@ pub(crate) fn position(
     let multiplier = super::decimal::parse(&contract.multiplier)?;
     for t in ordered {
         let first = trades.first().unwrap();
-        if t.holding_id != first.holding_id
-            || t.currency != first.currency
-            || t.account != contract.account
-            || !ids.insert(&t.id)
-            || !sequences.insert((&t.occurred_on, t.sequence))
-            || (!t.external_id.is_empty() && !receipts.insert(&t.external_id))
-        {
-            return Err(invalid("期权成交的账户、币种、编号或同日顺序无效"));
-        }
+        reject!(
+            t.holding_id != first.holding_id
+                || t.currency != first.currency
+                || t.account != contract.account
+                || !ids.insert(&t.id)
+                || !sequences.insert((&t.occurred_on, t.sequence))
+                || (!t.external_id.is_empty() && !receipts.insert(&t.external_id)),
+            "期权成交的账户、币种、编号或同日顺序无效"
+        );
         let q = super::decimal::parse(&t.quantity)?;
         let gross = super::decimal::parse(&t.gross_amount)?;
         let fee = super::decimal::parse(&t.fees)?;
         let tax = super::decimal::parse(&t.taxes)?;
-        if q <= Decimal::ZERO || !q.fract().is_zero() || t.kind == TradeKind::Dividend || expired {
-            return Err(invalid("期权须填写正整数张数，不支持分红或到期后的成交"));
-        }
+        reject!(
+            q <= Decimal::ZERO || !q.fract().is_zero() || t.kind == TradeKind::Dividend || expired,
+            "期权须填写正整数张数，不支持分红或到期后的成交"
+        );
         if t.kind == TradeKind::Expire {
-            if t.occurred_on != contract.expires_on
-                || q != quantity
-                || !gross.is_zero()
-                || !super::decimal::parse(&t.price)?.is_zero()
-            {
-                return Err(invalid(
-                    "到期作废须在到期日一次关闭剩余合约，权利金和成交额为零",
-                ));
-            }
+            reject!(
+                t.occurred_on != contract.expires_on
+                    || q != quantity
+                    || !gross.is_zero()
+                    || !super::decimal::parse(&t.price)?.is_zero(),
+                "到期作废须在到期日一次关闭剩余合约，权利金和成交额为零",
+            );
             expired = true;
-        } else if t.occurred_on > contract.expires_on {
-            return Err(invalid("期权成交日期不能晚于到期日"));
+        } else {
+            reject!(
+                t.occurred_on > contract.expires_on,
+                "期权成交日期不能晚于到期日"
+            );
         }
         let opening = matches!(
             (contract.side, t.kind),
@@ -164,9 +128,7 @@ pub(crate) fn position(
             quantity = checked(quantity.checked_add(q))?;
             basis = checked(basis.checked_sub(flow))?;
         } else {
-            if q > quantity {
-                return Err(invalid("期权平仓超过当时未平仓张数，请先补齐开仓记录"));
-            }
+            reject!(q > quantity, "期权平仓超过当时未平仓张数，请先补齐开仓记录");
             let closed_basis = if q == quantity {
                 basis
             } else {

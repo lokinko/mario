@@ -1,7 +1,6 @@
 //! Explicit exceptions to optimistic concurrency.
 use axum::http::Method;
 pub(crate) fn requires_revision(method: &Method, path: &str) -> bool {
-    // Public catalogue edits compare their own durable revision in the repository.
     if method == Method::PUT && path == "/api/watch/catalog" {
         return false;
     }

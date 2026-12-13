@@ -1,9 +1,15 @@
-import { useEffect, useId, useRef, useState } from "react";
-import type { CSSProperties, PointerEvent } from "react";
+import {
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type CSSProperties,
+  type PointerEvent,
+} from "react";
 import type { Observation, WatchTrendPoint } from "../../api/watch";
+import { Sel } from "../../components/ui";
 import { number } from "./presentation";
-import "./watch-trends.css";
-
+import "./watch.css";
 type ValueKey =
   | "weeklyLower"
   | "weeklyMiddle"
@@ -32,49 +38,50 @@ const bands: Series[] = [
     shade: "lower",
   },
   { key: "weeklyMiddle", label: "周线中轨", color: "var(--info)" },
-  {
-    key: "monthlyMiddle",
-    label: "月线中轨",
-    color: "var(--brand)",
-  },
+  { key: "monthlyMiddle", label: "月线中轨", color: "var(--brand)" },
 ];
 const averages: Series[] = [
   { key: "ma20", label: "20 周均线", color: "var(--brand)" },
   { key: "ma60", label: "60 周均线", color: "var(--info)", dash: "7 4" },
 ];
-const finite = (value: number | null): value is number =>
-  value != null && Number.isFinite(value);
-const height = 260;
-const left = 58;
-const top = 20;
-const bottom = height - 34;
-const timestamp = (day: string) => Date.parse(`${day}T00:00:00Z`);
-// Catmull-Rom tension; below 1 rounds weekly corners without overshooting the data much.
-const smoothing = 0.5;
+const RANGES = [
+  ["26", "近半年"],
+  ["52", "近一年"],
+  ["104", "近两年"],
+  ["156", "近三年"],
+  ["0", "近五年"],
+] as const;
+const finite = (v: number | null): v is number =>
+  v != null && Number.isFinite(v);
+const H = 260,
+  L = 58,
+  T = 20,
+  B = H - 34,
+  ts = (d: string) => Date.parse(`${d}T00:00:00Z`);
 type Point = [number, number];
-const coordinate = ([px, py]: Point) => `${px.toFixed(2)},${py.toFixed(2)}`;
-
-function curve(points: Point[]) {
-  return points
+const coord = ([px, py]: Point) => `${px.toFixed(2)},${py.toFixed(2)}`;
+const curve = (pts: Point[]) =>
+  pts
     .map((p, i) => {
-      if (!i) return coordinate(p);
-      const before = points[Math.max(i - 2, 0)];
-      const from = points[i - 1];
-      const after = points[Math.min(i + 1, points.length - 1)];
-      const t = smoothing / 6;
-      const c1: Point = [
-        from[0] + (p[0] - before[0]) * t,
-        from[1] + (p[1] - before[1]) * t,
-      ];
-      const c2: Point = [
-        p[0] - (after[0] - from[0]) * t,
-        p[1] - (after[1] - from[1]) * t,
-      ];
-      return `C${coordinate(c1)} ${coordinate(c2)} ${coordinate(p)}`;
+      if (!i) return coord(p);
+      const prev = pts[Math.max(i - 2, 0)],
+        from = pts[i - 1],
+        next = pts[Math.min(i + 1, pts.length - 1)],
+        t = 0.5 / 6;
+      return `C${coord([from[0] + (p[0] - prev[0]) * t, from[1] + (p[1] - prev[1]) * t])} ${coord([p[0] - (next[0] - from[0]) * t, p[1] - (next[1] - from[1]) * t])} ${coord(p)}`;
     })
     .join(" ");
-}
-
+const splitSegs = <T,>(items: T[], ok: (item: T) => boolean) => {
+  const segs: T[][] = [];
+  let cur: T[] = [];
+  for (const item of items) {
+    if (ok(item)) {
+      if (!cur.length) segs.push(cur);
+      cur.push(item);
+    } else cur = [];
+  }
+  return segs;
+};
 function TrendChart({
   title,
   points,
@@ -86,119 +93,99 @@ function TrendChart({
   series: Series[];
   cross?: boolean;
 }) {
-  const id = useId();
-  const host = useRef<HTMLElement>(null);
-  const [width, setWidth] = useState(680);
+  const id = useId(),
+    host = useRef<HTMLElement>(null);
+  const [width, setWidth] = useState(680),
+    [selected, setSelected] = useState<string | null>(null);
   useEffect(() => {
     if (!host.current || typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(([entry]) => {
-      if (entry.contentRect.width > 0)
-        setWidth(Math.max(240, Math.round(entry.contentRect.width)));
+    const obs = new ResizeObserver(([e]) => {
+      if (e.contentRect.width > 0)
+        setWidth(Math.max(240, Math.round(e.contentRect.width)));
     });
-    observer.observe(host.current);
-    return () => observer.disconnect();
+    obs.observe(host.current);
+    return () => obs.disconnect();
   }, []);
-  const right = width - 16;
-  const [selected, setSelected] = useState<string | null>(null);
-  const selectedIndex = points.findIndex((point) => point.day === selected);
-  const index = selectedIndex < 0 ? points.length - 1 : selectedIndex;
-  const point = points[index];
-  const lines = series.filter((s) => !s.shade);
-  const shades = series.filter((s) => s.shade);
-  const values = points.flatMap((p) =>
-    series.flatMap((s) => (finite(p[s.key]) ? [p[s.key] as number] : [])),
-  );
-  const min = values.length ? Math.min(...values) : 0;
-  const max = values.length ? Math.max(...values) : 1;
-  const padding = Math.max((max - min) * 0.1, Math.abs(max) * 0.02, 0.01);
-  const low = min - padding;
-  const high = max + padding;
-  const start = timestamp(points[0].day);
-  const end = timestamp(points[points.length - 1].day);
-  const x = (day: string) =>
+  const R = width - 16,
+    si = points.findIndex((p) => p.day === selected),
+    index = si < 0 ? points.length - 1 : si,
+    point = points[index],
+    lines = series.filter((s) => !s.shade),
+    shades = series.filter((s) => s.shade),
+    values = points.flatMap((p) =>
+      series.flatMap((s) => (finite(p[s.key]) ? [p[s.key] as number] : [])),
+    ),
+    min = values.length ? Math.min(...values) : 0,
+    max = values.length ? Math.max(...values) : 1,
+    pad = Math.max((max - min) * 0.1, Math.abs(max) * 0.02, 0.01),
+    low = min - pad,
+    high = max + pad,
+    start = ts(points[0].day),
+    end = ts(points[points.length - 1].day);
+  const x = (d: string) =>
     end === start
-      ? (left + right) / 2
-      : left + ((timestamp(day) - start) / (end - start)) * (right - left);
-  const y = (value: number) =>
-    bottom - ((value - low) / (high - low)) * (bottom - top);
-  const path = (key: ValueKey) => {
-    const segments: Point[][] = [];
-    let segment: Point[] = [];
-    for (const p of points) {
-      const value = p[key];
-      if (!finite(value)) {
-        segment = [];
-        continue;
-      }
-      if (!segment.length) segments.push(segment);
-      segment.push([x(p.day), y(value)]);
-    }
-    return segments.map((s) => `M${curve(s)}`).join(" ");
-  };
-  const area = (edge: ValueKey) => {
-    const segments: WatchTrendPoint[][] = [];
-    let segment: WatchTrendPoint[] = [];
-    for (const p of points) {
-      if (finite(p[edge]) && finite(p.weeklyMiddle)) {
-        if (!segment.length) segments.push(segment);
-        segment.push(p);
-      } else {
-        segment = [];
-      }
-    }
-    return segments
-      .map((segment) => {
-        const boundary = segment.map((p): Point => [x(p.day), y(p[edge]!)]);
-        const middle = segment
-          .slice()
-          .reverse()
-          .map((p): Point => [x(p.day), y(p.weeklyMiddle!)]);
-        return `M${curve(boundary)} L${curve(middle)} Z`;
-      })
+      ? (L + R) / 2
+      : L + ((ts(d) - start) / (end - start)) * (R - L);
+  const y = (v: number) => B - ((v - low) / (high - low)) * (B - T);
+  const path = (k: ValueKey) =>
+    splitSegs(points, (p) => finite(p[k]))
+      .map((s) => `M${curve(s.map((p): Point => [x(p.day), y(p[k]!)]))}`)
       .join(" ");
-  };
-  const choose = (event: PointerEvent<SVGSVGElement>) => {
-    const rect = event.currentTarget.getBoundingClientRect();
+  const area = (edge: ValueKey) =>
+    splitSegs(points, (p) => finite(p[edge]) && finite(p.weeklyMiddle))
+      .map(
+        (s) =>
+          `M${curve(s.map((p): Point => [x(p.day), y(p[edge]!)]))} L${curve(
+            s
+              .slice()
+              .reverse()
+              .map((p): Point => [x(p.day), y(p.weeklyMiddle!)]),
+          )} Z`,
+      )
+      .join(" ");
+  const choose = (e: PointerEvent<SVGSVGElement>) => {
+    const rect = e.currentTarget.getBoundingClientRect();
     if (!rect.width) return;
-    const position = ((event.clientX - rect.left) / rect.width) * width;
-    const nearest = points.reduce((a, b) =>
-      Math.abs(x(a.day) - position) < Math.abs(x(b.day) - position) ? a : b,
+    const pos = ((e.clientX - rect.left) / rect.width) * width;
+    setSelected(
+      points.reduce((a, b) =>
+        Math.abs(x(a.day) - pos) < Math.abs(x(b.day) - pos) ? a : b,
+      ).day,
     );
-    setSelected(nearest.day);
   };
   return (
     <section ref={host} className="watch-trend-chart" aria-labelledby={id}>
       <h4 id={id}>{title}</h4>
       {values.length ? (
         <svg
-          viewBox={`0 0 ${width} ${height}`}
+          viewBox={`0 0 ${width} ${H}`}
           role="img"
           aria-label={`${title}，${points[0].day} 至 ${points[points.length - 1].day}，单位元`}
           onPointerMove={choose}
           onPointerDown={choose}
           onPointerLeave={() => setSelected(null)}
         >
-          <text x={left} y={12} className="watch-trend-axis">
+          <text x={L} y={12} className="watch-trend-axis">
             元
           </text>
           {[0, 1, 2, 3, 4].map((tick) => {
-            const value = low + ((high - low) * tick) / 4;
+            const v = low + ((high - low) * tick) / 4;
             return (
               <g key={tick}>
                 <line
-                  x1={left}
-                  x2={right}
-                  y1={y(value)}
-                  y2={y(value)}
+                  x1={L}
+                  x2={R}
+                  y1={y(v)}
+                  y2={y(v)}
                   className="watch-trend-grid"
                 />
                 <text
-                  x={left - 8}
-                  y={y(value) + 4}
+                  x={L - 8}
+                  y={y(v) + 4}
                   textAnchor="end"
                   className="watch-trend-axis"
                 >
-                  {number(value)}
+                  {number(v)}
                 </text>
               </g>
             );
@@ -213,7 +200,7 @@ function TrendChart({
             <text
               key={i}
               x={x(points[i].day)}
-              y={height - 10}
+              y={H - 10}
               textAnchor={
                 i === 0 ? "start" : i === points.length - 1 ? "end" : "middle"
               }
@@ -265,8 +252,8 @@ function TrendChart({
           <line
             x1={x(point.day)}
             x2={x(point.day)}
-            y1={top}
-            y2={bottom}
+            y1={T}
+            y2={B}
             className="watch-trend-cursor"
           />
           {lines
@@ -322,11 +309,9 @@ function TrendChart({
     </section>
   );
 }
-
 export function WatchTrends({ latest }: { latest: Observation | null }) {
   const [weeks, setWeeks] = useState(0);
-  const trends = latest?.trends;
-  const points = trends?.slice(-weeks) ?? [];
+  const points = latest?.trends?.slice(-weeks) ?? [];
   return (
     <section
       className="watch-detail-section watch-trends"
@@ -337,21 +322,16 @@ export function WatchTrends({ latest }: { latest: Observation | null }) {
         {points.length > 0 && (
           <label>
             范围{" "}
-            <select
-              aria-label="趋势图范围"
-              value={weeks}
-              onChange={(e) => setWeeks(Number(e.target.value))}
-            >
-              <option value={26}>近半年</option>
-              <option value={52}>近一年</option>
-              <option value={104}>近两年</option>
-              <option value={156}>近三年</option>
-              <option value={0}>近五年</option>
-            </select>
+            <Sel
+              label="趋势图范围"
+              v={String(weeks)}
+              on={(v) => setWeeks(Number(v))}
+              opts={RANGES}
+            />
           </label>
         )}
       </div>
-      {!points.length ? null : (
+      {points.length > 0 && (
         <>
           <TrendChart
             title="趋势图 · 月线中轨与周线 BOLL"

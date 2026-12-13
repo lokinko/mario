@@ -1,52 +1,40 @@
-import { Button, Segmented } from "antd";
 import { Download, Printer } from "lucide-react";
 import { useContext, useMemo, useState } from "react";
-import { AmountPrivacy, Money } from "../../components/AmountPrivacy";
-import { Badge } from "../../components/Badge";
-import { Callout } from "../../components/Callout";
-import { Drawer } from "../../components/Drawer";
-import { EmptyState } from "../../components/EmptyState";
+import {
+  AmountPrivacy,
+  Button,
+  Callout,
+  Drawer,
+  EmptyState,
+  Money,
+  Segmented,
+} from "../../components/ui";
 import { saveDownload, saveTextDownload } from "../../lib/download";
-import {
-  formatAmount,
-  formatMoney,
-  formatNumber,
-  formatSigned,
-} from "../../lib/format";
 import type { Snapshot } from "../../types/user";
-import {
-  buildPortfolioExportReport,
-  formatPortfolioCsv,
-  formatPortfolioMarkdown,
-  portfolioExportFilename,
-  printPortfolioReport,
-  type PortfolioExportFormat,
-} from "./portfolioExport";
+import * as PE from "./portfolioExport";
 import { renderPortfolioPdf } from "./portfolioPdf";
-
-const formatOptions = [
-  { value: "pdf", label: "PDF 报告" },
-  { value: "csv", label: "CSV 表格" },
-  { value: "markdown", label: "Markdown 文档" },
+const FORMATS = [
+  [
+    "pdf",
+    "PDF 报告",
+    "PDF",
+    "默认格式：直接生成适合阅读、归档与打印的 A4 PDF 资产清单。",
+  ],
+  [
+    "csv",
+    "CSV 表格",
+    "CSV",
+    "UTF-8（含 BOM）结构化表格，可用 Excel、Numbers 等电子表格软件打开。",
+  ],
+  [
+    "markdown",
+    "Markdown 文档",
+    "Markdown",
+    "结构化纯文本报告，适合粘贴到笔记工具、文档或对话中复用。",
+  ],
 ] as const;
-
-const formatDescriptions: Record<PortfolioExportFormat, string> = {
-  pdf: "默认格式：直接生成适合阅读、归档与打印的 A4 PDF 资产清单。",
-  csv: "UTF-8（含 BOM）结构化表格，可用 Excel、Numbers 等电子表格软件打开。",
-  markdown: "结构化纯文本报告，适合粘贴到笔记工具、文档或对话中复用。",
-};
-
-const formatLabels: Record<PortfolioExportFormat, string> = {
-  pdf: "PDF",
-  csv: "CSV",
-  markdown: "Markdown",
-};
-
-function pnlClass(value: string | null): string {
-  if (value == null || Number(value) === 0) return "";
-  return Number(value) > 0 ? "gain" : "loss";
-}
-
+const pnlCls = (v: string | null) =>
+  !v || Number(v) === 0 ? "" : Number(v) > 0 ? "gain" : "loss";
 export function PortfolioExportDrawer({
   snapshot,
   onClose,
@@ -56,95 +44,84 @@ export function PortfolioExportDrawer({
   onClose: () => void;
   flash: (message: string) => void;
 }) {
-  const [format, setFormat] = useState<PortfolioExportFormat>("pdf");
-  const [includeClosed, setIncludeClosed] = useState(false);
-  const [exporting, setExporting] = useState(false);
-  const [error, setError] = useState("");
-  const masked = useContext(AmountPrivacy);
-
-  const report = useMemo(
-    () => buildPortfolioExportReport(snapshot, { includeClosed }),
-    [snapshot, includeClosed],
-  );
-  const { summary } = report;
-  const base = summary.baseCurrency;
-  const empty = report.totalItemCount === 0;
-
+  const [format, setFormat] = useState<PE.PortfolioExportFormat>("pdf"),
+    [includeClosed, setIncludeClosed] = useState(false),
+    [exporting, setExporting] = useState(false),
+    [error, setError] = useState(""),
+    masked = useContext(AmountPrivacy),
+    report = useMemo(
+      () => PE.buildPortfolioExportReport(snapshot, { includeClosed }),
+      [snapshot, includeClosed],
+    ),
+    { summary: s } = report,
+    base = s.baseCurrency,
+    empty = !report.totalItemCount,
+    [, , short, desc] = FORMATS.find(([v]) => v === format)!;
   const handleExport = async () => {
     if (empty || exporting) return;
     setExporting(true);
     setError("");
     try {
-      const filename = portfolioExportFilename(report, format);
-      if (format === "pdf") {
-        const bytes = await renderPortfolioPdf(report);
-        await saveDownload(filename, bytes, "application/pdf");
-      } else if (format === "csv") {
-        await saveTextDownload(
-          filename,
-          formatPortfolioCsv(report),
-          "text/csv;charset=utf-8",
+      const name = PE.portfolioExportFilename(report, format);
+      if (format === "pdf")
+        await saveDownload(
+          name,
+          await renderPortfolioPdf(report),
+          "application/pdf",
         );
-      } else {
+      else
         await saveTextDownload(
-          filename,
-          formatPortfolioMarkdown(report),
-          "text/markdown;charset=utf-8",
+          name,
+          format === "csv"
+            ? PE.formatPortfolioCsv(report)
+            : PE.formatPortfolioMarkdown(report),
+          `text/${format};charset=utf-8`,
         );
-      }
-      flash(`已导出资产清单（${formatLabels[format]}）`);
+      flash(`已导出资产清单（${short}）`);
     } catch (e) {
       setError(`导出失败：${e instanceof Error ? e.message : String(e)}`);
     } finally {
       setExporting(false);
     }
   };
-
-  const handlePrint = () => {
-    if (empty || exporting) return;
-    setError("");
-    try {
-      printPortfolioReport(report);
-    } catch (e) {
-      setError(`打印失败：${e instanceof Error ? e.message : String(e)}`);
-    }
-  };
-
   return (
     <Drawer
       title="导出资产清单"
-      subtitle={`${summary.exportDate} · 记账币种 ${base}`}
+      subtitle={`${s.exportDate} · 记账币种 ${base}`}
       size="wide"
       busy={exporting}
       onClose={onClose}
       footer={
         <div className="portfolio-export-footer">
-          <Button
-            autoInsertSpace={false}
-            onClick={onClose}
-            disabled={exporting}
-          >
+          <Button onClick={onClose} disabled={exporting}>
             取消
           </Button>
           {format === "pdf" && (
             <Button
-              autoInsertSpace={false}
               icon={<Printer size={15} />}
               disabled={empty || exporting}
-              onClick={handlePrint}
+              onClick={() => {
+                setError("");
+                try {
+                  PE.printPortfolioReport(report);
+                } catch (e) {
+                  setError(
+                    `打印失败：${e instanceof Error ? e.message : String(e)}`,
+                  );
+                }
+              }}
             >
               打印
             </Button>
           )}
           <Button
-            autoInsertSpace={false}
             type="primary"
             icon={<Download size={15} />}
             loading={exporting}
             disabled={empty}
             onClick={() => void handleExport()}
           >
-            {exporting ? "生成中…" : `导出 ${formatLabels[format]}`}
+            {exporting ? "生成中…" : `导出 ${short}`}
           </Button>
         </div>
       }
@@ -156,42 +133,38 @@ export function PortfolioExportDrawer({
             <Segmented
               aria-label="导出格式"
               value={format}
-              options={[...formatOptions]}
-              onChange={(value) => {
-                setFormat(value as PortfolioExportFormat);
+              options={FORMATS.map(([value, label]) => ({ value, label }))}
+              onChange={(v) => {
+                setFormat(v as PE.PortfolioExportFormat);
                 setError("");
               }}
             />
           </div>
-          <p className="portfolio-export-hint">{formatDescriptions[format]}</p>
-          {summary.closedHoldingCount > 0 && (
+          <p className="portfolio-export-hint">{desc}</p>
+          {s.closedHoldingCount > 0 && (
             <label className="portfolio-export-toggle">
               <input
                 type="checkbox"
                 checked={includeClosed}
                 disabled={exporting}
-                onChange={(event) => setIncludeClosed(event.target.checked)}
+                onChange={(e) => setIncludeClosed(e.target.checked)}
               />
-              <span>包含已清仓持仓（{summary.closedHoldingCount} 项）</span>
+              <span>包含已清仓持仓（{s.closedHoldingCount} 项）</span>
             </label>
           )}
         </div>
-
         {masked && (
           <Callout tone="info">
             当前已开启页面金额隐藏，导出的文件仍包含真实金额数据。
           </Callout>
         )}
-
         {report.issues.length > 0 && (
           <Callout tone="warning">
             有 {report.issues.length}{" "}
             项待核对事项（如缺少汇率或待核对账目），导出文件中将如实标注。
           </Callout>
         )}
-
         {error && <Callout tone="danger">{error}</Callout>}
-
         <section className="portfolio-export-preview" aria-label="导出内容预览">
           {empty ? (
             <EmptyState title="暂无可导出的持仓或存款账户">
@@ -200,359 +173,109 @@ export function PortfolioExportDrawer({
           ) : (
             <>
               <div className="portfolio-export-summary-grid">
-                <div className="portfolio-export-stat">
-                  <span>总资产（{base}）</span>
-                  <Money as="strong" className="num">
-                    {summary.totalAssets == null
-                      ? "—"
-                      : formatMoney(summary.totalAssets, base)}
-                  </Money>
-                  {summary.liabilities != null && (
-                    <small>
-                      净资产{" "}
-                      <Money className="num">
-                        {summary.netAssets == null
-                          ? "—"
-                          : formatMoney(summary.netAssets, base)}
-                      </Money>
-                    </small>
-                  )}
-                </div>
-                <div className="portfolio-export-stat">
-                  <span>持仓市值</span>
-                  <Money as="strong" className="num">
-                    {summary.investments.value.value == null
-                      ? "—"
-                      : formatMoney(summary.investments.value.value, base)}
-                  </Money>
-                  <small>
-                    {summary.openHoldingCount} 项持仓
-                    {summary.investmentPct ? ` · ${summary.investmentPct}` : ""}
-                  </small>
-                </div>
-                <div className="portfolio-export-stat">
-                  <span>现金与存款</span>
-                  <Money as="strong" className="num">
-                    {summary.cash.value.value == null
-                      ? "—"
-                      : formatMoney(summary.cash.value.value, base)}
-                  </Money>
-                  <small>
-                    {summary.cashAccountCount} 个账户
-                    {summary.cashPct ? ` · ${summary.cashPct}` : ""}
-                  </small>
-                </div>
-                <div className="portfolio-export-stat">
-                  <span>浮动 / 已结算盈亏</span>
-                  <Money
-                    as="strong"
-                    className={`num ${pnlClass(summary.investments.unrealized.value)}`}
-                  >
-                    {summary.investments.unrealized.value == null
-                      ? "—"
-                      : formatSigned(
-                          summary.investments.unrealized.value,
-                          (v) => formatMoney(v, base),
-                        )}
-                  </Money>
-                  <small>
-                    已结算{" "}
-                    <Money className="num">
-                      {summary.investments.realized.value == null
-                        ? "—"
-                        : formatSigned(
-                            summary.investments.realized.value,
-                            (v) => formatMoney(v, base),
-                          )}
+                {[
+                  [
+                    `总资产（${base}）`,
+                    PE.moneyDash(s.totalAssets, base),
+                    s.liabilities != null && (
+                      <>
+                        净资产{" "}
+                        <Money className="num">
+                          {PE.moneyDash(s.netAssets, base)}
+                        </Money>
+                      </>
+                    ),
+                    "",
+                  ],
+                  [
+                    "持仓市值",
+                    PE.moneyDash(s.investments.value.value, base),
+                    s.investmentPct && `占总资产 ${s.investmentPct}`,
+                    "",
+                  ],
+                  [
+                    "现金与存款",
+                    PE.moneyDash(s.cash.value.value, base),
+                    s.cashPct && `占总资产 ${s.cashPct}`,
+                    "",
+                  ],
+                  [
+                    "浮动盈亏",
+                    PE.signedDash(s.investments.unrealized.value, base),
+                    null,
+                    pnlCls(s.investments.unrealized.value),
+                  ],
+                ].map(([label, val, sub, cls]) => (
+                  <div className="portfolio-export-stat" key={String(label)}>
+                    <span>{label}</span>
+                    <Money as="strong" className={`num ${cls}`}>
+                      {val}
                     </Money>
-                  </small>
-                </div>
-              </div>
-
-              <div className="portfolio-export-section">
-                <div className="portfolio-export-section-head">
-                  <h3>投资持仓明细</h3>
-                  <span>
-                    {report.holdingGroups.reduce(
-                      (sum, g) => sum + g.holdings.length,
-                      0,
-                    )}{" "}
-                    项
-                  </span>
-                </div>
-                {report.holdingGroups.length === 0 ? (
-                  <p className="portfolio-export-empty-note">
-                    当前无符合条件的投资持仓。
-                  </p>
-                ) : (
-                  report.holdingGroups.map((group) => (
-                    <div
-                      key={group.currency}
-                      className="portfolio-export-group"
-                    >
-                      <div className="portfolio-export-group-bar">
-                        <strong>
-                          {group.currency} 持仓（{group.holdings.length} 项）
-                        </strong>
-                        <span className="num">
-                          原币{" "}
-                          <Money>
-                            {group.subtotalNative == null
-                              ? "—"
-                              : formatMoney(
-                                  group.subtotalNative,
-                                  group.currency,
-                                )}
-                          </Money>
-                          {" · "}折合 {base}{" "}
-                          <Money>
-                            {group.subtotalBase == null
-                              ? "待补汇率/估值"
-                              : formatMoney(group.subtotalBase, base)}
-                          </Money>
-                        </span>
-                      </div>
-                      <div className="table-scroll">
-                        <table className="portfolio-export-table">
-                          <thead>
-                            <tr>
-                              <th>资产</th>
-                              <th className="num">持仓数</th>
-                              <th className="num">现价</th>
-                              <th className="num">原币市值</th>
-                              <th className="num">折合 {base}</th>
-                              <th className="num">浮动盈亏</th>
-                            </tr>
-                          </thead>
-                          <tbody>
-                            {group.holdings.map((row) => (
-                              <tr key={row.id}>
-                                <td>
-                                  <strong>{row.name}</strong>
-                                  <div className="portfolio-export-sub">
-                                    {[row.symbol, row.assetClass]
-                                      .filter(Boolean)
-                                      .join(" · ")}
-                                    {row.notes.map((note) => (
-                                      <Badge
-                                        key={note}
-                                        tone={
-                                          note === "缺少汇率" ||
-                                          note === "待核对"
-                                            ? "warning"
-                                            : "neutral"
-                                        }
-                                      >
-                                        {note}
-                                      </Badge>
-                                    ))}
-                                  </div>
-                                </td>
-                                <td className="num">
-                                  {row.quantity == null
-                                    ? "—"
-                                    : formatNumber(row.quantity, 4)}
-                                </td>
-                                <td className="num">
-                                  <Money>
-                                    {row.currentPrice == null
-                                      ? "—"
-                                      : formatNumber(row.currentPrice, 2, true)}
-                                  </Money>
-                                </td>
-                                <td className="num">
-                                  <Money>
-                                    {row.marketValue == null
-                                      ? "—"
-                                      : formatAmount(
-                                          row.marketValue,
-                                          row.currency,
-                                        )}
-                                  </Money>
-                                </td>
-                                <td className="num">
-                                  <Money>
-                                    {row.baseValue == null
-                                      ? "—"
-                                      : formatAmount(row.baseValue, base)}
-                                  </Money>
-                                </td>
-                                <td
-                                  className={`num ${pnlClass(row.unrealizedProfit)}`}
-                                >
-                                  <Money>
-                                    {row.unrealizedProfit == null
-                                      ? "—"
-                                      : formatSigned(
-                                          row.unrealizedProfit,
-                                          (v) => formatAmount(v, row.currency),
-                                        )}
-                                  </Money>
-                                </td>
-                              </tr>
-                            ))}
-                          </tbody>
-                        </table>
-                      </div>
-                    </div>
-                  ))
-                )}
-              </div>
-
-              {report.options.length > 0 && (
-                <div className="portfolio-export-section">
-                  <div className="portfolio-export-section-head">
-                    <h3>关联期权合约</h3>
-                    <span>
-                      {report.options.length} 项（净值已合并计入标的）
-                    </span>
+                    {sub && <small>{sub}</small>}
                   </div>
-                  <div className="table-scroll">
-                    <table className="portfolio-export-table">
-                      <thead>
-                        <tr>
-                          <th>合约</th>
-                          <th>账户</th>
-                          <th className="num">张数</th>
-                          <th className="num">净市值</th>
-                          <th className="num">浮动盈亏</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {report.options.map((opt) => (
-                          <tr key={opt.id}>
-                            <td>
-                              <strong>
-                                {opt.underlyingName} · {opt.strike}{" "}
-                                {opt.optionType === "call" ? "认购" : "认沽"}{" "}
-                                {opt.side === "long" ? "多头" : "空头"}
-                              </strong>
-                              <div className="portfolio-export-sub">
-                                到期 {opt.expiresOn} · 乘数 {opt.multiplier}
-                              </div>
-                            </td>
-                            <td>{opt.account || "—"}</td>
-                            <td className="num">{opt.quantity}</td>
-                            <td className="num">
-                              <Money>
-                                {opt.marketValue == null
-                                  ? "—"
-                                  : formatMoney(opt.marketValue, opt.currency)}
-                              </Money>
-                            </td>
-                            <td
-                              className={`num ${pnlClass(opt.unrealizedProfit)}`}
-                            >
-                              <Money>
-                                {opt.unrealizedProfit == null
-                                  ? "—"
-                                  : formatSigned(opt.unrealizedProfit, (v) =>
-                                      formatMoney(v, opt.currency),
-                                    )}
-                              </Money>
-                            </td>
+                ))}
+              </div>
+              {PE.buildReportSections(report, pnlCls)
+                .flatMap((sec) => sec.tables)
+                .map((t, ti) => (
+                  <div
+                    className="portfolio-export-group"
+                    key={`${t.barL}-${ti}`}
+                  >
+                    <div className="portfolio-export-group-head">
+                      <strong>{t.barL}</strong>
+                      {t.barR && <Money className="num">{t.barR}</Money>}
+                    </div>
+                    <div className="table-scroll">
+                      <table className="portfolio-export-table">
+                        <thead>
+                          <tr>
+                            {t.cols.map(([h, , num]) => (
+                              <th key={h} className={num ? "num" : undefined}>
+                                {h}
+                              </th>
+                            ))}
                           </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                </div>
-              )}
-
-              <div className="portfolio-export-section">
-                <div className="portfolio-export-section-head">
-                  <h3>现金与存款账户</h3>
-                  <span>{summary.cashAccountCount} 个</span>
-                </div>
-                {report.cashGroups.length === 0 ? (
-                  <p className="portfolio-export-empty-note">
-                    当前无现金或存款账户。
-                  </p>
-                ) : (
-                  report.cashGroups.map((group) => (
-                    <div
-                      key={group.currency}
-                      className="portfolio-export-group"
-                    >
-                      <div className="portfolio-export-group-bar">
-                        <strong>
-                          {group.currency} 存款账户（{group.accounts.length}{" "}
-                          个）
-                        </strong>
-                        <span className="num">
-                          原币{" "}
-                          <Money>
-                            {formatMoney(group.subtotalNative, group.currency)}
-                          </Money>
-                          {" · "}折合 {base}{" "}
-                          <Money>
-                            {group.subtotalBase == null
-                              ? "待补汇率"
-                              : formatMoney(group.subtotalBase, base)}
-                          </Money>
-                        </span>
-                      </div>
-                      <div className="table-scroll">
-                        <table className="portfolio-export-table">
-                          <thead>
-                            <tr>
-                              <th>账户名称</th>
-                              <th className="num">余额</th>
-                              <th className="num">折合 {base}</th>
-                              <th className="num">核对日期</th>
+                        </thead>
+                        <tbody>
+                          {t.rows.map((row, ri) => (
+                            <tr key={ri}>
+                              {row.map(([val, sub, cls], ci) => {
+                                const [label, , num] = t.cols[ci];
+                                const body = (
+                                  <>
+                                    {ci === 0 ? <strong>{val}</strong> : val}
+                                    {sub && (
+                                      <div className="portfolio-export-sub">
+                                        {sub}
+                                      </div>
+                                    )}
+                                  </>
+                                );
+                                return num && !/数量|张数|日期/.test(label) ? (
+                                  <Money
+                                    as="td"
+                                    key={ci}
+                                    className={`num ${cls ?? ""}`}
+                                  >
+                                    {body}
+                                  </Money>
+                                ) : (
+                                  <td
+                                    key={ci}
+                                    className={num ? "num" : undefined}
+                                  >
+                                    {body}
+                                  </td>
+                                );
+                              })}
                             </tr>
-                          </thead>
-                          <tbody>
-                            {group.accounts.map((acc) => (
-                              <tr key={acc.id}>
-                                <td>
-                                  <strong>{acc.name}</strong>
-                                  {acc.notes.length > 0 && (
-                                    <div className="portfolio-export-sub">
-                                      {acc.notes.map((note) => (
-                                        <Badge key={note} tone="warning">
-                                          {note}
-                                        </Badge>
-                                      ))}
-                                    </div>
-                                  )}
-                                </td>
-                                <td className="num">
-                                  <Money>
-                                    {formatAmount(acc.amount, acc.currency)}
-                                  </Money>
-                                </td>
-                                <td className="num">
-                                  <Money>
-                                    {acc.baseValue == null
-                                      ? "—"
-                                      : formatAmount(acc.baseValue, base)}
-                                  </Money>
-                                </td>
-                                <td className="num">
-                                  {acc.confirmedOn || "—"}
-                                </td>
-                              </tr>
-                            ))}
-                          </tbody>
-                        </table>
-                      </div>
+                          ))}
+                        </tbody>
+                      </table>
                     </div>
-                  ))
-                )}
-              </div>
-
-              {report.fxRates.length > 0 && (
-                <p className="portfolio-export-fx-note">
-                  汇率参考（至 {base}）：
-                  {report.fxRates
-                    .map(
-                      (fx) =>
-                        `${fx.currency} = ${fx.rate ?? "缺失"}${fx.observedOn ? ` (${fx.observedOn})` : ""}`,
-                    )
-                    .join(" · ")}
-                </p>
-              )}
+                  </div>
+                ))}
             </>
           )}
         </section>

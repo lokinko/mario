@@ -1,7 +1,5 @@
 import market from "./market-snapshot.json";
-
 export const priceOn = market.priceOn;
-
 const yieldFormat = new Intl.NumberFormat("zh-CN", {
   style: "percent",
   minimumFractionDigits: 2,
@@ -13,11 +11,9 @@ const returnFormat = new Intl.NumberFormat("zh-CN", {
   maximumFractionDigits: 2,
   signDisplay: "exceptZero",
 });
-
 export function dividendReturns(symbol: string) {
   const row = market.stocks.find((item) => item.symbol === symbol);
   if (!row) return undefined;
-
   return {
     ...row,
     yieldPct: yieldFormat.format(

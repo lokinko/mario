@@ -3,22 +3,27 @@
   flex-direction: column;
   gap: var(--space-3);
 }
-
 .daily-review-page .page-header {
   margin-bottom: 0;
 }
-
-.daily-review-actions {
+.daily-review-actions,
+.daily-review-status-bar,
+.daily-review-filters,
+.daily-review-filter-chips,
+.daily-review-filter-controls,
+.feed-card-head,
+.feed-author,
+.feed-head-badges,
+.feed-metrics,
+.feed-tags,
+.feed-card-footer,
+.feed-footer-actions {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--space-2);
 }
-
 .daily-review-status-bar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
   gap: var(--space-1) var(--space-3);
   padding: 6px var(--space-3);
   background: var(--surface);
@@ -27,7 +32,6 @@
   color: var(--text-3);
   font-size: var(--fs-caption);
 }
-
 .daily-review-status-pill {
   display: inline-flex;
   align-items: center;
@@ -39,35 +43,25 @@
   font-weight: 600;
   font-size: var(--fs-caption);
 }
-
 .daily-review-status-pill.paused {
   background: var(--surface-sunken);
   color: var(--text-3);
 }
-
-.daily-review-filters {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
+.daily-review-filters,
+.feed-card-head,
+.feed-card-footer {
   justify-content: space-between;
-  gap: var(--space-2);
 }
-
-.daily-review-filter-chips {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
+.daily-review-filter-chips,
+.feed-author,
+.feed-head-badges,
+.feed-metrics {
   gap: 6px;
 }
-
-.daily-review-filter-controls {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-2);
+.daily-review-filter-controls,
+.feed-footer-actions {
   margin-left: auto;
 }
-
 .feed-chip {
   display: inline-flex;
   align-items: center;
@@ -79,24 +73,17 @@
   background: var(--surface);
   color: var(--text-2);
   font-size: var(--fs-caption);
-  transition:
-    background var(--duration-hover) var(--ease),
-    border-color var(--duration-hover) var(--ease),
-    color var(--duration-hover) var(--ease);
 }
-
 .feed-chip:hover {
   background: var(--surface-hover);
   border-color: var(--line-strong);
 }
-
 .feed-chip[aria-pressed="true"] {
   background: var(--brand);
   border-color: var(--brand);
   color: var(--on-brand);
   font-weight: 600;
 }
-
 .feed-chip-count {
   padding: 0 5px;
   border-radius: 999px;
@@ -104,44 +91,41 @@
   font-size: 11px;
   font-weight: 700;
 }
-
 .feed-chip:not([aria-pressed="true"]) .feed-chip-count {
   background: var(--danger-tint);
   color: var(--danger);
 }
-
 .daily-review-select {
   display: inline-flex;
+  flex-direction: row;
   align-items: center;
   gap: 6px;
   font-size: var(--fs-caption);
   color: var(--text-3);
 }
-
 .daily-review-select select {
   min-height: 30px;
   padding: 3px 8px;
   font-size: var(--fs-caption);
 }
-
 .daily-review-reset {
   font-size: var(--fs-caption);
   padding: 4px 6px;
   white-space: nowrap;
 }
-
-.daily-review-stream {
+.daily-review-stream,
+.feed-sources,
+.daily-review-settings-form,
+.daily-review-run-history {
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
 }
-
 .daily-review-load-more {
   display: flex;
   justify-content: center;
   padding: var(--space-2) 0 var(--space-4);
 }
-
 .feed-day-divider {
   display: flex;
   align-items: center;
@@ -150,16 +134,13 @@
   color: var(--text-3);
   font-size: var(--fs-caption);
   font-weight: 600;
-  letter-spacing: 0.04em;
 }
-
 .feed-day-divider::after {
   content: "";
   flex: 1;
   height: 1px;
   background: var(--line);
 }
-
 .feed-card {
   background: var(--surface);
   border: 1px solid var(--line);
@@ -169,33 +150,10 @@
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
-  transition: border-color var(--duration-hover) var(--ease);
 }
-
-.feed-card:hover {
-  border-color: var(--line-strong);
-}
-
 .feed-card.unread {
   border-left: 3px solid var(--brand);
 }
-
-.feed-card-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-2);
-  flex-wrap: wrap;
-}
-
-.feed-author {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-}
-
 .feed-avatar {
   width: 22px;
   height: 22px;
@@ -207,89 +165,58 @@
   background: var(--accent-tint);
   color: var(--accent);
 }
-
 .feed-avatar.kind-portfolioSummary,
 .feed-avatar.kind-holdingMove {
   background: var(--brand-tint);
   color: var(--brand);
 }
-
 .feed-avatar.kind-officialAnnouncement {
   background: var(--warning-tint);
   color: var(--warning);
 }
-
 .feed-avatar.kind-dividendUpdate,
 .feed-avatar.kind-watchSignal {
   background: var(--success-tint);
   color: var(--success);
 }
-
 .feed-avatar.kind-aiInsight,
 .feed-avatar.kind-externalClue {
   background: var(--info-tint);
   color: var(--info);
 }
-
 .feed-author-name {
   font-weight: 600;
   font-size: var(--fs-caption);
-  color: var(--text-1);
 }
-
 .feed-time {
   font-size: var(--fs-caption);
   color: var(--text-4);
 }
-
 .feed-unread-dot {
   width: 7px;
   height: 7px;
   border-radius: 999px;
   background: var(--brand);
-  display: inline-block;
 }
-
-.feed-head-badges {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 6px;
-}
-
 .feed-card-title {
   margin: 0;
   font-size: var(--fs-body);
   font-weight: 600;
   line-height: 1.4;
-  color: var(--text-1);
 }
-
-.feed-card-summary {
+.feed-card-summary,
+.feed-card-body {
   margin: 0;
   font-size: var(--fs-body-sm);
   line-height: 1.55;
   color: var(--text-2);
 }
-
 .feed-card-body {
-  margin: 0;
-  font-size: var(--fs-body-sm);
-  line-height: 1.6;
-  color: var(--text-2);
   white-space: pre-wrap;
   background: var(--surface-sunken);
   border-radius: var(--radius-sm);
   padding: var(--space-2) var(--space-3);
 }
-
-.feed-metrics {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
 .feed-metric {
   display: inline-flex;
   align-items: baseline;
@@ -300,43 +227,28 @@
   border: 1px solid var(--line);
   font-size: var(--fs-caption);
 }
-
 .feed-metric-label {
   color: var(--text-4);
-  font-size: var(--fs-caption);
 }
-
 .feed-metric-value {
   font-family: var(--font-num);
   font-variant-numeric: tabular-nums;
   font-weight: 600;
-  color: var(--text-1);
 }
-
 .feed-metric.tone-positive {
   background: var(--up-tint);
   border-color: transparent;
 }
-
 .feed-metric.tone-positive .feed-metric-value {
   color: var(--up);
 }
-
 .feed-metric.tone-negative {
   background: var(--down-tint);
   border-color: transparent;
 }
-
 .feed-metric.tone-negative .feed-metric-value {
   color: var(--down);
 }
-
-.feed-sources {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
 .feed-source-link {
   display: inline-flex;
   align-items: center;
@@ -346,17 +258,6 @@
   text-decoration: none;
   word-break: break-all;
 }
-
-.feed-source-link:hover {
-  text-decoration: underline;
-}
-
-.feed-tags {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 5px;
-}
-
 .feed-tag {
   font-size: 11px;
   color: var(--text-3);
@@ -364,25 +265,10 @@
   padding: 1px 7px;
   border-radius: 999px;
 }
-
 .feed-card-footer {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-2);
   padding-top: var(--space-2);
   border-top: 1px solid var(--line);
 }
-
-.feed-footer-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-1);
-  margin-left: auto;
-}
-
 .feed-action-btn {
   display: inline-flex;
   align-items: center;
@@ -393,35 +279,18 @@
   font-size: var(--fs-caption);
   padding: 3px 7px;
   border-radius: var(--radius-sm);
-  transition:
-    background var(--duration-hover) var(--ease),
-    color var(--duration-hover) var(--ease);
 }
-
 .feed-action-btn:hover {
   background: var(--surface-hover);
   color: var(--text-1);
 }
-
 .feed-action-btn.primary-link {
   color: var(--brand);
   font-weight: 500;
 }
-
-.daily-review-settings-form {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-3);
-}
-
-.daily-review-setting-row {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
 .daily-review-toggle {
   display: flex;
+  flex-direction: row;
   align-items: center;
   justify-content: space-between;
   gap: var(--space-3);
@@ -430,26 +299,16 @@
   background: var(--surface-sunken);
   border: 1px solid var(--line);
 }
-
 .daily-review-toggle span {
   font-weight: 600;
   color: var(--text-1);
 }
-
 .daily-review-toggle small {
   display: block;
   color: var(--text-3);
   font-size: var(--fs-caption);
   margin-top: 2px;
 }
-
-.daily-review-run-history {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-  margin-top: var(--space-2);
-}
-
 .daily-review-run-item {
   display: flex;
   align-items: center;
@@ -461,7 +320,6 @@
   font-size: var(--fs-caption);
   color: var(--text-2);
 }
-
 @media (max-width: 720px) {
   .feed-card {
     padding: var(--space-3);
@@ -470,7 +328,6 @@
     margin-left: 0;
   }
 }
-
 @media (max-width: 600px) {
   .daily-review-select select {
     min-height: 36px;

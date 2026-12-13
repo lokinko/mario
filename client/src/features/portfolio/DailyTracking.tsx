@@ -1,7 +1,6 @@
 import { useEffect, useState } from "react";
 import { ensureDailyAssets } from "../../api/portfolio";
 import { SERVER_DATA_UPDATED } from "../../lib/syncEvents";
-
 export function DailyTracking({ onNewDay }: { onNewDay?: () => void } = {}) {
   const [error, setError] = useState("");
   const [retry, setRetry] = useState(0);

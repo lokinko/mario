@@ -21,7 +21,6 @@ pub fn today() -> String {
 pub(crate) const METHODOLOGY_URL: &str =
     "https://help.yahoo.com/kb/finance/article-exchanges-data-delays-sln2310.html";
 pub(crate) const ASHARE_METHODOLOGY_URL: &str = "https://data.eastmoney.com/yjfp/";
-
 /// Only mainland listed stocks; ETF/index corporate actions use other source protocols.
 pub(crate) fn is_a_share_stock(symbol: &str) -> bool {
     let Some((code, exchange)) = symbol.split_once('.') else {
@@ -64,16 +63,14 @@ pub(crate) fn eastmoney_methodology_url(symbol: &str) -> String {
 }
 pub(crate) fn canonical_symbol(value: &str) -> AppResult<String> {
     let mut code = value.trim().to_ascii_uppercase();
-    if code.is_empty()
-        || code.len() > 40
-        || !code
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b".-^=".contains(&b))
-    {
-        return Err(AppError::Validation(
-            "请填写有效证券代码，例如 AAPL、0700.HK、600519.SS、000001.SZ".into(),
-        ));
-    }
+    reject!(
+        code.is_empty()
+            || code.len() > 40
+            || !code
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b".-^=".contains(&b)),
+        "请填写有效证券代码，例如 AAPL、0700.HK、600519.SS、000001.SZ"
+    );
     for (prefix, suffix) in [("SH", "SS"), ("SZ", "SZ")] {
         if let Some(digits) = code
             .strip_prefix(prefix)
@@ -83,7 +80,6 @@ pub(crate) fn canonical_symbol(value: &str) -> AppResult<String> {
             break;
         }
     }
-    // Check known stock/ETF ranges without inferring bare codes or ambiguous indices.
     if let Some((digits, suffix)) = code.rsplit_once('.') {
         if digits.len() == 6 && digits.bytes().all(|b| b.is_ascii_digit()) {
             let shanghai = [
@@ -91,7 +87,6 @@ pub(crate) fn canonical_symbol(value: &str) -> AppResult<String> {
             ]
             .iter()
             .any(|prefix| digits.starts_with(prefix));
-            // Do not infer 000xxx: these also identify Shanghai indices.
             let shenzhen = ["002", "003", "300", "301", "15", "16", "18"]
                 .iter()
                 .any(|prefix| digits.starts_with(prefix));
@@ -105,7 +100,6 @@ pub(crate) fn canonical_symbol(value: &str) -> AppResult<String> {
                     "证券代码 {code} 的交易所后缀不匹配：该代码属于{exchange}，请改为 {digits}.{correct_suffix}"
                 )));
             }
-            // Shanghai .SH is a common input alias; Yahoo uses .SS.
             if suffix == "SH" {
                 code = format!("{digits}.SS");
             }
@@ -116,13 +110,10 @@ pub(crate) fn canonical_symbol(value: &str) -> AppResult<String> {
             return Ok(format!("{:04}.HK", digits.parse::<u32>().unwrap()));
         }
     }
-    // Bare numeric symbols are ambiguous (stock, fund or another exchange).
-    if code.bytes().all(|b| b.is_ascii_digit()) {
-        return Err(AppError::Validation(
-            "数字代码请带交易所后缀：.HK、.SS 或 .SZ，例如中国银行 601988.SS".into(),
-        ));
-    }
+    reject!(
+        code.bytes().all(|b| b.is_ascii_digit()),
+        "数字代码请带交易所后缀：.HK、.SS 或 .SZ，例如中国银行 601988.SS"
+    );
     Ok(code)
 }
-
 pub(crate) const SUPPORTED_CURRENCIES: &[&str] = &["CNY", "USD", "HKD", "EUR", "JPY", "GBP"];

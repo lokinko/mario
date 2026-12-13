@@ -1,27 +1,16 @@
 //! Market-owned statutory announcement acquisition and cache reads.
-use crate::{
-    db::PublicAnnouncements,
-    models::market::{announcements::AnnouncementSnapshot, canonical_symbol, is_a_share_stock},
-    ports::market::{AnnouncementProvider, AnnouncementReader},
-    AppError, AppResult,
-};
+use crate::models::market::is_a_share_stock;
+use crate::models::market::{announcements::AnnouncementSnapshot, canonical_symbol};
+use crate::ports::market::{AnnouncementProvider, AnnouncementReader};
+use crate::{db::PublicAnnouncements, AppError, AppResult};
 use chrono::{Days, NaiveDate, Utc};
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    sync::{Arc, Weak},
-    time::Duration,
-};
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::{Arc, Weak};
+use std::time::Duration;
 use tokio::sync::Mutex;
-
 const CACHE_TTL_SECS: i64 = 60 * 60;
 const LOOKBACK_DAYS: u64 = 14;
-
-pub(crate) struct PublicAnnouncementService {
-    store: Arc<PublicAnnouncements>,
-    provider: Arc<dyn AnnouncementProvider>,
-    locks: Mutex<BTreeMap<String, Weak<Mutex<()>>>>,
-}
-
+st! { pub(crate) struct PublicAnnouncementService { store: Arc<PublicAnnouncements>, provider: Arc<dyn AnnouncementProvider>, locks: Mutex<BTreeMap<String, Weak<Mutex<()>>>> } }
 impl PublicAnnouncementService {
     pub fn new(store: Arc<PublicAnnouncements>, provider: Arc<dyn AnnouncementProvider>) -> Self {
         Self {
@@ -30,7 +19,6 @@ impl PublicAnnouncementService {
             locks: Mutex::new(BTreeMap::new()),
         }
     }
-
     pub async fn refresh(self: &Arc<Self>, symbols: &[String], force: bool) -> AppResult<()> {
         let deadline = tokio::time::Instant::now() + Duration::from_secs(90);
         let today = Utc::now()
@@ -57,7 +45,6 @@ impl PublicAnnouncementService {
         }
         Ok(())
     }
-
     async fn check(
         &self,
         symbol: &str,
@@ -119,7 +106,6 @@ impl PublicAnnouncementService {
         self.store.save_snapshot(symbol, &snapshot)
     }
 }
-
 fn is_fresh(snapshot: &AnnouncementSnapshot) -> bool {
     snapshot
         .attempted_at
@@ -127,19 +113,16 @@ fn is_fresh(snapshot: &AnnouncementSnapshot) -> bool {
         .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
         .is_some_and(|dt| (Utc::now() - dt.with_timezone(&Utc)).num_seconds() < CACHE_TTL_SECS)
 }
-
 impl AnnouncementReader for PublicAnnouncementService {
     fn snapshot(&self, symbol: &str) -> AppResult<AnnouncementSnapshot> {
         self.store.snapshot(&canonical_symbol(symbol)?)
     }
 }
-
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
     use crate::models::market::announcements::{AnnouncementImportance, OfficialAnnouncement};
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-
     pub(crate) fn fixture_service() -> Arc<PublicAnnouncementService> {
         Arc::new(PublicAnnouncementService::new(
             Arc::new(PublicAnnouncements::test()),
@@ -149,24 +132,21 @@ pub(crate) mod tests {
             }),
         ))
     }
-
-    struct FakeProvider {
-        calls: AtomicUsize,
-        fail: AtomicBool,
-    }
-
+    st! { struct FakeProvider { calls: AtomicUsize, fail: AtomicBool } }
     #[async_trait::async_trait]
     impl AnnouncementProvider for FakeProvider {
         async fn announcements(
             &self,
             symbol: &str,
-            _since: NaiveDate,
+            _: NaiveDate,
             through: NaiveDate,
         ) -> AppResult<Vec<OfficialAnnouncement>> {
             self.calls.fetch_add(1, Ordering::SeqCst);
-            if self.fail.load(Ordering::SeqCst) {
-                return Err(AppError::MarketData("upstream error".into()));
-            }
+            reject!(
+                self.fail.load(Ordering::SeqCst),
+                MarketData,
+                "upstream error"
+            );
             Ok(vec![OfficialAnnouncement {
                 id: format!("cninfo:{symbol}:1"),
                 symbol: symbol.into(),
@@ -181,31 +161,26 @@ pub(crate) mod tests {
             }])
         }
     }
-
     #[tokio::test]
     async fn caches_announcements_skips_non_a_shares_and_preserves_old_on_failure() {
-        let store = Arc::new(PublicAnnouncements::test());
         let provider = Arc::new(FakeProvider {
             calls: AtomicUsize::new(0),
             fail: AtomicBool::new(false),
         });
-        let service = Arc::new(PublicAnnouncementService::new(store, provider.clone()));
-        service
-            .refresh(&["600519.SS".into(), "AAPL".into()], false)
+        let svc = Arc::new(PublicAnnouncementService::new(
+            Arc::new(PublicAnnouncements::test()),
+            provider.clone(),
+        ));
+        svc.refresh(&["600519.SS".into(), "AAPL".into()], false)
             .await
             .unwrap();
+        svc.refresh(&["600519.SS".into()], false).await.unwrap();
         assert_eq!(provider.calls.load(Ordering::SeqCst), 1);
-        // Cached within TTL: second non-forced refresh makes no provider call.
-        service.refresh(&["600519.SS".into()], false).await.unwrap();
-        assert_eq!(provider.calls.load(Ordering::SeqCst), 1);
-        let snap = service.snapshot("600519.SS").unwrap();
-        assert_eq!(snap.announcements.len(), 1);
-        assert!(!snap.refresh_failed);
-
+        let snap = svc.snapshot("600519.SS").unwrap();
+        assert!(snap.announcements.len() == 1 && !snap.refresh_failed);
         provider.fail.store(true, Ordering::SeqCst);
-        service.refresh(&["600519.SS".into()], true).await.unwrap();
-        let after = service.snapshot("600519.SS").unwrap();
-        assert_eq!(after.announcements.len(), 1);
-        assert!(after.refresh_failed);
+        svc.refresh(&["600519.SS".into()], true).await.unwrap();
+        let after = svc.snapshot("600519.SS").unwrap();
+        assert!(after.announcements.len() == 1 && after.refresh_failed);
     }
 }

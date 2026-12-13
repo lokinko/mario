@@ -1,15 +1,12 @@
-// Node 25+ defines a global Web Storage that is undefined without --localstorage-file
-// and shadows the jsdom implementation; jsdom tests must use the window's storage.
+import { cleanup } from "@testing-library/react";
+import { afterEach, vi } from "vitest";
 const dom = (globalThis as { jsdom?: { window: Window } }).jsdom;
 if (dom) {
-  for (const name of ["localStorage", "sessionStorage"] as const) {
-    Object.defineProperty(globalThis, name, {
+  for (const k of ["localStorage", "sessionStorage"] as const)
+    Object.defineProperty(globalThis, k, {
       configurable: true,
-      value: dom.window[name],
+      value: dom.window[k],
     });
-  }
-  // jsdom has no layout observer. Responsive layout is checked in the browser;
-  // Ant Design's textarea still needs the observer interface to mount in unit tests.
   Object.defineProperty(globalThis, "ResizeObserver", {
     configurable: true,
     value: class {
@@ -19,3 +16,8 @@ if (dom) {
     },
   });
 }
+afterEach(() => {
+  if (typeof document !== "undefined") cleanup();
+  vi.restoreAllMocks();
+  vi.clearAllMocks();
+});

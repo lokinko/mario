@@ -1,47 +1,46 @@
-import { Button, Tabs } from "antd";
-import { Drawer } from "../../components/Drawer";
-import { Money } from "../../components/AmountPrivacy";
-import { EmptyState } from "../../components/EmptyState";
-import { AssetAmountRow } from "./AssetAmountRow";
-import { ExchangeRates } from "./ExchangeRates";
-import { ExchangeRateAccess } from "./ExchangeRateAccess";
-import { AssetEditor } from "./AssetEditor";
+import { Download, Plus, RefreshCw } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { refreshSecurityPrices } from "../../api/portfolio";
+import {
+  Act,
+  Button,
+  Callout,
+  Drawer,
+  EmptyState,
+  Money,
+  PageHeader,
+  Tabs,
+} from "../../components/ui";
+import { localDateValue } from "../../lib/dates";
+import { formatAmount } from "../../lib/format";
+import type { DataIssue, Holding, Snapshot } from "../../types/user";
 import { AllocationChart } from "./AllocationChart";
-import { AssetOverview } from "./AssetOverview";
-import { useAssetHistory } from "./useAssetHistory";
-import { Callout } from "../../components/Callout";
+import { AssetAmountRow } from "./AssetAmountRow";
+import { AssetEditor } from "./AssetEditor";
+import { AssetOverview, InvestmentOverview } from "./AssetOverview";
+import { ExchangeRateAccess, ExchangeRates } from "./ExchangeRates";
 import { HoldingDetail } from "./HoldingDetail";
 import { HoldingTrades } from "./HoldingTrades";
-import { HoldingsList, defaultHoldingFilters } from "./HoldingsList";
-import { InvestmentOverview } from "./InvestmentOverview";
-import { ProfileForm } from "./ProfileForm";
-import { sortInvestmentHoldings } from "./holdingMetrics";
-import { useHoldingRemoval } from "./useHoldingRemoval";
-import { useEffect, useMemo, useRef, useState } from "react";
-import { Download, Plus, RefreshCw } from "lucide-react";
-import { refreshSecurityPrices } from "../../api/portfolio";
-import type { DataIssue, Holding, Snapshot } from "../../types/user";
-import { PageHeader } from "../../components/PageHeader";
-import { formatAmount } from "../../lib/format";
-import { emptyHolding } from "./forms";
+import { defaultHoldingFilters, HoldingsList } from "./HoldingsList";
 import { PortfolioExportDrawer } from "./PortfolioExportDrawer";
-import { sumDecimalStrings } from "./portfolioExport";
+import { ProfileForm } from "./ProfileForm";
+import {
+  mergeOptionAccounting,
+  sortInvestmentHoldings,
+  sumDecimalStrings,
+} from "./holdingMetrics";
+import { useAssetHistory } from "./useAssetHistory";
+import { useHoldingRemoval } from "./useHoldingRemoval";
 import "./portfolio.css";
 
-function withExactValues(snapshot: Snapshot, holding: Holding): Holding {
-  const source = snapshot.accounting?.holdings[holding.id];
-  return source
-    ? {
-        ...holding,
-        exactValues: {
-          marketValue: source.marketValue,
-          costBasis: source.costBasis,
-          quantity: source.quantity,
-          costPrice: source.costPrice,
-          currentPrice: source.currentPrice,
-        },
-      }
-    : holding;
+function withExact(snapshot: Snapshot, h: Holding): Holding {
+  const s = snapshot.accounting?.holdings[h.id];
+  if (!s) return h;
+  const { marketValue, costBasis, quantity, costPrice, currentPrice } = s;
+  return {
+    ...h,
+    exactValues: { marketValue, costBasis, quantity, costPrice, currentPrice },
+  };
 }
 
 const EMPTY_ISSUES: DataIssue[] = [];
@@ -68,24 +67,26 @@ export function MyFacts({
   dataRevision?: number;
 }) {
   const history = useAssetHistory(snapshot, { active, dataRevision });
-  const [fxCurrency, setFxCurrency] = useState<string | null>(null);
-  const [issueTarget, setIssueTarget] = useState<string | null>(null);
-  const [priceWarningDismissed, setPriceWarningDismissed] = useState(false);
-  const [profile, setProfile] = useState(snapshot.profile);
-  const [editing, setEditing] = useState<Holding | null>(null);
-  const [tradeHolding, setTradeHolding] = useState<Holding>();
-  const [addingTrade, setAddingTrade] = useState(false);
-  const [editingTrade, setEditingTrade] = useState(false);
-  const [exportOpen, setExportOpen] = useState(false);
-  const [selectedId, setSelectedId] = useState<string | null>(null);
-  const selectedRaw = snapshot.holdings.find((item) => item.id === selectedId);
-  const selected = selectedRaw
-    ? withExactValues(snapshot, selectedRaw)
-    : undefined;
-  const [filters, setFilters] = useState(defaultHoldingFilters);
-  const cashAttempt = useRef<{ key: string; id: string } | null>(null);
-  const [working, setBusy] = useState(false);
-  const [error, setError] = useState("");
+  const [fxCurrency, setFxCurrency] = useState<string | null>(null),
+    [issueTarget, setIssueTarget] = useState<string | null>(null),
+    [priceWarnOff, setPriceWarnOff] = useState(false),
+    [profile, setProfile] = useState(snapshot.profile),
+    [editing, setEditing] = useState<Holding | null>(null),
+    [tradeHolding, setTradeHolding] = useState<Holding>(),
+    [addingTrade, setAddingTrade] = useState(false),
+    [editingTrade, setEditingTrade] = useState(false),
+    [exportOpen, setExportOpen] = useState(false),
+    [selectedId, setSelectedId] = useState<string | null>(null),
+    [filters, setFilters] = useState(defaultHoldingFilters),
+    [working, setBusy] = useState(false),
+    [error, setError] = useState(""),
+    [ownSection, setOwnSection] = useState<FactsSection>("holdings"),
+    cashAttempt = useRef<{ key: string; id: string } | null>(null);
+  const section = requestedSection ?? ownSection,
+    setSection = onSectionChange ?? setOwnSection,
+    currency = snapshot.profile.baseCurrency,
+    selectedRaw = snapshot.holdings.find((h) => h.id === selectedId),
+    selected = selectedRaw ? withExact(snapshot, selectedRaw) : undefined;
   const removal = useHoldingRemoval({
     snapshot,
     onUpdate,
@@ -98,10 +99,6 @@ export function MyFacts({
     },
   });
   const busy = working || removal.uncertain;
-  const [ownSection, setOwnSection] = useState<FactsSection>("holdings");
-  const section = requestedSection ?? ownSection;
-  const setSection = onSectionChange ?? setOwnSection;
-  const currency = snapshot.profile.baseCurrency;
   const cashBalancesMap = useMemo(
     () =>
       new Map(
@@ -140,30 +137,30 @@ export function MyFacts({
     return map;
   }, [snapshot.valuationStatus.issues, snapshot.optionContracts]);
   const cash = useMemo(
-    () => snapshot.holdings.filter((item) => item.assetClass === "现金"),
+    () => snapshot.holdings.filter((h) => h.assetClass === "现金"),
     [snapshot.holdings],
   );
   const cashGroups = useMemo(() => {
-    const cashAmountOf = (item: Holding) =>
-      cashBalancesMap.get(item.id)?.amount ??
-      snapshot.accounting?.holdings[item.id]?.marketValue ??
-      String(item.marketValue);
-    return Array.from(new Set(cash.map((item) => item.currency)))
+    const amt = (h: Holding) =>
+      cashBalancesMap.get(h.id)?.amount ??
+      snapshot.accounting?.holdings[h.id]?.marketValue ??
+      String(h.marketValue);
+    return [...new Set(cash.map((h) => h.currency))]
       .sort((a, b) =>
         a === currency ? -1 : b === currency ? 1 : a.localeCompare(b),
       )
       .map((code) => {
-        const groupHoldings = cash
-          .filter((item) => item.currency === code)
+        const hs = cash
+          .filter((h) => h.currency === code)
           .sort(
             (a, b) =>
-              Number(cashAmountOf(b)) - Number(cashAmountOf(a)) ||
+              Number(amt(b)) - Number(amt(a)) ||
               a.name.localeCompare(b.name, "zh-CN"),
           );
         return {
           currency: code,
-          holdings: groupHoldings,
-          total: sumDecimalStrings(groupHoldings.map(cashAmountOf)),
+          holdings: hs,
+          total: sumDecimalStrings(hs.map(amt)),
         };
       });
   }, [cash, cashBalancesMap, currency, snapshot.accounting?.holdings]);
@@ -174,6 +171,10 @@ export function MyFacts({
     row?.focus();
     setIssueTarget(null);
   }, [issueTarget]);
+  const openEditor = (h: Holding) => (
+    setEditing(withExact(snapshot, h)),
+    setError("")
+  );
   const locateIssue = (issue: DataIssue) => {
     const id = issue.holdingIds[0];
     const target = snapshot.holdings.find(
@@ -185,127 +186,98 @@ export function MyFacts({
     setIssueTarget(target.id);
   };
   const repairIssue = (issue: DataIssue) => {
-    const holding = snapshot.holdings.find((h) =>
-      issue.holdingIds.includes(h.id),
-    );
-    if (!holding) return;
+    const h = snapshot.holdings.find((x) => issue.holdingIds.includes(x.id));
+    if (!h) return;
     if (issue.code === "missingFxRate")
-      setFxCurrency(issue.currency ?? holding.currency);
-    else if (issue.code === "cashNeedsReconciliation") openEditor(holding);
-    else setSelectedId(holding.id);
+      setFxCurrency(issue.currency ?? h.currency);
+    else if (issue.code === "cashNeedsReconciliation") openEditor(h);
+    else setSelectedId(h.id);
   };
   const investments = useMemo(
     () =>
       sortInvestmentHoldings(
         snapshot.holdings.filter(
-          (item) =>
-            item.assetClass !== "现金" && !snapshot.optionContracts?.[item.id],
+          (h) => h.assetClass !== "现金" && !snapshot.optionContracts?.[h.id],
         ),
         snapshot,
         filters.sort,
       ),
     [snapshot, filters.sort],
   );
-  const displayAccounting = useMemo(() => {
-    if (!snapshot.accounting) return null;
-    const provisionalUnderlyings = new Set<string>();
-    for (const [child, contract] of Object.entries(
-      snapshot.optionContracts ?? {},
-    )) {
-      const status = snapshot.accounting.holdings[child]?.priceStatus ?? "";
-      if (status === "provisional" || status === "unconfirmed") {
-        provisionalUnderlyings.add(contract.underlyingId);
-      }
-    }
-    const next = {
-      ...snapshot.accounting,
-      holdings: { ...snapshot.accounting.holdings },
-    };
-    for (const [id, totals] of Object.entries(
-      snapshot.stockOptionTotals ?? {},
-    )) {
-      if (next.holdings[id]) {
-        next.holdings[id] = {
-          ...next.holdings[id],
-          priceStatus: provisionalUnderlyings.has(id)
-            ? "provisional"
-            : next.holdings[id].priceStatus,
-          marketValue: totals.marketValue,
-          costBasis: totals.costBasis,
-          unrealizedProfit: totals.unrealizedProfit,
-          settledProfit: totals.settledProfit,
-          usable: totals.usable,
-        };
-      }
-    }
-    return next;
-  }, [
-    snapshot.accounting,
-    snapshot.optionContracts,
-    snapshot.stockOptionTotals,
-  ]);
-
+  const displayAccounting = useMemo(
+    () =>
+      snapshot.accounting
+        ? { ...snapshot.accounting, holdings: mergeOptionAccounting(snapshot) }
+        : undefined,
+    [snapshot],
+  );
   const run = async (
     task: () => Promise<void>,
-    failure: (error: unknown) => string = String,
+    fail: (e: unknown) => string = String,
   ) => {
     setBusy(true);
     setError("");
     try {
       await task();
     } catch (e) {
-      setError(failure(e));
+      setError(fail(e));
     } finally {
       setBusy(false);
     }
   };
-  const cashAttemptId = (key: string) => {
-    if (cashAttempt.current?.key !== key)
-      cashAttempt.current = { key, id: crypto.randomUUID() };
-    return cashAttempt.current.id;
-  };
-  const openEditor = (holding: Holding) => {
-    setEditing(withExactValues(snapshot, holding));
-    setError("");
-  };
-  const openNewCashEditor = () =>
+  const cashAttemptId = (key: string) =>
+    (cashAttempt.current =
+      cashAttempt.current?.key === key
+        ? cashAttempt.current
+        : { key, id: crypto.randomUUID() }).id;
+  const openNewCash = () =>
     openEditor({
-      ...emptyHolding(currency),
       id: "",
+      symbol: "",
       name: "",
       assetClass: "现金",
+      marketValue: 0,
+      costBasis: 0,
+      costPrice: null,
+      quantity: null,
+      currentPrice: null,
+      targetPct: 0,
+      currency,
+      fxRateToBase: null,
+      valuationDate: localDateValue(new Date()),
+      fxRateSource: "",
+      fxRateObservedOn: "",
     });
+  const openTrade = (h?: Holding) => (
+    setTradeHolding(h ? withExact(snapshot, h) : undefined),
+    setAddingTrade(true)
+  );
   const refreshPrices = () =>
     run(
       async () => {
-        const result = await refreshSecurityPrices();
-        onUpdate(result.snapshot);
-        if (result.errors.length) setError(result.errors.join("；"));
-        else flash(`价格已检查，更新 ${result.updatedCount} 项持仓`);
+        const r = await refreshSecurityPrices();
+        onUpdate(r.snapshot);
+        if (r.errors.length) setError(r.errors.join("；"));
+        else flash(`价格已检查，更新 ${r.updatedCount} 项持仓`);
       },
       (e) => `价格更新失败：${String(e)}`,
     );
-  const removeAsset = (item: Holding) =>
-    void removal.remove(item, working || editingTrade);
+  const removeAsset = (h: Holding) =>
+    void removal.remove(h, working || editingTrade);
   const errorNotice = error && (
     <Callout tone="danger">
       {error}
       {removal.uncertain && (
-        <button
-          type="button"
-          className="secondary"
-          disabled={working}
-          onClick={() => void removal.reconcile()}
-        >
+        <Act c="secondary" d={working} on={() => void removal.reconcile()}>
           核对删除结果
-        </button>
+        </Act>
       )}
     </Callout>
   );
   const renderAssetRow = (item: Holding) => {
-    const tradeSummary = snapshot.holdingTradeSummaries?.[item.id];
-    const valuation = valuationsMap.get(item.id);
-    const cashBalance = cashBalancesMap.get(item.id);
+    const val = valuationsMap.get(item.id),
+      cashBalance = cashBalancesMap.get(item.id),
+      isCash = item.assetClass === "现金";
     return (
       <div
         key={item.id}
@@ -316,45 +288,34 @@ export function MyFacts({
         <AssetAmountRow
           issues={issuesMap.get(item.id) ?? EMPTY_ISSUES}
           onRepair={repairIssue}
-          source={valuation?.providerName}
-          observedOn={valuation?.observedOn}
-          holding={withExactValues(snapshot, item)}
+          source={val?.providerName}
+          observedOn={val?.observedOn}
+          holding={withExact(snapshot, item)}
           exact={displayAccounting?.holdings[item.id]}
           confirmedOn={cashBalance?.confirmedOn}
-          onTrade={
-            item.assetClass === "现金"
-              ? undefined
-              : () => {
-                  setTradeHolding(withExactValues(snapshot, item));
-                  setAddingTrade(true);
-                }
-          }
+          onTrade={isCash ? undefined : () => openTrade(item)}
           optionTotals={snapshot.stockOptionTotals?.[item.id]}
-          realizedPnl={tradeSummary?.settledProfit}
-          onOpen={() => {
-            if (item.assetClass === "现金") openEditor(item);
-            else setSelectedId(item.id);
-          }}
+          realizedPnl={snapshot.holdingTradeSummaries?.[item.id]?.settledProfit}
+          onOpen={() => (isCash ? openEditor(item) : setSelectedId(item.id))}
           disabled={busy}
-          canDelete={true}
+          canDelete
           onDelete={() => removeAsset(item)}
           onEdit={() => openEditor(item)}
         />
       </div>
     );
   };
+  const modalOpen = Boolean(editing || selected || addingTrade);
   const holdingsContent = (
     <>
       {!editing && !selected && section === "holdings" && errorNotice}
-      {!priceWarningDismissed &&
-        Boolean(snapshot.priceRefreshErrors?.length) && (
-          <Callout tone="info" onClose={() => setPriceWarningDismissed(true)}>
-            部分价格更新失败，已保留原值：
-            {snapshot.priceRefreshErrors?.join("；")}
-          </Callout>
-        )}
+      {!priceWarnOff && Boolean(snapshot.priceRefreshErrors?.length) && (
+        <Callout tone="info" onClose={() => setPriceWarnOff(true)}>
+          部分价格更新失败，已保留原值：
+          {snapshot.priceRefreshErrors?.join("；")}
+        </Callout>
+      )}
       <InvestmentOverview
-        holdings={investments}
         accounting={displayAccounting}
         baseCurrency={currency}
       />
@@ -365,10 +326,7 @@ export function MyFacts({
           filters={filters}
           onFiltersChange={setFilters}
           renderRow={renderAssetRow}
-          onRecordTrade={() => {
-            setTradeHolding(undefined);
-            setAddingTrade(true);
-          }}
+          onRecordTrade={() => openTrade()}
         />
       </section>
       <AllocationChart
@@ -382,7 +340,7 @@ export function MyFacts({
     <>
       {!editing && !selected && section === "savings" && errorNotice}
       <section className="panel form-panel cash-panel">
-        {cash.length === 0 ? (
+        {!cash.length ? (
           <div
             className="facts-assets"
             role="table"
@@ -394,7 +352,7 @@ export function MyFacts({
                 <EmptyState
                   title="还没有存款账户"
                   action={
-                    <Button type="primary" onClick={openNewCashEditor}>
+                    <Button type="primary" onClick={openNewCash}>
                       添加第一个存款账户
                     </Button>
                   }
@@ -418,11 +376,11 @@ export function MyFacts({
                 </span>
               ))}
             </div>
-            {cashGroups.map((group) => (
+            {cashGroups.map((g) => (
               <div
                 role="rowgroup"
-                aria-label={`${group.currency} 存款账户`}
-                key={group.currency}
+                aria-label={`${g.currency} 存款账户`}
+                key={g.currency}
               >
                 {cashGroups.length > 1 && (
                   <div
@@ -431,16 +389,16 @@ export function MyFacts({
                   >
                     <div role="cell" aria-colspan={4}>
                       <span className="cash-currency-meta">
-                        <strong>{group.currency}</strong>
-                        <span>{group.holdings.length} 个账户</span>
+                        <strong>{g.currency}</strong>
+                        <span>{g.holdings.length} 个账户</span>
                       </span>
                       <Money as="strong" className="num cash-currency-total">
-                        {formatAmount(group.total, group.currency)}
+                        {formatAmount(g.total, g.currency)}
                       </Money>
                     </div>
                   </div>
                 )}
-                {group.holdings.map(renderAssetRow)}
+                {g.holdings.map(renderAssetRow)}
               </div>
             ))}
           </div>
@@ -467,9 +425,7 @@ export function MyFacts({
             <ExchangeRateAccess snapshot={snapshot} onUpdate={onUpdate} />
             <Button
               icon={<Download size={15} />}
-              disabled={
-                busy || Boolean(editing) || Boolean(selected) || addingTrade
-              }
+              disabled={busy || modalOpen}
               onClick={() => setExportOpen(true)}
             >
               导出资产
@@ -483,29 +439,18 @@ export function MyFacts({
                 {busy ? "刷新中…" : "刷新"}
               </Button>
             )}
-            {section === "holdings" && (
-              <Button
-                type="primary"
-                icon={<Plus size={16} />}
-                disabled={busy || Boolean(editing) || addingTrade}
-                onClick={() => {
-                  setTradeHolding(undefined);
-                  setAddingTrade(true);
-                }}
-              >
-                记录交易
-              </Button>
-            )}
-            {section === "savings" && (
-              <Button
-                type="primary"
-                icon={<Plus size={16} />}
-                disabled={busy || Boolean(editing)}
-                onClick={openNewCashEditor}
-              >
-                添加存款账户
-              </Button>
-            )}
+            <Button
+              type="primary"
+              icon={<Plus size={16} />}
+              disabled={
+                busy ||
+                Boolean(editing) ||
+                (section === "holdings" && addingTrade)
+              }
+              onClick={section === "holdings" ? () => openTrade() : openNewCash}
+            >
+              {section === "holdings" ? "记录交易" : "添加存款账户"}
+            </Button>
           </div>
         }
       />
@@ -524,9 +469,7 @@ export function MyFacts({
       <AssetOverview
         snapshot={snapshot}
         onLocateIssue={locateIssue}
-        issuesDisabled={
-          busy || Boolean(editing) || Boolean(selected) || addingTrade
-        }
+        issuesDisabled={busy || modalOpen}
         history={history}
         active={active}
         dataRevision={dataRevision}
@@ -545,6 +488,7 @@ export function MyFacts({
       <Tabs
         aria-label="我的情况分类"
         className="facts-tabs"
+        keepAlive
         activeKey={section}
         onChange={(id) => {
           setSection(id as FactsSection);
@@ -579,11 +523,7 @@ export function MyFacts({
           }
           resetKey={editing ? "edit" : "detail"}
           busy={busy}
-          onClose={() => {
-            setEditing(null);
-            setSelectedId(null);
-            setError("");
-          }}
+          onClose={() => (setEditing(null), setSelectedId(null), setError(""))}
         >
           {errorNotice}
           {editing ? (
@@ -594,10 +534,7 @@ export function MyFacts({
               run={run}
               cashAttemptId={cashAttemptId}
               onUpdate={onUpdate}
-              onSaved={(message) => {
-                setEditing(null);
-                flash(message);
-              }}
+              onSaved={(msg) => (setEditing(null), flash(msg))}
             />
           ) : selected ? (
             <HoldingDetail

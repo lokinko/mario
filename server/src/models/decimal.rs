@@ -2,22 +2,21 @@
 use crate::{AppError, AppResult};
 use rust_decimal::Decimal;
 use serde::{Deserialize, Deserializer};
-
 pub(crate) fn parse(value: &str) -> AppResult<Decimal> {
-    if value.is_empty()
-        || value.len() > 32
-        || !value.bytes().all(|b| b.is_ascii_digit() || b == b'.')
-    {
-        return Err(AppError::Validation("金额须为普通非负十进制数".into()));
-    }
+    reject!(
+        value.is_empty()
+            || value.len() > 32
+            || !value.bytes().all(|b| b.is_ascii_digit() || b == b'.'),
+        "金额须为普通非负十进制数"
+    );
     let amount =
         Decimal::from_str_exact(value).map_err(|_| AppError::Validation("金额格式无效".into()))?;
-    if amount.scale() > 8 || amount > Decimal::from(1_000_000_000_000_000_i64) {
-        return Err(AppError::Validation("金额超出范围或超过 8 位小数".into()));
-    }
+    reject!(
+        amount.scale() > 8 || amount > Decimal::from(1_000_000_000_000_000_i64),
+        "金额超出范围或超过 8 位小数"
+    );
     Ok(amount)
 }
-
 pub(crate) fn text<'de, D: Deserializer<'de>>(deserializer: D) -> Result<String, D::Error> {
     let value = serde_json::Value::deserialize(deserializer)?;
     match value {
