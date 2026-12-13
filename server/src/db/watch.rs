@@ -327,7 +327,7 @@ mod tests {
     #[test]
     fn summary_payload_persists_and_migrates_from_v23() {
         let url = std::env::var("MARIO_TEST_DATABASE_URL").unwrap();
-        let user_id = format!("watch_mig_{}", uuid::Uuid::new_v4().simple());
+        let user_id = uuid::Uuid::new_v4().to_string();
         let db = Database::postgres(&url, &user_id).unwrap();
         let entry = db
             .save_watch(WatchInput {

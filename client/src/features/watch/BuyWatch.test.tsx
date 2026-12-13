@@ -1,27 +1,31 @@
 // @vitest-environment jsdom
-import { beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import * as api from "../../api/watch";
+import { setWebToken } from "../../lib/webSession";
 import * as F from "../../test/fixtures";
 import { BuyWatch } from "./BuyWatch";
+
 vi.mock("../../api/watch", () => ({
   getWatchBoard: vi.fn(),
   getWatchCatalog: vi.fn(),
   getWatchDetail: vi.fn(),
   getDividendCalendar: vi.fn().mockResolvedValue({
-    scope: "holdings",
+    scope: "all",
     start: "2026-11-01",
     end: "2026-11-30",
-    today: "2026-11-05",
+    asOf: "2026-11-05",
     entries: [],
-    refreshing: false,
-    checkedAt: null,
+    coverage: [],
   }),
-  addWatchEntry: vi.fn(),
-  removeWatchEntry: vi.fn(),
+  saveWatch: vi.fn(),
+  deleteWatch: vi.fn(),
+  setWatchPinned: vi.fn(),
+  readWatchAlerts: vi.fn(),
+  saveWatchGrid: vi.fn(),
   refreshWatch: vi.fn(),
   saveWatchRules: vi.fn(),
-  markWatchRead: vi.fn(),
 }));
+
 const row = {
   entry: {
     symbol: "600900.SS",
@@ -67,18 +71,22 @@ const row = {
   refreshFailed: false,
   alert: true,
 };
-const mount = () =>
-  F.render(
-    <BuyWatch
-      snapshot={F.mkSnapshot()}
-      onAsk={vi.fn()}
-      flash={vi.fn()}
-      onEdited={vi.fn()}
-      onSaved={vi.fn()}
-    />,
-  );
+
+const props = () => ({
+  snapshot: F.mkSnapshot(),
+  onAsk: vi.fn(),
+  flash: vi.fn(),
+  onEdited: vi.fn(),
+  onSaved: vi.fn(),
+});
+
+const mount = () => F.render(<BuyWatch {...props()} />);
+
 beforeEach(() => {
+  vi.clearAllMocks();
   sessionStorage.clear();
+  localStorage.clear();
+  setWebToken();
   vi.mocked(api.getWatchBoard).mockResolvedValue(
     F.mkWatchBoard({ rows: [row as never] }),
   );
@@ -106,20 +114,35 @@ beforeEach(() => {
     trends: [],
     grid: null,
   } as never);
+  vi.mocked(api.getDividendCalendar).mockResolvedValue({
+    scope: "all",
+    start: "2026-11-01",
+    end: "2026-11-30",
+    asOf: "2026-11-05",
+    entries: [],
+    coverage: [],
+  });
 });
+
+afterEach(() => {
+  F.cleanup();
+  vi.restoreAllMocks();
+});
+
 it("loads watch board and catalog, filters by search, and switches to dividend calendar tab", async () => {
   mount();
   expect(await F.screen.findByText("长江电力")).toBeTruthy();
   F.click("分红日历", "radio");
   await F.waitFor(() => expect(api.getDividendCalendar).toHaveBeenCalled());
 });
+
 it("refreshes personal watchlist and handles catalog fallback on board failure", async () => {
   vi.mocked(api.refreshWatch).mockResolvedValue(
     F.mkWatchBoard({ rows: [row as never] }),
   );
   const { unmount } = mount();
   expect(await F.screen.findByText("长江电力")).toBeTruthy();
-  const refresh = F.screen.queryByRole("button", { name: /刷新/ });
+  const refresh = F.screen.queryByRole("button", { name: /检查最新收盘/ });
   if (refresh) {
     F.fireEvent.click(refresh);
     await F.waitFor(() => expect(api.refreshWatch).toHaveBeenCalled());
@@ -134,25 +157,25 @@ it("keeps watch and calendar subviews alive across mode switches and pauses poll
   vi.useFakeTimers();
   vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
   try {
-    const view = render(<BuyWatch {...props()} active={true} />);
+    const view = F.render(<BuyWatch {...props()} active={true} />);
     await vi.waitFor(() => expect(api.getWatchBoard).toHaveBeenCalledTimes(1));
     await vi.waitFor(() =>
       expect(api.getWatchCatalog).toHaveBeenCalledTimes(1),
     );
 
     // Switch to calendar and back to watch: neither subview should refetch.
-    fireEvent.click(screen.getByRole("radio", { name: "分红日历" }));
+    F.fireEvent.click(F.screen.getByRole("radio", { name: "分红日历" }));
     await vi.waitFor(() =>
       expect(api.getDividendCalendar).toHaveBeenCalledTimes(1),
     );
-    fireEvent.click(screen.getByRole("radio", { name: "买点观察" }));
-    fireEvent.click(screen.getByRole("radio", { name: "分红日历" }));
+    F.fireEvent.click(F.screen.getByRole("radio", { name: "买点观察" }));
+    F.fireEvent.click(F.screen.getByRole("radio", { name: "分红日历" }));
     expect(api.getWatchBoard).toHaveBeenCalledTimes(1);
     expect(api.getWatchCatalog).toHaveBeenCalledTimes(1);
     expect(api.getDividendCalendar).toHaveBeenCalledTimes(1);
 
     // Switch back to watch and hide the entire page: 30s polling must stay paused.
-    fireEvent.click(screen.getByRole("radio", { name: "买点观察" }));
+    F.fireEvent.click(F.screen.getByRole("radio", { name: "买点观察" }));
     view.rerender(<BuyWatch {...props()} active={false} />);
     await vi.advanceTimersByTimeAsync(90_000);
     expect(api.getWatchBoard).toHaveBeenCalledTimes(1);
@@ -164,24 +187,20 @@ it("keeps watch and calendar subviews alive across mode switches and pauses poll
 });
 
 it("keeps clear-filter inline inside the toolbar without an empty meta row and compacts row dates", async () => {
-  vi.mocked(api.getWatchBoard).mockResolvedValue({
-    ...empty,
-    rows: [structuredClone(row)],
-  });
-  const { container } = render(<BuyWatch {...props()} />);
-  const table = await screen.findByRole("table", { name: "观察公司对比" });
+  const { container } = mount();
+  const table = await F.screen.findByRole("table", { name: "观察公司对比" });
   expect(container.querySelector(".watch-result-meta")).toBeNull();
   expect(container.querySelector(".watch-row-date")).toBeNull();
   expect(
-    within(table).getByRole("button", { name: /测试公司.*2026-11-04/ }),
+    F.within(table).getByRole("button", { name: /长江电力.*2026-11-05/ }),
   ).toBeTruthy();
-  expect(screen.queryByRole("button", { name: "清除筛选" })).toBeNull();
+  expect(F.screen.queryByRole("button", { name: "清除筛选" })).toBeNull();
 
-  fireEvent.change(screen.getByRole("textbox", { name: "搜索观察公司" }), {
-    target: { value: "测试" },
+  F.fireEvent.change(F.screen.getByRole("textbox", { name: "搜索观察公司" }), {
+    target: { value: "长江" },
   });
   const toolbar = container.querySelector(".watch-toolbar") as HTMLElement;
   expect(
-    within(toolbar).getByRole("button", { name: "清除筛选" }),
+    F.within(toolbar).getByRole("button", { name: "清除筛选" }),
   ).toBeTruthy();
 });

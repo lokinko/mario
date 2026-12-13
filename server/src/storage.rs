@@ -467,8 +467,15 @@ impl Connection {
         }
         let was_hot = self.hot_untested.swap(false, Ordering::AcqRel);
         let can_retry = clean_read || is_begin_only(sql);
-        self.run_inner(sql, values, batch, false, was_hot && can_retry, was_hot && !can_retry)
-            .inspect_err(|e| self.note_error(e))
+        self.run_inner(
+            sql,
+            values,
+            batch,
+            false,
+            was_hot && can_retry,
+            was_hot && !can_retry,
+        )
+        .inspect_err(|e| self.note_error(e))
     }
     fn run_inner(
         &self,
@@ -625,9 +632,11 @@ fn is_begin_only(sql: &str) -> bool {
 }
 fn is_read_only_select(sql: &str) -> bool {
     let u = sql.trim_start().to_ascii_uppercase();
-    let starts = ["SELECT ", "SELECT\n", "SELECT\t", "WITH ", "WITH\n", "WITH\t"]
-        .iter()
-        .any(|p| u.starts_with(p));
+    let starts = [
+        "SELECT ", "SELECT\n", "SELECT\t", "WITH ", "WITH\n", "WITH\t",
+    ]
+    .iter()
+    .any(|p| u.starts_with(p));
     const DISALLOWED: &[&str] = &[
         "INSERT ",
         "INSERT\n",
@@ -832,8 +841,10 @@ mod read_reuse_tests {
         let mut dirty = pool.acquire(&schema).unwrap();
         {
             let tx = dirty.transaction().unwrap();
-            tx.execute_batch("CREATE TEMP TABLE temp_dirty(id INT); SET statement_timeout TO '1s';")
-                .unwrap();
+            tx.execute_batch(
+                "CREATE TEMP TABLE temp_dirty(id INT); SET statement_timeout TO '1s';",
+            )
+            .unwrap();
         }
         drop(dirty);
         assert_eq!(pool.0.resets_executed.load(Ordering::Relaxed), 1);

@@ -104,7 +104,11 @@ impl WatchCatalogService {
         let (catalog, _) = self.store.catalog_shared()?;
         for i in &catalog.industries {
             if let Some(c) = i.companies.iter().find(|c| c.symbol == symbol) {
-                return Ok(CatalogRow::new(c.clone(), i.id.clone(), self.store.get(&symbol)?));
+                return Ok(CatalogRow::new(
+                    c.clone(),
+                    i.id.clone(),
+                    self.store.get(&symbol)?,
+                ));
             }
         }
         Err(E::NotFound("公共目录中没有这家公司".into()))

@@ -274,7 +274,10 @@ export function DailyReviewPage({
     const map = new Map<string, string>();
     for (const i of feed?.items ?? [])
       if (i.symbol && !map.has(i.symbol))
-        map.set(i.symbol, i.assetName || holdingNames.get(i.symbol) || i.symbol);
+        map.set(
+          i.symbol,
+          i.assetName || holdingNames.get(i.symbol) || i.symbol,
+        );
     return Array.from(map, ([symbol, name]) => ({ symbol, name }));
   }, [snapshot.holdings, feed?.items]);
   const availableDays = useMemo(
@@ -442,9 +445,7 @@ export function DailyReviewPage({
                     on={setSelectedSymbol}
                     opts={[
                       ["", "全部标的"],
-                      ...trackedSymbols.map(
-                        (s) => [s.symbol, s.name] as const,
-                      ),
+                      ...trackedSymbols.map((s) => [s.symbol, s.name] as const),
                     ]}
                   />
                 </label>
@@ -510,7 +511,9 @@ export function DailyReviewPage({
                 <div key={item.id}>
                   {(idx === 0 ||
                     renderedItems[idx - 1].reviewDay !== item.reviewDay) && (
-                    <div className="feed-day-divider">{item.reviewDay} 复盘</div>
+                    <div className="feed-day-divider">
+                      {item.reviewDay} 复盘
+                    </div>
                   )}
                   <article className={`feed-card ${isUnread ? "unread" : ""}`}>
                     <div className="feed-card-head">

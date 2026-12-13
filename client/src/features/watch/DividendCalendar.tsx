@@ -1,10 +1,5 @@
-<<<<<<< HEAD
-=======
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Button, Segmented } from "antd";
->>>>>>> main
 import { ChevronLeft, ChevronRight } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import * as WatchApi from "../../api/watch";
 import {
   Act,
@@ -14,19 +9,15 @@ import {
   Segmented,
 } from "../../components/ui";
 import { formatNumber } from "../../lib/format";
-<<<<<<< HEAD
-import { useRequestGuard } from "../../lib/useRequestGuard";
-import "./watch.css";
-const stages: Record<WatchApi.DividendPlanStage, string> = {
-=======
-import { currentSession } from "../../lib/webSession";
 import {
   fetchSessionCache,
   invalidateSessionCache,
   readSessionCacheEntry,
 } from "../../lib/sessionCache";
 import { DATA_SAVED, SERVER_DATA_UPDATED } from "../../lib/syncEvents";
-import "./dividend-calendar.css";
+import { useRequestGuard } from "../../lib/useRequestGuard";
+import { currentSession } from "../../lib/webSession";
+import "./watch.css";
 
 const CALENDAR_STALE_MS = 60_000;
 const CALENDAR_CACHE_PREFIX = "watch:dividendCalendar:";
@@ -41,8 +32,7 @@ const shanghaiDateTimeFormat = new Intl.DateTimeFormat("zh-CN", {
   hour12: false,
 });
 
-const stages: Record<DividendPlanStage, string> = {
->>>>>>> main
+const stages: Record<WatchApi.DividendPlanStage, string> = {
   preannounced: "预披露",
   proposed: "董事会预案",
   approved: "已获批准，日期待定",
@@ -73,9 +63,7 @@ const rangeTitle = (s: string, e: string) => {
   const [y1, m1, d1] = s.split("-").map(Number),
     [y2, m2, d2] = e.split("-").map(Number);
   return `${y1}年${m1}月${d1}日 – ${y2 === y1 ? "" : `${y2}年`}${m2}月${d2}日`;
-<<<<<<< HEAD
-=======
-}
+};
 const stamp = (time: string | null) => {
   if (!time) return "尚未获取";
   const parsed = new Date(time);
@@ -83,16 +71,16 @@ const stamp = (time: string | null) => {
     ? time
     : shanghaiDateTimeFormat.format(parsed);
 };
-function calendarCacheKey(scope: DividendCalendarScope, from: string) {
+function calendarCacheKey(scope: WatchApi.DividendCalendarScope, from: string) {
   return `${CALENDAR_CACHE_PREFIX}${scope}:${from}`;
 }
 type CalendarDayEvent = {
   date: string;
   label: string;
   kind: string;
-  row: DividendCalendarEntry;
->>>>>>> main
+  row: WatchApi.DividendCalendarEntry;
 };
+
 function PlanCard({
   row,
   onAsk,
@@ -153,14 +141,7 @@ function PlanCard({
         </dl>
       )}
       <div className="dividend-plan-meta">
-        <span>
-          资料获取于{" "}
-          {row.fetchedAt
-            ? new Date(row.fetchedAt).toLocaleString("zh-CN", {
-                timeZone: "Asia/Shanghai",
-              })
-            : "尚未获取"}
-        </span>
+        <span>资料获取于 {stamp(row.fetchedAt)}</span>
         <div className="dividend-plan-links">
           {onInspectWatch && (
             <Act
@@ -192,6 +173,7 @@ function PlanCard({
     </article>
   );
 }
+
 export function DividendCalendar({
   onAsk,
   onInspectWatch,
@@ -203,80 +185,16 @@ export function DividendCalendar({
   embedded?: boolean;
   active?: boolean;
 } = {}) {
-<<<<<<< HEAD
-  const [scope, setScope] = useState<WatchApi.DividendCalendarScope>("all"),
-    [from, setFrom] = useState(""),
-    [selected, setSelected] = useState<string | null>(null),
-    [state, setState] = useState<{
-      key: string;
-      board?: WatchApi.DividendCalendarBoard;
-      error?: string;
-    }>({ key: "" });
-  const key = `${scope}:${from}`,
-    board = state.key === key ? state.board : undefined,
-    error = state.key === key ? (state.error ?? "") : "",
-    navStart = from || state.board?.start,
-    guard = useRequestGuard();
-  const load = async () => {
-    const cur = guard.begin();
-    setState((s) => (s.key === key ? { ...s, error: "" } : s));
-    try {
-      const next = await WatchApi.getDividendCalendar(scope, from);
-      if (cur()) setState({ key, board: next });
-    } catch (e) {
-      if (cur()) setState((s) => ({ ...s, key, error: String(e) }));
-    }
-  };
-  useEffect(() => {
-    void load();
-    return () => guard.invalidate();
-  }, [scope, from]);
-  useEffect(() => {
-    if (!active) return;
-    const t = window.setInterval(() => {
-      if (document.visibilityState === "visible") void load();
-    }, 30000);
-    return () => window.clearInterval(t);
-  }, [active, scope, from]);
-  const eventsByDay = useMemo(() => {
-    const map = new Map<
-      string,
-      {
-        date: string;
-        label: string;
-        kind: string;
-        row: WatchApi.DividendCalendarEntry;
-      }[]
-    >();
-    for (const row of board?.entries ?? [])
-      for (const item of dates(row)) {
-        const list = map.get(item.date) ?? [];
-        list.push({ ...item, row });
-        map.set(item.date, list);
-      }
-    return map;
-  }, [board]);
-  const days = board
-    ? Array.from({ length: 30 }, (_, i) => addDays(board.start, i))
-    : [];
-  const offset = board
-    ? (new Date(`${board.start}T00:00:00Z`).getUTCDay() + 6) % 7
-    : 0;
-  const relevant =
-    board?.entries.filter(
-      (r) => !selected || dates(r).some((x) => x.date === selected),
-    ) ?? [];
-=======
   const [session] = useState(currentSession);
-  const [scope, setScope] = useState<DividendCalendarScope>("all");
+  const [scope, setScope] = useState<WatchApi.DividendCalendarScope>("all");
   const [from, setFrom] = useState("");
   const [loaded, setLoaded] = useState<{
-    scope: DividendCalendarScope;
+    scope: WatchApi.DividendCalendarScope;
     from: string;
-    board: DividendCalendarBoard;
+    board: WatchApi.DividendCalendarBoard;
     loadedAt: number;
   }>(() => {
-    const cached = readSessionCacheEntry<DividendCalendarBoard>(
+    const cached = readSessionCacheEntry<WatchApi.DividendCalendarBoard>(
       session,
       calendarCacheKey("all", ""),
       { ttlMs: CALENDAR_STALE_MS },
@@ -292,7 +210,7 @@ export function DividendCalendar({
   });
   const [selected, setSelected] = useState<string | null>(null);
   const [failure, setFailure] = useState<{
-    scope: DividendCalendarScope;
+    scope: WatchApi.DividendCalendarScope;
     from: string;
     message: string;
   }>();
@@ -301,7 +219,7 @@ export function DividendCalendar({
   const loadedRef = useRef(loaded);
   loadedRef.current = loaded;
   const cacheKey = calendarCacheKey(scope, from);
-  const cachedForView = readSessionCacheEntry<DividendCalendarBoard>(
+  const cachedForView = readSessionCacheEntry<WatchApi.DividendCalendarBoard>(
     session,
     cacheKey,
     { ttlMs: CALENDAR_STALE_MS },
@@ -312,17 +230,18 @@ export function DividendCalendar({
       : (cachedForView?.value ?? null);
   const error =
     failure?.scope === scope && failure.from === from ? failure.message : "";
-  const navigationStart = from || board?.start || loaded?.board.start;
+  const navStart = from || board?.start || loaded?.board.start;
   const guard = useRequestGuard();
+
   const load = useCallback(
-    async (targetScope: DividendCalendarScope, targetFrom: string) => {
+    async (targetScope: WatchApi.DividendCalendarScope, targetFrom: string) => {
       const current = guard.begin();
       setFailure(undefined);
       try {
         const next = await fetchSessionCache(
           session,
           calendarCacheKey(targetScope, targetFrom),
-          () => getDividendCalendar(targetScope, targetFrom),
+          () => WatchApi.getDividendCalendar(targetScope, targetFrom),
           { persist: "memory" },
         );
         if (current()) {
@@ -345,6 +264,7 @@ export function DividendCalendar({
     },
     [guard, session],
   );
+
   useEffect(() => {
     const onInvalidate = () => {
       invalidateSessionCache(session, (key) =>
@@ -360,12 +280,15 @@ export function DividendCalendar({
       window.removeEventListener(DATA_SAVED, onInvalidate);
     };
   }, [session]);
+
   useEffect(() => {
     if (!active) return;
     const key = calendarCacheKey(scope, from);
-    const cached = readSessionCacheEntry<DividendCalendarBoard>(session, key, {
-      ttlMs: CALENDAR_STALE_MS,
-    });
+    const cached = readSessionCacheEntry<WatchApi.DividendCalendarBoard>(
+      session,
+      key,
+      { ttlMs: CALENDAR_STALE_MS },
+    );
     const hasFreshInState =
       loadedRef.current?.scope === scope &&
       loadedRef.current.from === from &&
@@ -394,6 +317,7 @@ export function DividendCalendar({
       guard.invalidate();
     };
   }, [active, scope, from, invalidationTick, load, guard, session]);
+
   const boardStart = board?.start;
   const eventsByDate = useMemo(() => {
     const map = new Map<string, CalendarDayEvent[]>();
@@ -427,7 +351,7 @@ export function DividendCalendar({
     const dayEvents = eventsByDate.get(selected);
     if (!dayEvents?.length) return [];
     const seen = new Set<string>();
-    const rows: DividendCalendarEntry[] = [];
+    const rows: WatchApi.DividendCalendarEntry[] = [];
     for (const event of dayEvents) {
       if (!seen.has(event.row.plan.id)) {
         seen.add(event.row.plan.id);
@@ -436,7 +360,7 @@ export function DividendCalendar({
     }
     return rows;
   }, [board, selected, eventsByDate]);
->>>>>>> main
+
   return (
     <div
       className={
@@ -514,11 +438,7 @@ export function DividendCalendar({
                   <span key={`e-${i}`} aria-hidden="true" />
                 ))}
                 {days.map((day) => {
-<<<<<<< HEAD
-                  const evs = eventsByDay.get(day) ?? [];
-=======
-                  const events = eventsByDate.get(day) ?? [];
->>>>>>> main
+                  const evs = eventsByDate.get(day) ?? [];
                   return (
                     <Act
                       key={day}

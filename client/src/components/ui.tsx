@@ -240,6 +240,7 @@ export function Tabs(p: {
     children?: ReactNode;
     disabled?: boolean;
   }[];
+  keepAlive?: boolean;
   className?: string;
   size?: string;
   "aria-label"?: string;
@@ -247,7 +248,21 @@ export function Tabs(p: {
   const uid = useId(),
     [inner, setInner] = useState(p.items[0]?.key ?? ""),
     active =
-      p.items.find((i) => i.key === (p.activeKey ?? inner)) ?? p.items[0];
+      p.items.find((i) => i.key === (p.activeKey ?? inner)) ?? p.items[0],
+    [visited, setVisited] = useState<string[]>(() =>
+      active ? [active.key] : [],
+    );
+  useEffect(() => {
+    if (p.keepAlive && active?.key)
+      setVisited((prev) =>
+        prev.includes(active.key) ? prev : [...prev, active.key],
+      );
+  }, [p.keepAlive, active?.key]);
+  const mountedKeys = useMemo(() => {
+    const s = new Set(visited);
+    if (active?.key) s.add(active.key);
+    return s;
+  }, [visited, active?.key]);
   return (
     <div className={cx("ui-tabs", p.className)}>
       <div className="ui-tabs-header">
@@ -281,16 +296,33 @@ export function Tabs(p: {
           })}
         </div>
       </div>
-      {active?.children !== undefined && (
-        <div
-          className="ui-tabs-panel"
-          role="tabpanel"
-          id={`${uid}-panel-${active.key}`}
-          aria-labelledby={`${uid}-tab-${active.key}`}
-        >
-          {active.children}
-        </div>
-      )}
+      {p.keepAlive
+        ? p.items.map(
+            (it) =>
+              it.children !== undefined &&
+              mountedKeys.has(it.key) && (
+                <div
+                  key={it.key}
+                  className="ui-tabs-panel"
+                  role="tabpanel"
+                  id={`${uid}-panel-${it.key}`}
+                  aria-labelledby={`${uid}-tab-${it.key}`}
+                  hidden={it.key !== active?.key}
+                >
+                  {it.children}
+                </div>
+              ),
+          )
+        : active?.children !== undefined && (
+            <div
+              className="ui-tabs-panel"
+              role="tabpanel"
+              id={`${uid}-panel-${active.key}`}
+              aria-labelledby={`${uid}-tab-${active.key}`}
+            >
+              {active.children}
+            </div>
+          )}
     </div>
   );
 }

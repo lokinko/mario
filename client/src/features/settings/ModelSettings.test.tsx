@@ -128,7 +128,9 @@ it("switches to Antigravity native provider without API key or base URL, saves s
   );
   expect(F.screen.queryByRole("button", { name: "移除密钥" })).toBeNull();
   F.click("测试已保存连接");
-  expect(await F.screen.findByText(/claude-opus-5-5-high · 320 ms/)).toBeTruthy();
+  expect(
+    await F.screen.findByText(/claude-opus-5-5-high · 320 ms/),
+  ).toBeTruthy();
 });
 it("manages server model selection without leaking personal keys or copying site models", async () => {
   F.render(
@@ -189,9 +191,10 @@ it("avoids duplicate tab headings and groups display preferences with account se
       flash={vi.fn()}
     />,
   );
-  expect(
-    F.screen.getAllByRole("tab").map((tab) => tab.textContent),
-  ).toEqual(["模型连接", "账号与数据"]);
+  expect(F.screen.getAllByRole("tab").map((tab) => tab.textContent)).toEqual([
+    "模型连接",
+    "账号与数据",
+  ]);
   expect(F.screen.queryByRole("heading", { name: "模型连接" })).toBeNull();
   expect(F.screen.getByRole("region", { name: "模型连接" })).toBeTruthy();
   F.click("账号与数据", "tab");

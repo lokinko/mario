@@ -160,7 +160,10 @@ export function ServerData({
                     [true, "覆盖当前账号"],
                   ] as const
                 ).map(([r, label]) => (
-                  <label key={label} className={replace === r ? "selected" : ""}>
+                  <label
+                    key={label}
+                    className={replace === r ? "selected" : ""}
+                  >
                     <input
                       type="radio"
                       name="data-import-mode"
@@ -196,7 +199,6 @@ export function ServerData({
                 将替换当前账号的全部业务数据，不做合并；覆盖前会自动下载当前数据的备份。
               </Callout>
             )}
-
           </div>
         </div>
       </section>

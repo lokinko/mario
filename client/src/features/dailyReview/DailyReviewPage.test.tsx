@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import * as api from "../../api/dailyReview";
 import { SERVER_DATA_UPDATED } from "../../lib/syncEvents";
 import { setWebToken } from "../../lib/webSession";
@@ -97,9 +97,13 @@ const sampleFeed: DailyReviewFeedResponse = {
     },
   ],
 };
-beforeEach(() =>
-  vi.mocked(api.getDailyReviewFeed).mockResolvedValue(sampleFeed),
-);
+beforeEach(() => {
+  vi.clearAllMocks();
+  vi.mocked(api.getDailyReviewFeed).mockResolvedValue(sampleFeed);
+});
+afterEach(() => {
+  F.cleanup();
+});
 it("renders feed, filters announcements, marks read, asks AI, and saves schedule settings", async () => {
   const onAsk = vi.fn();
   const next = {
@@ -205,8 +209,11 @@ it("uses compact selects for symbols and multi-day filters, hides redundant cont
   ).toBeNull();
   expect(F.screen.queryByRole("button", { name: "全部标的" })).toBeNull();
   expect(
-    (F.screen.getByRole("combobox", { name: "按标的筛选" }) as HTMLSelectElement)
-      .value,
+    (
+      F.screen.getByRole("combobox", {
+        name: "按标的筛选",
+      }) as HTMLSelectElement
+    ).value,
   ).toBe("");
   F.click("持仓变动");
   expect(F.screen.getByText("当前筛选条件下没有动态")).toBeTruthy();

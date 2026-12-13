@@ -338,7 +338,10 @@ mod tests {
         assert_eq!(a.auth_db_queries(), 2);
         a.logout(&first.token).unwrap();
         assert!(a.authenticate_with_role(&first.token).is_err());
-        assert_eq!(a.authenticate_with_role(&second.token).unwrap().0, first.user_id);
+        assert_eq!(
+            a.authenticate_with_role(&second.token).unwrap().0,
+            first.user_id
+        );
         assert!(!replica.authenticate_with_role(&second.token).unwrap().1);
         a.conn()
             .unwrap()

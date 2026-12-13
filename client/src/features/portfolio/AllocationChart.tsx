@@ -1,11 +1,5 @@
-<<<<<<< HEAD
-import { Money, Segmented } from "../../components/ui";
-import { useEffect, useState } from "react";
-=======
-import { Segmented } from "antd";
 import { useEffect, useRef, useState } from "react";
-import { Money } from "../../components/AmountPrivacy";
->>>>>>> main
+import { Money, Segmented } from "../../components/ui";
 import { getAllocation, type Allocation } from "../../api/portfolio";
 import { formatAmount } from "../../lib/format";
 import { DATA_SAVED, SERVER_DATA_UPDATED } from "../../lib/syncEvents";
@@ -16,8 +10,6 @@ import {
   readSessionCacheEntry,
 } from "../../lib/sessionCache";
 import type { Snapshot } from "../../types/user";
-<<<<<<< HEAD
-=======
 import { loadAllocation, readCachedAllocation } from "./portfolioMetricsCache";
 
 const ALLOCATION_CACHE_KEY = "portfolio:allocation";
@@ -33,8 +25,6 @@ function allocationVersion(snapshot: Snapshot, dataRevision: number): string {
     Array.isArray(snapshot.holdingTrades) ? snapshot.holdingTrades.length : 0,
   ].join("\0");
 }
-
->>>>>>> main
 const colors = [
   "var(--info)",
   "var(--danger)",
@@ -51,10 +41,6 @@ function arc(start: number, end: number) {
   };
   return `M ${point(start)} A 40 40 0 ${end - start > 50 ? 1 : 0} 1 ${point(end)}`;
 }
-<<<<<<< HEAD
-export function AllocationChart({ snapshot }: { snapshot: Snapshot }) {
-=======
-
 export function AllocationChart({
   snapshot,
   active = true,
@@ -68,7 +54,6 @@ export function AllocationChart({
   const version = allocationVersion(snapshot, dataRevision);
   const snapshotRef = useRef(snapshot);
   snapshotRef.current = snapshot;
->>>>>>> main
   const [mode, setMode] = useState<"byIndustry" | "byClass">("byIndustry");
   const [allocation, setAllocation] = useState<Allocation | null>(
     () =>

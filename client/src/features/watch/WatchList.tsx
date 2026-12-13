@@ -118,12 +118,8 @@ export const WatchList = memo(function WatchList(p: {
                       <strong>{row.company.name}</strong>
                       <small>
                         {row.company.symbol} ·{" "}
-<<<<<<< HEAD
-                        {p.held.has(row.company.symbol) ? "已持有" : "未持有"}
-=======
-                        {held.has(row.company.symbol) ? "已持有" : "未持有"} ·{" "}
+                        {p.held.has(row.company.symbol) ? "已持有" : "未持有"} ·{" "}
                         {row.latest?.observedOn ?? "尚无行情"}
->>>>>>> main
                       </small>
                     </Act>
                     {row.watch && (
